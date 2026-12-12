@@ -74,6 +74,21 @@
   }
 
   // ---------- running a search ----------
+  function findSearchSubmit(input) {
+    const scope = (input && input.closest("[role='search'], form")) || document;
+    const sels = [
+      "button[aria-label='Search']",
+      "button[aria-label='Rechercher']",
+      "button[title='Search']",
+      "button[title='Rechercher']",
+      "[role='search'] button[type='submit']"
+    ];
+    for (const sel of sels) {
+      const b = scope.querySelector(sel);
+      if (b && b.offsetParent !== null && !b.closest("#" + HOST_ID) && b.id !== BTN_ID && b.id !== MENU_ID) return b;
+    }
+    return null;
+  }
   async function runInOutlook(kql) {
     const input = await waitFor(findSearchInput, 15000);
     if (!input) return false;
@@ -81,8 +96,13 @@
     input.click();
     await sleep(150);
     setInputValue(input, kql);
-    await sleep(100);
+    await sleep(150);
     pressEnter(input);
+    const submitBtn = findSearchSubmit(input);
+    if (submitBtn) {
+      await sleep(120);
+      submitBtn.click();
+    }
     return true;
   }
   // Deep search = open the report tab; this Outlook tab collects the results.
@@ -649,19 +669,44 @@
     }
     return el;
   }
+  function buildDirectRowQuery(row) {
+    if (!row) return "";
+    const parts = [];
+    const subj = String(row.subject || "").replace(/^(re|fw|fwd|tr)\s*:\s*/i, "").replace(/"/g, " ").trim();
+    if (subj) parts.push('subject:"' + subj.slice(0, 80) + '"');
+    const from = String(row.from || "").replace(/"/g, " ").trim();
+    if (from && !/@/.test(from)) {
+      const firstWord = from.split(/\s+/)[0];
+      if (firstWord && firstWord.length >= 2) parts.push("from:" + firstWord);
+    } else if (from) {
+      parts.push("from:" + from);
+    }
+    return parts.join(" ");
+  }
+  async function searchAndFindRow(query, key, row) {
+    if (!query) return null;
+    const before = new Set(findRows().map(rowKey));
+    if (!(await runInOutlook(query))) return null;
+    await waitForResults(before, () => false);
+    let el = findRowEl(key, row);
+    if (!el) el = await waitFor(() => findRowEl(key, row), 4000);
+    const first = findRows()[0];
+    const scroller = first && scrollParent(first);
+    for (let i = 0; !el && scroller && i < 20; i++) {
+      scroller.scrollTop += scroller.clientHeight * 0.85;
+      await sleep(400);
+      el = findRowEl(key, row);
+    }
+    return el;
+  }
   async function openRow(key, row, kql) {
     let el = findRowEl(key, row);
     if (!el) {
-      // The list changed since the report: run the search again and look for it.
-      await runInOutlook(kql);
-      el = await waitFor(() => findRowEl(key, row), 8000);
-      const first = findRows()[0];
-      const scroller = first && scrollParent(first);
-      for (let i = 0; !el && scroller && i < 30; i++) {
-        scroller.scrollTop += scroller.clientHeight * 0.85;
-        await sleep(500);
-        el = findRowEl(key, row);
-      }
+      // Try a targeted query for this exact email first (fast in a fresh tab/window),
+      // then fall back to the pass query that originally found it.
+      const direct = buildDirectRowQuery(row);
+      if (direct) el = await searchAndFindRow(direct, key, row);
+      if (!el && kql && kql !== direct) el = await searchAndFindRow(kql, key, row);
     }
     if (!el) return { ok: false, error: "Couldn't find that email in Outlook's list any more." };
     fireClick(el);
@@ -672,7 +717,10 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg) return;
-    if (msg.type === "ping") { sendResponse({ ok: true, hasSearch: !!findSearchInput() }); return; }
+    if (msg.type === "ping") {
+      sendResponse({ ok: true, hasSearch: !!findSearchInput(), hasRows: findRows().length > 0 });
+      return;
+    }
     if (msg.type === "collect") {
       const passes = msg.passes || [{ id: "all", label: "Search", kql: msg.kql }];
       collect(msg.jobId, passes, msg.max);

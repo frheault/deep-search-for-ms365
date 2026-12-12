@@ -124,12 +124,22 @@ async function ping(tabId) {
     return r && r.ok ? r : null;
   } catch (e) { return null; }
 }
-async function waitForContent(tabId, timeoutMs) {
+async function waitForContent(tabId, timeoutMs, opts) {
+  const needRows = !!(opts && opts.needRows);
   const end = Date.now() + timeoutMs;
+  let searchSeenAt = 0;
   while (Date.now() < end) {
     const r = await ping(tabId);
-    if (r && r.hasSearch) return true;
-    await sleep(800);
+    if (r && r.hasSearch) {
+      if (!needRows || r.hasRows) {
+        if (needRows) await sleep(600); // let Outlook SPA finish hydrating handlers
+        return true;
+      }
+      if (!searchSeenAt) searchSeenAt = Date.now();
+      // If mailbox is empty, don't block forever once search box has been stable for 4 s.
+      if (Date.now() - searchSeenAt > 4000) return true;
+    }
+    await sleep(600);
   }
   return false;
 }
@@ -327,7 +337,8 @@ async function openResult({ jobId, key, target }) {
     await chrome.windows.update(tab.windowId, { focused: true });
   }
 
-  if (!(await waitForContent(tabId, 45000))) return { ok: false, error: "Outlook isn't ready." };
+  const isFreshTab = mode === "tab" || mode === "window";
+  if (!(await waitForContent(tabId, 45000, { needRows: isFreshTab }))) return { ok: false, error: "Outlook isn't ready." };
   try {
     const pass = row && job.passes && job.passes[row.pass];
     return await chrome.tabs.sendMessage(tabId, { type: "openRow", key, row, kql: pass ? pass.kql : job.kql });
