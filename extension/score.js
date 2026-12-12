@@ -173,7 +173,7 @@
     if (info.nots.some((n) => all.includes(n.norm))) score *= 0.3;
     // Outlook found it, so it matched somewhere (often the full body). Earlier passes are
     // stricter, so what they find deserves a higher floor.
-    const FLOOR = { exact: 50, unquoted: 46, forms: 42, slice: 40, root: 34, typos: 24, any: 10 };
+    const FLOOR = { quoted: 54, exact: 50, unquoted: 46, forms: 42, slice: 40, root: 34, typos: 24, any: 10 };
     score = Math.max(score, FLOOR[passId] != null ? FLOOR[passId] : 5);
     // Found only by the plain-word retry: the search's filters were not applied.
     if (row.fallback) score = Math.min(score, Math.round(score * 0.6));

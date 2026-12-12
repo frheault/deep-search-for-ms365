@@ -384,6 +384,10 @@
       }
       if (n.type === "word") {
         if (STOPWORDS.has(n.value.toLowerCase()) && !n.must) return null;
+        if (s.quoteWords && !n.value.endsWith("*") && !/[@"]/.test(n.value)) {
+          explain.push({ kind: n.must ? "must" : "word", text: n.value, forms: [], stem: null, syn: [] });
+          return '"' + n.value + '"';
+        }
         const v = variantsOf(n.value, s, syn);
         explain.push({ kind: n.must ? "must" : "word", text: n.value, forms: v.forms, stem: v.stem, syn: v.syn, typos: v.typos });
         return orList(v.all);
@@ -400,6 +404,9 @@
         explain.push({ kind: TEXT_FIELD_RE.test(n.field) ? (n.must ? "must" : "word") : "filter", forms: [], stem: null, syn: [], text: n.field + ":" + (n.quoted ? '"' + n.value + '"' : n.value) });
         if (n.quoted || !TEXT_FIELD_RE.test(n.field) || n.value.endsWith("*")) {
           return n.field + ":" + (n.quoted ? '"' + n.value + '"' : n.value);
+        }
+        if (s.quoteWords && !/[@"]/.test(n.value)) {
+          return n.field + ':"' + n.value + '"';
         }
         const v = variantsOf(n.value, s, syn);
         return orList(v.all.map((x) => n.field + ":" + x));
@@ -543,6 +550,7 @@
       s.relax = false;
     }
     const steps = [
+      { id: "quoted", label: "Exact words (quoted)", o: { quoteWords: true, wordForms: false, stemming: false, includeSynonyms: false } },
       { id: "exact", label: "Exact words", o: { wordForms: false, stemming: false, includeSynonyms: false } },
       { id: "forms", label: "Plural, singular and synonyms", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: false }, when: s.wordForms || s.includeSynonyms },
       { id: "root", label: "Same root (meet, meeting\u2026)", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: true }, when: s.stemming },
@@ -557,19 +565,22 @@
       if (passes.some((p) => p.kql === q.kql)) return; // adds nothing new
       if (!q.kql) return;
       passes.push({ id: st.id, label: st.label, kql: q.kql });
-      // For single-word quoted terms like "bradipho", keep quotes in pass 1 so exact-token
-      // matches rank first, then add an unquoted pass so Outlook's compound/prefix matches are still found.
-      if (st.id === "exact") {
-        const unquoted = q.kql.replace(/(^|[\s(:])"([^\s":()]+)"(?=$|[\s)])/g, "$1$2");
-        if (unquoted !== q.kql) {
-          passes.push({ id: "unquoted", label: "Exact words (unquoted)", kql: unquoted });
-        }
-      }
     });
+    // If pass 1 had single-word quoted terms (e.g. +"bradipho") and no unquoted pass was
+    // generated yet, insert an unquoted pass right after pass 1 so Outlook's compound/prefix matches are still found.
+    if (passes.length) {
+      const unquoted = passes[0].kql.replace(/(^|[\s(:])"([^\s":()]+)"(?=$|[\s)])/g, "$1$2");
+      if (unquoted !== passes[0].kql && !passes.some((p) => p.kql === unquoted)) {
+        passes.splice(1, 0, { id: "unquoted", label: "Exact words (unquoted)", kql: unquoted });
+      }
+    }
     // If Outlook ignores the syntax and finds nothing, retry as plain words.
+    // On the quoted pass, quotes alone don't trigger fallback when an unquoted pass follows.
+    const hasUnquotedNext = passes.some((x) => x.id === "exact" || x.id === "unquoted");
     const plain = plainQuery(raw);
     passes.forEach((p) => {
-      if (plain && p.id !== "any" && /[():"<>]|\bNOT\b/.test(p.kql) && plain !== p.kql) p.fallback = plain;
+      const syntaxRe = p.id === "quoted" && hasUnquotedNext ? /[():<>]|\bNOT\b/ : /[():"<>]|\bNOT\b/;
+      if (plain && p.id !== "any" && syntaxRe.test(p.kql) && plain !== p.kql) p.fallback = plain;
     });
 
     const years = Number(opts.history) || 0;
