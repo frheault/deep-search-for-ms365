@@ -85,6 +85,11 @@ build_firefox() {
   rm -f "$OUT"
   (cd "$TMP" && zip -qr "$OLDPWD/$OUT" . -x "*.DS_Store")
   echo "Built $OUT"
+  # Debug: a folder at a fixed path for about:debugging > Load Temporary Add-on (pick its manifest.json).
+  if [ "$DEBUG" = 1 ]; then
+    rm -rf dist/unpacked/firefox-debug && mkdir -p dist/unpacked/firefox-debug && cp -R "$TMP"/. dist/unpacked/firefox-debug/
+    echo "Unpacked $PWD/dist/unpacked/firefox-debug"
+  fi
 }
 
 case "$TARGET" in
