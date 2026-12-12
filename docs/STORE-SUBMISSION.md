@@ -11,11 +11,12 @@ Name: **Deep Search for Outlook** · Version: **{{VERSION}}** · License: MIT ·
 Runs several paced searches in the user's own open Outlook on the web tab (outlook.office.com, outlook.office365.com, outlook.cloud.microsoft, outlook.live.com), then shows the combined, scored results in a panel at the bottom of that tab. Typo-tolerant, English and French. Everything runs locally: no server, no account, no analytics, no remote code, nothing is sent anywhere.
 
 ## Needed from the owner before submitting (do not invent these)
-- Public HTTPS address of the privacy policy (the text is `listing/PRIVACY.md`). The repository is `github.com/frheault/deep-search-for-ms365`; the policy only has a public address once the repository is public and pushed. Ask the owner which address to use.
+- Privacy policy address: now public, https://github.com/frheault/deep-search-for-ms365/blob/main/docs/PRIVACY.md (use it unless the owner gives another).
 - Test access for reviewers: the extension only works in a signed-in Outlook mailbox, so reviewers need either a test account or an explanation. Ask the owner what to put in the "test instructions" / "notes for reviewers" boxes (a draft is below).
 - Firefox only: the add-on ID `deep-search-for-ms365@local.extension` is set in the Firefox package and cannot be changed after the first upload to addons.mozilla.org. Confirm with the owner that it is acceptable.
 
 ## 1. Chrome Web Store (Developer Dashboard) — also used for Microsoft Edge Add-ons
+The owner already has a draft item. Tab-by-tab values, including promo tiles and URLs, are in `CHROME-DASHBOARD.md` in this folder; use it first, the table below is the summary.
 Upload `packages/deep-search-for-ms365-{{VERSION}}.zip` (manifest.json at the zip root; do not unzip it).
 
 | Field | Value |
@@ -33,7 +34,7 @@ Upload `packages/deep-search-for-ms365-{{VERSION}}.zip` (manifest.json at the zi
 | `contextMenus` justification | Adds "Deep search Outlook" to the right-click menu on selected text. |
 | Remote code | No. |
 | Data usage | Tick **Website content** (the visible Outlook result list: sender, subject, date, preview, folder, processed locally only). Tick nothing else. Tick all three certifications (not sold, not used for unrelated purposes, not used for creditworthiness). |
-| Privacy policy URL | the address the owner gives you |
+| Privacy policy URL | https://github.com/frheault/deep-search-for-ms365/blob/main/docs/PRIVACY.md |
 | Visibility | ask the owner (Private, Unlisted or Public) |
 
 Test instructions draft: "The extension works only inside a signed-in Outlook on the web mailbox (https://outlook.office.com). Open Outlook, click the Deep search button next to the search bar (or the toolbar icon), type a word, press Enter. A results panel opens at the bottom of the Outlook tab. Nothing is sent to any server. A test account: <ask the owner>."
