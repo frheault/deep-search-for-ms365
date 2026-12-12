@@ -6,6 +6,14 @@
   const EMBED = new URLSearchParams(location.search).has("embed");
   const toDock = (type) => { if (EMBED) { try { parent.postMessage({ dsDock: true, type }, "*"); } catch (e) { /* ignore */ } } };
   if (EMBED) { document.documentElement.classList.add("embedded"); toDock("ready"); }
+  // Debug builds only: tell the background logger what this page sees (it ignores this in release builds).
+  const DBG = (() => { try { return /DEBUG/.test(chrome.runtime.getManifest().name); } catch (e) { return false; } })();
+  const rlog = (ev, data) => { if (DBG) { try { chrome.runtime.sendMessage({ type: "dslog", e: { t: Date.now(), src: "report", ev, data } }); } catch (e) { /* ignore */ } } };
+  if (DBG) {
+    window.addEventListener("error", (e) => rlog("page.error", { message: e.message, at: (e.filename || "").split("/").pop() + ":" + e.lineno }));
+    window.addEventListener("unhandledrejection", (e) => rlog("page.rejection", { reason: String((e.reason && e.reason.message) || e.reason) }));
+    rlog("page.start", { embed: EMBED });
+  }
   const KEY = "job:" + jobId;
   const openedAt = Date.now();
   let settings = DeepSearch.DEFAULTS;
@@ -444,8 +452,11 @@
   }
   const SHOW_AFTER_MS = 5000;
   let showTimer = null;
+  let lastLogged = "";
   function onJob(j) {
     if (!j) return;
+    const sig = [j.status, j.phase, j.passIndex, j.progress, j.count].join("|");
+    if (DBG && sig !== lastLogged) { lastLogged = sig; rlog("onJob", { status: j.status, phase: j.phase, pass: j.passIndex, progress: j.progress, count: j.count, cancelled: j.cancelled }); }
     job = j;
     syncOpenable();
     if (!info) {
@@ -640,11 +651,13 @@
 
   // ---------- start ----------
   chrome.storage.onChanged.addListener((changes, area) => {
+    if (DBG && !changes[KEY] && area === "session") rlog("storage.other", { area, keys: Object.keys(changes).slice(0, 3) });
     if (area === "session" && changes[KEY]) onJob(changes[KEY].newValue);
   });
   chrome.storage.sync.get(null, (stored) => {
     settings = Object.assign({}, DeepSearch.DEFAULTS, stored);
     chrome.storage.session.get(KEY, (r) => {
+      rlog("session.get", { found: !!r[KEY], status: r[KEY] && r[KEY].status });
       if (!r[KEY]) return showError("This search has expired. Start a new one from the toolbar icon.");
       startLoading();
       onJob(r[KEY]);

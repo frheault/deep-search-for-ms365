@@ -9,7 +9,8 @@
 (function (root) {
   "use strict";
   const KEY = "dsdebug:log", MAX = 4000;
-  const inBackground = typeof document === "undefined";
+  // Chrome's background is a service worker (no document); Firefox's is a hidden page (it has one).
+  const inBackground = typeof document === "undefined" || /_generated_background_page/.test(String(root.location && root.location.href));
   const t0 = Date.now();
 
   function clean(v, depth) {
@@ -52,17 +53,21 @@
     const ts = new Date(e.t).toISOString().slice(11, 23);
     return ts + " [" + (e.src || "?") + "] " + e.ev + (e.data === undefined ? "" : " " + JSON.stringify(e.data));
   }
+  let autoTimer = null;
   function push(e) {
     load().then(() => { buf.push(e); if (buf.length > MAX) buf = buf.slice(-MAX); persist(); });
+    // A search that never ends (stuck) would leave no file, so write the latest log a few seconds after the last entry.
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(() => { save("latest", true).catch(() => {}); }, 6000);
   }
-  async function save(label) {
+  async function save(label, onlyLatest) {
     await load();
     const header = ["Deep Search debug log", "saved " + new Date().toISOString(),
       "extension " + (chrome.runtime.getManifest().version), "UA " + (self.navigator && navigator.userAgent), ""].join("\n");
     const text = header + buf.map(fmt).join("\n") + "\n";
     const url = "data:text/plain;charset=utf-8," + encodeURIComponent(text);
     const safe = String(label || "latest").replace(/[^\w.-]+/g, "_").slice(0, 60);
-    for (const name of ["deep-search-" + safe + ".txt", "deep-search-latest.txt"]) {
+    for (const name of (onlyLatest ? ["deep-search-latest.txt"] : ["deep-search-" + safe + ".txt", "deep-search-latest.txt"])) {
       try {
         await chrome.downloads.download({ url, filename: "deep-search-debug/" + name, conflictAction: "overwrite", saveAs: false });
       } catch (e) { console.warn("Deep Search debug: could not write log", e); }

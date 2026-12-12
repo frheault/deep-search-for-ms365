@@ -118,7 +118,7 @@ async function patchJob(id, patch) {
     }
     return job;
   });
-  const settled = next.catch(() => {});
+  const settled = next.catch((e) => { dlog("patchJob.error", { id, error: String((e && e.message) || e) }); });
   writeQueue.set(id, settled);
   settled.finally(() => {
     if (writeQueue.get(id) === settled) writeQueue.delete(id);
@@ -566,7 +566,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         self.DSLog.save(msg.jobId);
       }
       sendResponse({ ok: true });
-    });
+    }).catch((e) => { dlog("jobProgress.error", { id: msg.jobId, error: String((e && e.message) || e) }); sendResponse({ ok: false }); });
     return true;
   }
   // Closing the results panel while its search runs stops that search (nothing from the interrupted
