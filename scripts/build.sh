@@ -54,6 +54,13 @@ build_chrome() {
   rm -f "$OUT"
   (cd "$TMP" && zip -qr "$OLDPWD/$OUT" . -x "*.DS_Store")
   echo "Built $OUT"
+  # Debug builds also refresh a folder that stays at the same path: load it once with "Load unpacked",
+  # then just press Reload on the extensions page after each build (the source extension/ folder has
+  # no logger and no "downloads" permission, so it cannot write log files).
+  if [ "$DEBUG" = 1 ]; then
+    rm -rf dist/unpacked/chrome-debug && mkdir -p dist/unpacked/chrome-debug && cp -R "$TMP"/. dist/unpacked/chrome-debug/
+    echo "Unpacked $PWD/dist/unpacked/chrome-debug"
+  fi
 }
 
 build_firefox() {
