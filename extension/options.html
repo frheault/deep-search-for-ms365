@@ -23,6 +23,22 @@
       </div>
     </div>
     <div class="field">
+      <span id="l-rw">Results open in<small>The bottom panel keeps the Outlook tab visible while it searches (Chrome slows hidden tabs). If Outlook blocks it, a window is used.</small></span>
+      <select id="reportMode" aria-labelledby="l-rw">
+        <option value="dock">A panel at the bottom of Outlook (recommended)</option>
+        <option value="window">A separate window</option>
+        <option value="tab">A new tab</option>
+      </select>
+    </div>
+    <div class="field">
+      <span id="l-pw">Window under Outlook's search bar<small>Width of the Deep Search window</small></span>
+      <select id="panelWidth" aria-labelledby="l-pw">
+        <option value="420">Narrow (420 px)</option>
+        <option value="540">Normal (540 px)</option>
+        <option value="720">Wide (720 px)</option>
+      </select>
+    </div>
+    <div class="field">
       <span id="l-msg">While searching, show<small>Messages under the progress bar</small></span>
       <div class="seg" role="radiogroup" aria-labelledby="l-msg">
         <label><input type="radio" name="loadingMessages" value="tips"><span>Search tips</span></label>
@@ -75,7 +91,7 @@
       <small>A last, wider pass when you search for two or more words</small></span></label>
     <label class="check"><input type="checkbox" id="includeSynonyms"><span>Use synonyms
       <small>One group per line, words separated by commas</small></span></label>
-    <textarea id="synonyms" rows="6" aria-label="Synonyms"></textarea>
+    <textarea id="synonyms" rows="10" aria-label="Synonyms"></textarea>
   </section>
 
   <section class="card" aria-labelledby="h-results">

@@ -21,7 +21,7 @@ Keep `extension/manifest.json` as the Chromium baseline and generate browser-spe
     ```json
     "browser_specific_settings": {
       "gecko": {
-        "id": "deep-search-for-outlook@example.org",
+        "id": "deep-search-for-ms365@example.org",
         "strict_min_version": "121.0"
       }
     }
@@ -59,8 +59,8 @@ Extend `scripts/build.sh` to accept a target (`chrome` | `firefox` | `all`, defa
 2. Stage `extension/` into a temporary build directory.
 3. Apply the manifest patch for `firefox` (gecko ID, `background.scripts`).
 4. Output:
-   - `dist/deep-search-for-outlook-<version>-chromium.zip` (Chrome Web Store + Edge Add-ons)
-   - `dist/deep-search-for-outlook-<version>-firefox.zip` (Firefox AMO)
+   - `dist/deep-search-for-ms365-<version>-chromium.zip` (Chrome Web Store + Edge Add-ons)
+   - `dist/deep-search-for-ms365-<version>-firefox.zip` (Firefox AMO)
 
 ## 5. Testing plan
 

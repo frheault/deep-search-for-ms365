@@ -1,5 +1,31 @@
 # Changelog
 
+## 3.6.0
+- Starting a new search cancels the one still running (its finished passes stay remembered; the pass it was in the middle of is not). Late results from a cancelled search are ignored.
+- Emails can only be opened from the results once the search has finished (opening one drives the Outlook tab and would break a running search); rows are not clickable while searching, and only one email opens at a time.
+- Removed the per-row "open in a new tab / new window" buttons, which did not work reliably.
+- Tip documented: set Outlook's own message preview to 2 lines (Settings > Mail > Layout) so Deep Search has more text to match.
+- Release name: the package is now `deep-search-for-ms365`.
+- Everything below was prepared as 3.5.0 and ships in this version.
+
+## 3.5.0
+- Scoring: new formula. Each term scores by match kind (exact, did-you-mean, other form, same root, part of word, typo) x where it appears (subject, sender, preview), plus bonuses for repeated words, matches in several fields and a subject that starts with the word. Words Outlook found only in the body are credited by how strict the pass was. Far fewer identical scores; ties are broken on the unrounded value.
+- Results: previews are no longer cut to 2 lines, and a note explains that they are only Outlook's short excerpt, not the full email.
+- Fix: running a search again after stopping it early no longer reopens the old, incomplete report; Refresh and Retry now ignore remembered results and search from scratch.
+- Fix: a search that Outlook did not answer within 20 s is no longer remembered as "no results" (it could hide emails on the next run) and is labelled "Outlook didn't answer in time".
+- Repeat searches are incremental: when a search was read to the end before, only mail received since that search ran (minus one day) is searched, and older results come from memory. Saved results show on the results page at once, before Outlook is ready, with a banner explaining it. Refresh searches everything.
+- Settings > Appearance: width of the Deep Search window under Outlook's search bar (Narrow 420, Normal 540 (default), Wide 720). The toolbar popup is 750 px wide.
+- The results page now opens in its own window (Settings > Appearance: window or tab). With the results tab in front, the Outlook tab was hidden and Chrome slowed it down, so Outlook's results appeared very late or not at all. The Outlook tab is also made the visible tab of its own window while it searches.
+- Passes that found emails last time now run first (most results first); the rest keep their strict-to-loose order. Each email keeps the strictest pass that found it, and the progress list follows whatever order the passes ran in.
+- Results can open as a panel docked at the bottom of the Outlook tab (Settings > Appearance > Results open in; the default). The Outlook tab stays the visible tab, so Chrome never slows it down; the panel can be dragged taller or shorter, collapsed, expanded, popped out into a window or closed, and collapses itself when you open an email. If the panel cannot load, a results window opens instead.
+- Progress list: each pass now says "N new · M already found", "no results" or "skipped" instead of a bare "0 new emails".
+- Fix: Refresh, Retry, "older mail" and saved searches now keep the Fuzzy matching setting (saved searches store it too).
+- Must-have words, bare or typed in quotes (+"word"), are searched both quoted and unquoted, since Outlook handles bare words poorly.
+- Fix: if Outlook never opens the search results, the search now reports an error instead of "No results".
+- Fix: a search is submitted once (Enter, with the button as a fallback) and the button lookup stays inside the search box.
+- Fix: the pass is labelled "Exact words" when nothing could be quoted.
+- Fix: waits up to 12 s for Outlook's list on a cold tab; the direct "find this email" query is skipped for subjects with special characters.
+
 ## 3.4.0
 - Security: encrypted past search history and saved searches locally with AES-GCM; removed plaintext `lastQuery` from `chrome.storage.local`; added message sender validation and regex ReDoS guards.
 - Search history: live-filtered recent searches inside the Advanced form and Quick tab, sorted by most recently used; click to fill the form or use the quick-run button.

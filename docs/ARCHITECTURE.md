@@ -6,7 +6,7 @@ Manifest V3, plain JavaScript, no runtime dependencies, no external network requ
 
 | File | Context | Responsibility |
 |---|---|---|
-| `manifest.json` | Config | Permissions: `tabs`, `storage`, `contextMenus`; content scripts restricted to Outlook on the web hosts |
+| `manifest.json` | Config | Permissions: `storage`, `contextMenus`, and Outlook-only `host_permissions` (no broad `tabs` or `downloads` permission); explicit MV3 CSP |
 | `background.js` | Service worker | Job orchestration, deterministic search-ID tab deduplication, cache/history endpoints, tab-close handling |
 | `query.js` | Shared | Query parser to KQL, word forms, stemmer, typo generator, passes, form serializer, folder classifier, search ID hash, regex/fuzzy matcher, date parser |
 | `dict.js` | Service worker | ~50,000 English/French words by frequency for spelling suggestions |

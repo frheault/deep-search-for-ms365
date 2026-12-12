@@ -14,6 +14,9 @@
     const t = Object.assign({}, D.targets, stored.targets || {});
     radio("theme", s.theme || "system");
     radio("loadingMessages", s.loadingMessages || "tips");
+    $("reportMode").value = s.reportMode || (s.reportInWindow === false ? "tab" : "dock");
+    $("panelWidth").value = String(s.panelWidth || 540);
+    if (!$("panelWidth").value) $("panelWidth").value = "540";
     $("maxResults").value = String(s.maxResults);
     $("historyYears").value = String(s.historyYears || 3);
     $("t_m365").checked = !!t.m365;
@@ -49,10 +52,13 @@
     r.addEventListener("change", () => chrome.storage.sync.set({ theme: radioValue("theme") })));
 
   $("save").addEventListener("click", () => {
-    const spHost = $("sharepointHost").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    const rawSp = $("sharepointHost").value.trim();
+    const spHost = rawSp ? DeepSearch.sanitizeSharepointHost(rawSp) : "";
     if ($("t_sharepoint").checked && !spHost) {
       $("status").style.color = "var(--ds-danger)";
-      $("status").textContent = "Add your SharePoint address, or turn off SharePoint.";
+      $("status").textContent = rawSp
+        ? "Enter a valid SharePoint host (for example, contoso.sharepoint.com)."
+        : "Add your SharePoint address, or turn off SharePoint.";
       return;
     }
     chrome.storage.sync.set({
@@ -60,9 +66,12 @@
       loadingMessages: radioValue("loadingMessages") || "tips",
       targets: { outlook: true, m365: $("t_m365").checked, sharepoint: $("t_sharepoint").checked },
       sharepointHost: spHost,
+      reportMode: $("reportMode").value,
+      reportInWindow: $("reportMode").value !== "tab",
+      panelWidth: Number($("panelWidth").value),
       maxResults: Number($("maxResults").value),
       historyYears: Number($("historyYears").value),
-      outlookHost: $("outlookHost").value,
+      outlookHost: DeepSearch.sanitizeOutlookHost($("outlookHost").value),
       wordForms: $("wordForms").checked,
       stemming: $("stemming").checked,
       includeSynonyms: $("includeSynonyms").checked,

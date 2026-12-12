@@ -29,7 +29,7 @@ async function test(name, fn) {
   await ctx.route("https://outlook.office.com/**", (r) => r.fulfill({ contentType: "text/html", body: MOCK }));
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent("serviceworker");
   const extId = sw.url().split("/")[2];
-  await sw.evaluate(() => chrome.storage.sync.set({ historyYears: 3, maxResults: 150 }));
+  await sw.evaluate(() => chrome.storage.sync.set({ historyYears: 3, maxResults: 150, reportMode: "window" }));
   const errors = [];
   const watch = (p, n) => { p.on("pageerror", (e) => errors.push(n + ": " + e.message)); p.on("console", (m) => { if (m.type() === "error") errors.push(n + ": " + m.text()); }); };
 
@@ -60,7 +60,7 @@ async function test(name, fn) {
   console.log("search");
   let r = await run("budget");
   await test("finds results and shows the table within ~6 s", () => { assert.ok(n(r.summary) >= 40, r.summary); assert.ok(r.first < 7000, r.first); });
-  await test("collects past the first page of results", () => assert.ok(r.foundBy.Exact >= 40, JSON.stringify(r.foundBy)));
+  await test("collects past the first page of results", () => assert.ok(Object.entries(r.foundBy).filter(([k]) => /^Exact/.test(k)).reduce((a, [, v]) => a + v, 0) >= 40, JSON.stringify(r.foundBy)));
   await test("low-contrast bottom quality-control footer is populated", () => {
     assert.ok(/^\d+ results? found over \d+ search(es)? covering \d+ emails? \(\d+ were cached\) in \d+\.\d+ seconds$/.test(r.qc), r.qc);
   });

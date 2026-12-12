@@ -26,6 +26,10 @@
       <div class="progress-fill" id="fill"></div>
     </div>
     <ol class="steps" id="steps"></ol>
+    <div class="hidden-notice" id="hiddenNotice" hidden>
+      <span><b>Paused</b> — Chrome pauses Outlook when its tab is hidden or covered by another window.</span>
+      <button type="button" class="ds-btn primary" id="focusOutlookBtn">Show Outlook to continue</button>
+    </div>
     <p class="message" id="tip"></p>
   </section>
   <div class="skeleton" aria-hidden="true">
@@ -102,7 +106,6 @@
         <th scope="col">Matched</th>
         <th data-sort="occ" class="num" scope="col" title="How many words in the sender, subject and preview match your search"><button type="button">Hits</button></th>
         <th data-sort="pass" scope="col" title="Which search pass found it. Earlier passes are stricter."><button type="button">Found by</button></th>
-        <th scope="col" class="act-col" title="Open email in a new tab or new window">Open</th>
       </tr></thead>
       <tbody id="tbody"></tbody>
     </table>
