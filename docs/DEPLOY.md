@@ -11,7 +11,7 @@ Managed corporate browsers may restrict Developer mode; use a Private Chrome Web
 
 ## 2. Chrome Web Store
 
-1. Run `npm run build`. This verifies `manifest.json`, syntax-checks all JS files, runs `npm test`, and outputs `dist/deep-search-for-outlook-<version>.zip` with `manifest.json` at the zip root.
+1. Run `npm run build`. This verifies `manifest.json`, syntax-checks all JS files, runs `npm test`, and outputs `dist/deep-search-for-ms365-<version>.zip` with `manifest.json` at the zip root.
 2. Open the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole) and create or update the item by uploading the zip.
 3. Fill in the listing using [STORE-LISTING.md](STORE-LISTING.md), upload `extension/icons/icon128.png`, and upload 1280x800 screenshots from `docs/screenshots/`.
 4. Host [PRIVACY.md](PRIVACY.md) at a public HTTPS URL (e.g. GitHub Pages) and enter it in the Privacy tab along with the single-purpose statement, permission justifications, and data-use disclosures from [STORE-LISTING.md](STORE-LISTING.md).
@@ -20,14 +20,14 @@ Managed corporate browsers may restrict Developer mode; use a Private Chrome Web
 
 ## 3. Microsoft Edge Add-ons
 
-Upload the same `dist/deep-search-for-outlook-<version>.zip` to [Microsoft Partner Center](https://partner.microsoft.com/dashboard/microsoftedge/overview) and reuse the store listing text, screenshots, and privacy policy URL.
+Upload the same `dist/deep-search-for-ms365-<version>.zip` to [Microsoft Partner Center](https://partner.microsoft.com/dashboard/microsoftedge/overview) and reuse the store listing text, screenshots, and privacy policy URL.
 
 ## 4. Firefox (local testing and AMO)
 
-`npm run build` also produces `dist/deep-search-for-outlook-<version>-firefox.zip` with `browser_specific_settings.gecko` (`strict_min_version: 121.0`) and `background.scripts`.
+`npm run build` also produces `dist/deep-search-for-ms365-<version>-firefox.zip` with `browser_specific_settings.gecko` (`strict_min_version: 121.0`) and `background.scripts`.
 
 - **Local temporary load**: unzip the Firefox package, open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...**, and select `manifest.json`.
-- **Firefox Add-ons (AMO)**: upload `dist/deep-search-for-outlook-<version>-firefox.zip` at [addons.mozilla.org/developers](https://addons.mozilla.org/developers/). Because all extension JS is unminified, no separate source bundle is required.
+- **Firefox Add-ons (AMO)**: upload `dist/deep-search-for-ms365-<version>-firefox.zip` at [addons.mozilla.org/developers](https://addons.mozilla.org/developers/). Because all extension JS is unminified, no separate source bundle is required.
 
 ## 5. Enterprise distribution
 

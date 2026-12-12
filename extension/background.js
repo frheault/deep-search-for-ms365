@@ -29,7 +29,10 @@ async function patchJob(id, patch) {
   const prev = writeQueue.get(id) || Promise.resolve();
   const next = prev.then(async () => {
     const job = (await getJob(id)) || { id };
-    const ctx = cacheCtx.get(id);
+    // Late progress from a cancelled search is dropped (a restart sets `cancelled` explicitly).
+    if (job.cancelled && !("cancelled" in patch)) return job;
+    if (patch.cancelled) { cacheCtx.delete(id); activeOutlookJobs.delete(job.outlookTabId); }
+    const ctx = patch.cancelled ? null : cacheCtx.get(id);
     patch = Object.assign({}, patch);
     if (patch.newRows) {
       if (ctx) await annotateRows(ctx, patch.newRows);
@@ -108,7 +111,7 @@ async function patchJob(id, patch) {
     if (job.status === "done" || job.status === "error") {
       activeOutlookJobs.delete(job.outlookTabId);
     }
-    if ((patch.status === "done" || patch.status === "error") && job.reportTabId) {
+    if ((patch.status === "done" || patch.status === "error") && job.reportTabId && !patch.cancelled) {
       chrome.tabs.update(job.reportTabId, { active: true })
         .then((t) => { if (t && t.windowId) chrome.windows.update(t.windowId, { focused: true }).catch(() => {}); })
         .catch(() => {});
@@ -226,6 +229,19 @@ async function openDockIn(tabId, jobId) {
   } catch (e) { dlog("openDockIn.error", e); return false; }
 }
 
+// A running search is cancelled when a new one starts. Passes it already finished stay in the cache
+// (each is a complete, accurate result); the pass it was in the middle of is never recorded, and
+// anything that still arrives from it afterwards is ignored.
+async function cancelRunningJobs() {
+  const all = await chrome.storage.session.get(null);
+  const running = Object.entries(all).filter(([k, j]) => k.startsWith("job:") && j && j.id && j.status === "running").map(([, j]) => j);
+  for (const old of running) {
+    await patchJob(old.id, { status: "error", error: "Cancelled: a newer search was started.", cancelled: true, finished: Date.now() });
+    if (old.outlookTabId) await chrome.tabs.sendMessage(old.outlookTabId, { type: "cancelCollect", jobId: old.id }).catch(() => {});
+    dlog("cancelled", { id: old.id, raw: old.raw });
+  }
+}
+
 async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, folder, fuzzy, form, force }) {
   raw = String(raw || "").trim();
   if (!raw) return null;
@@ -273,8 +289,10 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
   });
   dlog("startJob", { id, raw, folder, history: !!history, fuzzy, force: !!force, mailbox,
     passes: passes.map((p) => [p.id, p.kql, p.fallback || null]) });
+  // Only one search can drive the Outlook tab: stop any search still running before starting this one.
+  await cancelRunningJobs();
   await patchJob(id, {
-    id, raw, kql: query.kql, passes, suggestions, folder, form: form || null,
+    id, raw, kql: query.kql, passes, suggestions, folder, form: form || null, cancelled: false,
     status: "running", phase: "start", progress: 2, outlookHidden: false,
     count: 0, rows: [], started: Date.now(), finished: null, error: null,
     truncated: false, fallbacks: [], cache: null, history: years, fuzzy, force: !!force,
@@ -393,6 +411,7 @@ async function runCollect(id, sourceTabId, settings) {
     if (lead.length) order.splice(0, order.length, ...lead, ...order.filter((i) => !lead.includes(i)));
   }
   dlog("passOrder", { id, order });
+  { const cur = await getJob(id); if (cur && cur.cancelled) { dlog("collect.skippedCancelled", { id }); return; } }
   // The content script reports progress and results with "jobProgress" messages.
   try {
     await chrome.tabs.sendMessage(tabId, { type: "collect", jobId: id, passes, order, max: job.max });
@@ -401,50 +420,25 @@ async function runCollect(id, sourceTabId, settings) {
   }
 }
 
-async function openResult({ jobId, key, target }) {
+async function openResult({ jobId, key }) {
   const job = await getJob(jobId);
   if (!job) return { ok: false, error: "This search has expired. Run it again." };
+  // Opening an email drives the Outlook tab, which would break a search still running in it.
+  if (job.status === "running") return { ok: false, error: "You can open emails once the search has finished." };
   const settings = await getSettings();
   const row = (job.rows || []).find((r) => r.key === key);
-  let mode = target || "same";
-  dlog("openResult", { jobId, target, status: job.status, hasRow: !!row });
-  // Never disturb the Outlook tab while a search is actively running.
-  if (mode === "same" && job.status === "running") mode = "tab";
+  dlog("openResult", { jobId, status: job.status, hasRow: !!row });
 
-  let outlookUrl = "https://" + settings.outlookHost + "/mail/";
-  if (job.outlookTabId) {
-    try {
-      const orig = await chrome.tabs.get(job.outlookTabId);
-      if (orig && OUTLOOK_RE.test(orig.url || "")) {
-        const u = new URL(orig.url);
-        const shared = u.pathname.match(/^(\/mail\/[^/@]+@[^/]+\/)/);
-        outlookUrl = u.origin + (shared ? shared[1] : "/mail/");
-      }
-    } catch (e) { /* closed */ }
-  }
-
-  let tabId;
-  if (mode === "window") {
-    const win = await chrome.windows.create({ url: outlookUrl, focused: true });
-    tabId = win && win.tabs && win.tabs[0] && win.tabs[0].id;
-    if (!tabId) return { ok: false, error: "Couldn't open a new Outlook window." };
-  } else if (mode === "tab") {
-    const created = await chrome.tabs.create({ url: outlookUrl, active: true });
-    tabId = created.id;
-  } else {
-    tabId = await findOutlookTab(job.outlookTabId, settings);
-    if (tabId !== job.outlookTabId) await patchJob(jobId, { outlookTabId: tabId });
-    const tab = await chrome.tabs.update(tabId, { active: true });
-    await chrome.windows.update(tab.windowId, { focused: true });
-  }
-
-  const isFreshTab = mode === "tab" || mode === "window";
-  dlog("openResult.opened", { mode, tabId });
-  if (!(await waitForContent(tabId, 45000, { needRows: isFreshTab }))) { dlog("openResult.notReady", { tabId }); return { ok: false, error: "Outlook isn't ready." }; }
+  const tabId = await findOutlookTab(job.outlookTabId, settings);
+  if (tabId !== job.outlookTabId) await patchJob(jobId, { outlookTabId: tabId });
+  const tab = await chrome.tabs.update(tabId, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true });
+  dlog("openResult.opened", { tabId });
+  if (!(await waitForContent(tabId, 45000))) { dlog("openResult.notReady", { tabId }); return { ok: false, error: "Outlook isn't ready." }; }
   try {
     const pass = row && job.passes && job.passes[row.pass];
     const res = await chrome.tabs.sendMessage(tabId, { type: "openRow", key, row, kql: pass ? pass.kql : job.kql });
-    dlog("openResult.done", { mode, ok: res && res.ok, error: res && res.error });
+    dlog("openResult.done", { ok: res && res.ok, error: res && res.error });
     return res;
   } catch (e) {
     return { ok: false, error: String(e) };

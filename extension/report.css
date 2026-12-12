@@ -121,6 +121,7 @@ th[aria-sort=ascending] button::after { border-bottom: 5px solid currentColor; }
 td { padding: 10px 12px; border-bottom: 1px solid var(--ds-stroke2); vertical-align: top; }
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr { cursor: pointer; }
+#results.searching tbody tr { cursor: default; }
 tbody tr:hover { background: var(--ds-bg-hover); }
 tbody tr:focus { outline: none; background: var(--ds-bg-selected); }
 .num { text-align: right; }
@@ -230,10 +231,3 @@ td.occ { font-variant-numeric: tabular-nums; color: var(--ds-fg2); }
 .pass.gone::before { background: var(--ds-fg3); }
 tr.gone td { opacity: .45; }
 tr.gone .subj { text-decoration: line-through; }
-.act-col { width: 68px; text-align: right; }
-.row-acts { white-space: nowrap; text-align: right; }
-.row-act { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 0;
-  border-radius: var(--ds-radius); background: transparent; color: var(--ds-fg3); cursor: pointer; vertical-align: middle; }
-.row-act:hover { background: var(--ds-bg-hover); color: var(--ds-brand-fg); }
-.row-act:focus-visible { outline: 2px solid var(--ds-fg1); outline-offset: -1px; }
-.row-act .ic { width: 15px; height: 15px; }

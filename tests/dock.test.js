@@ -60,6 +60,38 @@ async function test(name, fn) {
     await ol.evaluate(() => document.getElementById("m365-deep-search-dock").shadowRoot.querySelector("[data-a=close]").click());
     assert.ok(await ol.evaluate(() => !document.getElementById("m365-deep-search-dock")));
   });
+  console.log("a new search cancels the running one");
+  await ol.evaluate(() => document.getElementById("m365-deep-search-dock") && document.getElementById("m365-deep-search-dock").remove());
+  const ids = await sw.evaluate(async (x) => {
+    const a = await startJob({ raw: "project", sourceTabId: x, history: false, force: true });
+    await new Promise((r) => setTimeout(r, 1500)); // let it get going
+    const b = await startJob({ raw: "budget", sourceTabId: x, history: false, force: true });
+    return [a, b];
+  }, olId);
+  const jobOf = (id) => sw.evaluate(async (i) => (await chrome.storage.session.get("job:" + i))["job:" + i], id);
+  await test("the first search is cancelled", async () => {
+    const a = await jobOf(ids[0]);
+    assert.ok(a.cancelled && a.status === "error", JSON.stringify({ s: a.status, c: a.cancelled }));
+  });
+  await test("the second search finishes normally", async () => {
+    await sw.evaluate(async (i) => { for (let n = 0; n < 240; n++) { const j = (await chrome.storage.session.get("job:" + i))["job:" + i]; if (j && j.status !== "running") return; await new Promise((r) => setTimeout(r, 500)); } }, ids[1]);
+    const b = await jobOf(ids[1]);
+    assert.strictEqual(b.status, "done");
+    assert.ok(b.count > 0);
+  });
+  await test("the cancelled search stays cancelled (late progress ignored)", async () => assert.strictEqual((await jobOf(ids[0])).status, "error"));
+  await ol.evaluate(() => document.getElementById("m365-deep-search-dock") && document.getElementById("m365-deep-search-dock").remove());
+
+  console.log("emails open only after the search");
+  const early = await sw.evaluate(async (x) => {
+    const id = await startJob({ raw: "invoice", sourceTabId: x, history: false, force: true });
+    await new Promise((r) => setTimeout(r, 800));
+    const j = (await chrome.storage.session.get("job:" + id))["job:" + id];
+    const res = await openResult({ jobId: id, key: ((j.rows || [])[0] || { key: "x" }).key });
+    return { status: j.status, res };
+  }, olId);
+  await test("opening an email while searching is refused", () => assert.ok(early.status !== "running" || (early.res && early.res.ok === false), JSON.stringify(early)));
+
   console.log("page rules that forbid frames");
   csp = "frame-src https://outlook.office.com; child-src https://outlook.office.com";
   await ol.reload();

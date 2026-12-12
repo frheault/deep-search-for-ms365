@@ -22,7 +22,7 @@ Outlook search requires exact prefixes, prioritizes "Top results" over date orde
 ## Local installation
 
 1. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
-2. Click **Load unpacked** and select the `extension` folder (or the unzipped `dist/deep-search-for-outlook-<version>.zip`). Firefox: see [docs/DEPLOY.md](docs/DEPLOY.md#4-firefox-local-testing-and-amo).
+2. Click **Load unpacked** and select the `extension` folder (or the unzipped `dist/deep-search-for-ms365-<version>.zip`). Firefox: see [docs/DEPLOY.md](docs/DEPLOY.md#4-firefox-local-testing-and-amo).
 3. Open Outlook on the web, pin the extension icon, click it to open the search popup, and run a search.
 
 See [docs/USAGE.md](docs/USAGE.md), [docs/TESTING.md](docs/TESTING.md), [docs/DEPLOY.md](docs/DEPLOY.md), and [docs/PRIVACY.md](docs/PRIVACY.md).
@@ -35,7 +35,7 @@ Requires Node.js 18+.
 npm install                 # dev dependency: Playwright
 npm test                    # unit tests (~1 s)
 npm run test:e2e            # end-to-end tests against mock Outlook
-npm run build               # builds dist/deep-search-for-outlook-<version>.zip and -firefox.zip
+npm run build               # builds dist/deep-search-for-ms365-<version>.zip and -firefox.zip
 ```
 
 No build step is needed for development. Edit files in `extension/`, reload the extension in `chrome://extensions`, and reload your Outlook tab.

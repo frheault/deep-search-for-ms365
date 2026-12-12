@@ -46,7 +46,7 @@ build_chrome() {
   TMP=$(mktemp -d)
   trap 'rm -rf "$TMP"' RETURN
   stage "$TMP"
-  local OUT="dist/deep-search-for-outlook-$VERSION$SUFFIX.zip"
+  local OUT="dist/deep-search-for-ms365-$VERSION$SUFFIX.zip"
   rm -f "$OUT"
   (cd "$TMP" && zip -qr "$OLDPWD/$OUT" . -x "*.DS_Store")
   echo "Built $OUT"
@@ -64,13 +64,13 @@ build_firefox() {
     m.background = { scripts: ["dict.js", "query.js", "cache.js"].concat(fs.existsSync(p.replace("manifest.json", "debug.js")) ? ["debug.js"] : [], ["background.js"]) };
     m.browser_specific_settings = {
       gecko: {
-        id: "deep-search-for-outlook@local.extension",
+        id: "deep-search-for-ms365@local.extension",
         strict_min_version: "121.0"
       }
     };
     fs.writeFileSync(p, JSON.stringify(m, null, 2) + "\n");
   ' "$TMP/manifest.json"
-  local OUT="dist/deep-search-for-outlook-$VERSION$SUFFIX-firefox.zip"
+  local OUT="dist/deep-search-for-ms365-$VERSION$SUFFIX-firefox.zip"
   rm -f "$OUT"
   (cd "$TMP" && zip -qr "$OLDPWD/$OUT" . -x "*.DS_Store")
   echo "Built $OUT"

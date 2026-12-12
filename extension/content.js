@@ -897,6 +897,7 @@
     }
     return el;
   }
+  let openingRow = false;
   async function openRow(key, row, kql) {
     dlog("openRow", { path: location.pathname, rowsHere: findRows().length, found: !!findRowEl(key, row), direct: buildDirectRowQuery(row) });
     let el = findRowEl(key, row);
@@ -927,12 +928,30 @@
       sendResponse({ ok: true });
       return;
     }
+    if (msg.type === "cancelCollect") {
+      // Background cancelled this search (a newer one is starting): stop quietly, report nothing.
+      if (activeJob && activeJob === msg.jobId) {
+        dlog("cancelCollect", { jobId: msg.jobId });
+        activeRun++;
+        activeJob = null;
+        hideBanner();
+        setActiveFavicon(false);
+      }
+      sendResponse({ ok: true });
+      return;
+    }
     if (msg.type === "openDock") {
       openDock(msg.jobId).then((ok) => sendResponse({ ok }));
       return true;
     }
     if (msg.type === "closeDock") { closeDock(); sendResponse({ ok: true }); return; }
-    if (msg.type === "openRow") { openRow(msg.key, msg.row, msg.kql).then(sendResponse); return true; }
+    if (msg.type === "openRow") {
+      // One at a time: overlapping clicks would run overlapping Outlook searches and clobber each other.
+      if (openingRow) { sendResponse({ ok: false, error: "Still opening the previous email\u2026" }); return; }
+      openingRow = true;
+      openRow(msg.key, msg.row, msg.kql).then(sendResponse).finally(() => { openingRow = false; });
+      return true;
+    }
   });
 
   // ---------- wiring ----------

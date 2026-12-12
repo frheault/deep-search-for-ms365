@@ -41,7 +41,7 @@ By default the results open as a panel at the bottom of the Outlook tab: drag it
 - **Filter results** (`/`) performs fuzzy filtering; **Count matches for** toggles individual terms off/on to rescore.
 - **Refresh** forces a fresh re-run in the same tab; **Save search** pins the query; **Export** downloads a CSV.
 - Each row shows the full preview Outlook gave us, which is only its short excerpt (about 200 characters) and not the whole email.
-- Click any row (or press `Enter`) to focus Outlook and open that email.
+- Once the search has finished, click any row (or press `Enter`) to focus Outlook and open that email. While a search is running rows are not clickable, because opening an email would disturb the search in the Outlook tab.
 - The muted footer at the bottom reports `X results found over Y searches covering Z emails (U were cached) in W seconds`.
 
 ## How results are scored

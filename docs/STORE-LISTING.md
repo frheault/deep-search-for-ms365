@@ -1,6 +1,6 @@
 # Store Listing (Chrome Web Store / Edge Add-ons)
 
-**Version:** 3.5.0 (`dist/deep-search-for-outlook-3.5.0.zip`; Firefox: `-firefox.zip`)
+**Version:** 3.5.0 (`dist/deep-search-for-ms365-3.5.0.zip`; Firefox: `-firefox.zip`)
 
 **Name:** Deep Search for Outlook
 **Category:** Productivity

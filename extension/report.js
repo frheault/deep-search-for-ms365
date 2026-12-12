@@ -234,10 +234,7 @@
           : r.fallback
           ? '<span class="pass warn" title="Found by retrying as plain words: this search\u2019s filters (people, dates, categories\u2026) were not applied to this email. Check it.">' + I.warning + "Plain words</span>"
           : '<span class="pass p' + (r.pass || 0) + '" title="' + esc(p.label || "") + '">' + esc(PASS_SHORT[p.id] || p.label || "") + "</span>") + "</td>" +
-        '<td class="row-acts">' +
-          '<button type="button" class="row-act" data-open="tab" title="Open in a new tab" aria-label="Open in a new tab">' + I.open + "</button>" +
-          '<button type="button" class="row-act" data-open="window" title="Open in a new window" aria-label="Open in a new window">' + I.openWindow + "</button>" +
-        "</td></tr>";
+        "</tr>";
     }).join("");
     $("empty").hidden = list.length > 0;
     const secs = job.finished && job.started ? ((job.finished - job.started) / 1000).toFixed(1) : null;
@@ -444,6 +441,7 @@
   function onJob(j) {
     if (!j) return;
     job = j;
+    syncOpenable();
     if (!info) {
       info = DeepScore.extractTerms(job.raw, settings, job.suggestions);
       if (job.folder) $("folderFilter").value = job.folder;
@@ -489,28 +487,21 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => ($("toast").hidden = true), 3200);
   }
-  function openRow(tr, target) {
+  // Opening an email drives the Outlook tab, which would break a search still running in it:
+  // results can only be opened once the search has finished.
+  const canOpen = () => !job || job.status !== "running";
+  const syncOpenable = () => { const el = $("results"); if (el) el.classList.toggle("searching", !canOpen()); };
+  function openRow(tr) {
     if (!tr) return;
-    const mode = target || "same";
-    const msg = mode === "window" ? "Opening in a new window…"
-      : mode === "tab" ? "Opening in a new tab…"
-      : job && job.status === "running" ? "Search still running — opening in a new tab…"
-      : "Opening in Outlook…";
-    toast(msg);
-    chrome.runtime.sendMessage({ type: "openResult", jobId, key: tr.dataset.key, target: mode }, (r) => {
+    if (!canOpen()) { toast("You can open emails once the search has finished."); return; }
+    toast("Opening in Outlook\u2026");
+    chrome.runtime.sendMessage({ type: "openResult", jobId, key: tr.dataset.key }, (r) => {
       if (r && !r.ok) toast(r.error || "Couldn't open that email.");
-      else if (r && r.ok && mode === "same") toDock("collapse"); // Outlook is right here: get out of the way
+      else if (r && r.ok) toDock("collapse"); // Outlook is right here: get out of the way
     });
   }
-  $("tbody").addEventListener("click", (e) => {
-    const act = e.target.closest(".row-act");
-    const tr = e.target.closest("tr");
-    if (act) { e.stopPropagation(); openRow(tr, act.dataset.open); return; }
-    openRow(tr, "same");
-  });
-  $("tbody").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.target.closest(".row-act")) openRow(e.target.closest("tr"), "same");
-  });
+  $("tbody").addEventListener("click", (e) => openRow(e.target.closest("tr")));
+  $("tbody").addEventListener("keydown", (e) => { if (e.key === "Enter") openRow(e.target.closest("tr")); });
   function syncSortMenu() {
     const v = sort.key + ":" + sort.dir;
     const opt = Array.from($("sortBy").options).find((o) => o.value === v);
