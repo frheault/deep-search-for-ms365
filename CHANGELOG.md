@@ -1,6 +1,7 @@
 # Changelog
 
-## 3.6.0
+## 3.7.0
+- Security hardening: the broad `tabs` permission is replaced by Outlook-only host permissions, an explicit extension-page CSP is set, the results page can only be framed by the Outlook sites, and the release build contains no debug logger and no `downloads` permission.
 - Starting a new search cancels the one still running (its finished passes stay remembered; the pass it was in the middle of is not). Late results from a cancelled search are ignored.
 - Emails can only be opened from the results once the search has finished (opening one drives the Outlook tab and would break a running search); rows are not clickable while searching, and only one email opens at a time.
 - Closing the bottom panel while its search is running stops that search (finished passes stay remembered). The "Show Outlook to continue" button is no longer shown in the panel, since the panel lives in the Outlook tab itself.
@@ -10,9 +11,9 @@
 - Removed the per-row "open in a new tab / new window" buttons, which did not work reliably.
 - Tip documented: set Outlook's own message preview to 2 lines (Settings > Mail > Layout) so Deep Search has more text to match.
 - Release name: the package is now `deep-search-for-ms365`.
-- Everything below was prepared as 3.5.0 and ships in this version.
+- 3.5.0 and 3.6.0 were internal builds that were never published: everything listed under them ships in this version.
 
-## 3.5.0
+## 3.6.0 and 3.5.0 (internal builds, never published)
 - Scoring: new formula. Each term scores by match kind (exact, did-you-mean, other form, same root, part of word, typo) x where it appears (subject, sender, preview), plus bonuses for repeated words, matches in several fields and a subject that starts with the word. Words Outlook found only in the body are credited by how strict the pass was. Far fewer identical scores; ties are broken on the unrounded value.
 - Results: previews are no longer cut to 2 lines, and a note explains that they are only Outlook's short excerpt, not the full email.
 - Fix: running a search again after stopping it early no longer reopens the old, incomplete report; Refresh and Retry now ignore remembered results and search from scratch.

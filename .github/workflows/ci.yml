@@ -15,6 +15,8 @@ jobs:
         run: npm test
       - name: End-to-end tests (mock Outlook)
         run: xvfb-run -a npm run test:e2e
+      - name: Bottom panel, cancel and Stop tests
+        run: xvfb-run -a npm run test:dock
       - name: Build store package
         run: npm run build
       - uses: actions/upload-artifact@v4

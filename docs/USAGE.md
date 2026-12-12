@@ -2,11 +2,11 @@
 
 ## Starting a search
 
-- **Toolbar icon** (or `Alt+Shift+F`): opens the popup below the icon on the **Advanced** tab. Fill fields and click **Deep search** to open the results tab. Submitting an identical search that is already open focuses the existing results tab.
+- **Toolbar icon** (or `Alt+Shift+F`): opens the popup below the icon on the **Advanced** tab. Fill fields and click **Deep search**; the results open in the panel at the bottom of your Outlook tab (see Results page).
 - **Inside Outlook**: type in Outlook's search bar and click **Deep search** (`Alt+Shift+D`), or click the dropdown arrow for the Advanced form and Refine tool.
 - **Context menu**: select text on any page, right-click, and choose **Deep search Outlook**.
 
-While a search runs, the Outlook tab displays a status banner with a **Stop** button and a temporary magnifying glass favicon. Both revert automatically when the search finishes.
+While a search runs, the Outlook tab displays a status banner with a **Stop** button and a temporary magnifying glass favicon. Both revert automatically when the search finishes. Only one search runs at a time: starting another search, or closing the results panel, cancels the running one (what it had already finished stays remembered).
 
 ## Advanced form
 
@@ -37,11 +37,11 @@ As you type in the form, the **Recent searches** strip live-filters your encrypt
 
 Tip: Outlook's own layout setting (Settings > Mail > Layout) can show the preview on 2 lines instead of 1. Deep Search reads the preview Outlook shows, so 2 lines gives it more text to match and score.
 
-By default the results open as a panel at the bottom of the Outlook tab: drag its top edge to resize, use the buttons for collapse, taller/shorter, open in a window, and close. It collapses by itself when you open an email. Settings > Appearance > "Results open in" switches to a window or a tab.
+By default the results open as a panel at the bottom of the Outlook tab: drag its top edge to resize, use the buttons for collapse, taller/shorter, open in a window, and close (closing stops a search that is still running). It collapses by itself when you open an email or the Deep Search form. Settings > Appearance > "Results open in" switches to a window or a tab.
 
 - **Folders** and **Sort by** dropdowns filter and sort without re-running the search.
 - **Filter results** (`/`) performs fuzzy filtering; **Count matches for** toggles individual terms off/on to rescore.
-- **Refresh** forces a fresh re-run in the same tab; **Save search** pins the query; **Export** downloads a CSV.
+- **Refresh** forces a fresh re-run in the same place; **Save search** pins the query; **Export** downloads a CSV.
 - Each row shows the full preview Outlook gave us, which is only its short excerpt (about 200 characters) and not the whole email.
 - Once the search has finished, click any row (or press `Enter`) to focus Outlook and open that email. While a search is running rows are not clickable, because opening an email would disturb the search in the Outlook tab.
 - The muted footer at the bottom reports `X results found over Y searches covering Z emails (U were cached) in W seconds`.

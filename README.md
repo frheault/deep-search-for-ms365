@@ -2,7 +2,7 @@
 
 Chrome, Edge and Firefox extension for searching Outlook on the web (Microsoft 365 work/school accounts and Outlook.com).
 
-Outlook search requires exact prefixes, prioritizes "Top results" over date order, and caps results near 1,000 per query. This extension runs a sequence of paced searches in your open Outlook tab (strictest pass first) and displays combined, scored results in a dedicated tab. Everything runs locally in your browser with no external server.
+Outlook search requires exact prefixes, prioritizes "Top results" over date order, and caps results near 1,000 per query. This extension runs a sequence of paced searches in your open Outlook tab (strictest pass first) and displays combined, scored results in a panel docked at the bottom of that tab (or in a window or tab, if you prefer). Everything runs locally in your browser with no external server.
 
 > Not affiliated with or endorsed by Microsoft. Outlook and Microsoft 365 are trademarks of Microsoft Corporation.
 
@@ -13,8 +13,8 @@ Outlook search requires exact prefixes, prioritizes "Top results" over date orde
 - **Typo and word-form handling**: ~50,000-word English/French dictionary for spelling suggestions, plural/singular forms, root prefixes, custom synonyms, code splitting (`INV-2024-0457`), and client-side substring filtering (`*w65`).
 - **Older mail**: splits searches quarter by quarter to work past Outlook's per-search cap.
 - **Live-filtered search history**: past searches are encrypted locally (AES-GCM), sorted by most recently used, and filtered as you type in form fields.
-- **Tab deduplication and indicators**: identical searches focus the existing results tab instead of opening duplicates. While searching, the Outlook tab shows a status banner with a Stop button and a temporary magnifying glass favicon.
-- **Results panel**: results open as a resizable panel at the bottom of the Outlook tab (or in a window or tab, as you choose in Settings), so Outlook stays visible while it searches.
+- **One search at a time**: while searching, the Outlook tab shows a status banner with a Stop button and a temporary magnifying glass favicon. Starting a new search, or closing the results panel, cancels the one still running; finished passes stay remembered. An identical finished search is simply shown again.
+- **Results panel**: results open as a resizable, collapsible panel at the bottom of the Outlook tab (or in a window or tab, as you choose in Settings), so Outlook stays visible while it searches. Emails open from the results once the search has finished.
 - **Ranked results**: a 0-100 score per email built from match kind (exact, did-you-mean, other form, same root, part of a word, typo), where the word appears (subject, sender, preview) and how often. See [Scoring](docs/USAGE.md#how-results-are-scored).
 - **Fuzzy matching toggle**: turn off typo, synonym and word-form passes for an exact-only search; Refresh, Retry and saved searches keep the setting.
 - **Results table**: sortable by score, date, hits, sender, subject, or pass; term toggles; fuzzy filter; CSV export with formula-injection escaping; bottom summary line (`X results found over Y searches covering Z emails (U were cached) in W seconds`).
@@ -34,11 +34,16 @@ Requires Node.js 18+.
 ```bash
 npm install                 # dev dependency: Playwright
 npm test                    # unit tests (~1 s)
-npm run test:e2e            # end-to-end tests against mock Outlook
-npm run build               # builds dist/deep-search-for-ms365-<version>.zip and -firefox.zip
+npm run test:e2e            # end-to-end tests against mock Outlook (about 10 min)
+npm run test:dock           # bottom panel, cancel, Stop and frame-fallback tests
+npm run test:all            # all three
+npm run build               # release: dist/deep-search-for-ms365-<version>.zip and -firefox.zip
+npm run build:debug         # testing only: adds the debug logger, writes dist/unpacked/chrome-debug
 ```
 
-No build step is needed for development. Edit files in `extension/`, reload the extension in `chrome://extensions`, and reload your Outlook tab.
+No build step is needed for development. Edit files in `extension/`, reload the extension in `chrome://extensions`, and reload your Outlook tab. The `extension/` folder has no logger: to get debug log files (`Downloads/deep-search-debug/`), run `npm run build:debug` and load `dist/unpacked/chrome-debug` instead (see [docs/DEPLOY.md](docs/DEPLOY.md#debug-logging-testing-only)).
+
+Repository layout: `extension/` (the extension), `tests/` (unit, end-to-end and panel tests plus the mock Outlook page), `scripts/build.sh` (release and debug packaging), `docs/` (usage, architecture, testing, deployment, privacy, store listing, screenshots), `dist/` (build output, not committed).
 
 ## Known limits
 

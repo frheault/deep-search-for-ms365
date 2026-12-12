@@ -4,14 +4,14 @@
 
 1. Unzip the release folder (or clone this repo).
 2. Open `chrome://extensions` (Edge: `edge://extensions`) and enable **Developer mode**.
-3. Click **Load unpacked** and select the `extension` folder (or the unpacked test package folder containing `manifest.json`).
+3. Click **Load unpacked** and select the `extension` folder (or an unzipped package folder containing `manifest.json`).
 4. After edits, click **Reload** on the extension card and reload open Outlook tabs.
 
 Managed corporate browsers may restrict Developer mode; use a Private Chrome Web Store listing or admin policy below.
 
 ## 2. Chrome Web Store
 
-1. Run `npm run build`. This verifies `manifest.json`, syntax-checks all JS files, runs `npm test`, and outputs `dist/deep-search-for-ms365-<version>.zip` with `manifest.json` at the zip root.
+1. Run `npm run build`. This verifies the manifest, strips the debug logger, syntax-checks all JS files, runs `npm test`, and outputs `dist/deep-search-for-ms365-<version>.zip` (and `-firefox.zip`) with `manifest.json` at the zip root.
 2. Open the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole) and create or update the item by uploading the zip.
 3. Fill in the listing using [STORE-LISTING.md](STORE-LISTING.md), upload `extension/icons/icon128.png`, and upload 1280x800 screenshots from `docs/screenshots/`.
 4. Host [PRIVACY.md](PRIVACY.md) at a public HTTPS URL (e.g. GitHub Pages) and enter it in the Privacy tab along with the single-purpose statement, permission justifications, and data-use disclosures from [STORE-LISTING.md](STORE-LISTING.md).
@@ -39,13 +39,15 @@ Once published (Public or Private):
 
 ## Debug logging (testing only)
 
-`extension/debug.js` records search decisions (search text, KQL passes, waits, counts, errors; never senders, subjects or previews) and, when a search ends, writes `Downloads/deep-search-debug/deep-search-<jobId>.txt` and `deep-search-latest.txt` using the `downloads` permission. The unpacked `extension/` folder and `npm run build:debug` (`dist/*-debug.zip`, named "(DEBUG)") include it.
+`extension/debug.js` records search decisions (search text, KQL passes, waits, counts, errors; never senders, subjects or previews) and, when a search ends, writes `Downloads/deep-search-debug/deep-search-<jobId>.txt` and `deep-search-latest.txt` using the `downloads` permission.
 
-`npm run build` is the release build: it deletes `debug.js`, removes it from the manifest, drops the `downloads` permission and fails if any trace remains. Publish only those zips.
+The source `extension/` manifest does **not** list `debug.js` or the `downloads` permission, so loading that folder produces no log files. Run `npm run build:debug`: it writes `dist/deep-search-for-ms365-<version>-debug.zip` (and a Firefox variant), names the extension "(DEBUG)", and refreshes `dist/unpacked/chrome-debug`, a folder whose path never changes. Load that folder once with **Load unpacked**, then press **Reload** after each build.
+
+`npm run build` is the release build: it deletes `debug.js`, removes it from the manifest, drops the `downloads` permission and fails if any trace remains. Publish only those zips, never a `-debug` zip.
 
 ## Pre-release checklist
 
-- [ ] `npm test` and `npm run test:e2e` pass with zero console/page errors
+- [ ] `npm run test:all` passes with zero console/page errors, and `FULL_SPEED=1 npm run test:e2e` passes once against the unzipped release zip (`EXT_DIR=...`)
 - [ ] Manual checklist in [TESTING.md](TESTING.md) verified against a real Outlook mailbox
 - [ ] `docs/PRIVACY.md` hosted publicly (with GitHub issues link: `https://github.com/frheault/deep-search-for-ms365/issues`)
 - [ ] `extension/manifest.json`, `package.json`, and `CHANGELOG.md` versions match
