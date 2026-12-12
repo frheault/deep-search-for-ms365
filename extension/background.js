@@ -191,17 +191,18 @@ async function annotateRows(ctx, rows) {
   await self.DSCache.rememberRows(rows);
 }
 
-async function startJob({ raw, sourceTabId, reportTabId, history, folder, form, force }) {
+async function startJob({ raw, sourceTabId, reportTabId, history, folder, fuzzy, form, force }) {
   raw = String(raw || "").trim();
   if (!raw) return null;
   folder = folder || "all";
+  fuzzy = fuzzy !== false;
   const settings = await getSettings();
   const mailbox = await resolveMailboxForId(sourceTabId, settings);
-  const id = self.DeepSearch.searchId({ raw, history: !!history, folder, mailbox });
+  const id = self.DeepSearch.searchId({ raw, history: !!history, folder, fuzzy, mailbox });
   const reportUrl = chrome.runtime.getURL("report.html?job=" + id);
 
   // Record in encrypted local search history (auto-pruned by cacheDays).
-  self.DSCache.recordHistory({ q: raw, form: form || null, history: !!history, folder }, settings.cacheDays)
+  self.DSCache.recordHistory({ q: raw, form: form || null, history: !!history, folder, fuzzy }, settings.cacheDays)
     .catch((e) => console.warn("history", e));
 
   // Deduplicate: if a report tab for this exact search ID is already open and not forced to refresh, focus it.
@@ -218,7 +219,7 @@ async function startJob({ raw, sourceTabId, reportTabId, history, folder, form, 
 
   const { query, targets } = self.DeepSearch.buildTargets(raw, settings);
   const years = history ? Number(settings.historyYears) || 3 : 0;
-  const passes = self.DeepSearch.buildPasses(raw, settings, { history: years });
+  const passes = self.DeepSearch.buildPasses(raw, settings, { history: years, fuzzy });
   // "Did you mean": words that aren't in the dictionary, with the closest common word.
   const suggestions = [];
   query.explain.filter((e) => /^(word|must|optional)$/.test(e.kind) && !/[\s:"*]/.test(e.text)).forEach((e) => {
@@ -381,6 +382,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       reportTabId,
       history: !!msg.history,
       folder: msg.folder || "all",
+      fuzzy: msg.fuzzy !== false,
       form: msg.form || null,
       force: !!msg.force
     })

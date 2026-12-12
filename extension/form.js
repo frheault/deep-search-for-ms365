@@ -245,6 +245,13 @@
       inputs[name] = el("input", { type: "text", id, placeholder: ph });
       moreGrid.append(el("label", { for: id, text: label }), inputs[name]);
     });
+    inputs.fuzzy = el("input", { type: "checkbox" });
+    inputs.fuzzy.checked = true;
+    const fuzzyWrap = el("div", { class: "dsf-checks" }, [
+      el("label", { title: "Match typos, plural/singular forms, synonyms and word roots. Turn off for exact words only." },
+        [inputs.fuzzy, document.createTextNode("Fuzzy matching (typos & word forms)")])
+    ]);
+    moreGrid.append(el("span"), fuzzyWrap);
     more.appendChild(moreGrid);
 
     // Live-filtered past search history strip.
@@ -282,13 +289,14 @@
       inputs.where.value = "all";
       inputs.folder.value = entry.folder || "all";
       inputs.history.checked = !!entry.history;
+      inputs.fuzzy.checked = entry.fuzzy !== false;
       if (entry.form && typeof entry.form === "object") {
         Object.entries(entry.form).forEach(([k, val]) => {
           if (!inputs[k]) return;
           if (inputs[k].type === "checkbox") inputs[k].checked = !!val;
           else inputs[k].value = val == null ? "" : String(val);
         });
-        if (entry.form.where && entry.form.where !== "all" || entry.form.cc || entry.form.category || entry.form.attachName) {
+        if (entry.form.where && entry.form.where !== "all" || entry.form.cc || entry.form.category || entry.form.attachName || entry.form.fuzzy === false) {
           more.open = true;
         }
       } else if (entry.q) {
@@ -325,7 +333,7 @@
         fillBtn.addEventListener("click", () => applyValues(item));
         const runBtn = el("button", { type: "button", class: "dsf-recent-run", title: "Run this search now", "aria-label": "Run " + item.q, html: icon("search") });
         runBtn.addEventListener("click", () => {
-          if (opts.onSubmit) opts.onSubmit(item.q, { history: !!item.history, folder: item.folder || "all", form: item.form || null });
+          if (opts.onSubmit) opts.onSubmit(item.q, { history: !!item.history, folder: item.folder || "all", fuzzy: item.fuzzy !== false, form: item.form || null });
         });
         li.append(fillBtn, runBtn);
         recentList.append(li);
@@ -347,6 +355,7 @@
       more.open = false;
       inputs.where.value = "all";
       inputs.folder.value = "all";
+      inputs.fuzzy.checked = true;
       update();
       inputs.must.focus();
     });
@@ -360,7 +369,7 @@
         submitting = true;
         go.disabled = true;
         setTimeout(() => { submitting = false; go.disabled = false; }, 600);
-        opts.onSubmit(q, { history: inputs.history.checked, folder: inputs.folder.value || "all", form: v });
+        opts.onSubmit(q, { history: inputs.history.checked, folder: inputs.folder.value || "all", fuzzy: inputs.fuzzy.checked, form: v });
       }
     });
     form.addEventListener("keydown", (e) => e.stopPropagation()); // keep Outlook's shortcuts out

@@ -43,6 +43,7 @@
       query: raw,
       history: !!(opts && opts.history),
       folder: (opts && opts.folder) || "all",
+      fuzzy: !(opts && opts.fuzzy === false),
       form: (opts && opts.form) || null,
       sourceTabId: sourceTabId()
     }, () => window.close());

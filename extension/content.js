@@ -109,13 +109,13 @@
   async function deepSearch(raw, opts) {
     raw = String(raw || "").trim();
     if (!raw) return false;
-    clearRefine();
     try {
       chrome.runtime.sendMessage({
         type: "startJob",
         query: raw,
         history: !!(opts && opts.history),
         folder: (opts && opts.folder) || "all",
+        fuzzy: !(opts && opts.fuzzy === false),
         form: (opts && opts.form) || null
       });
     } catch (e) { /* reloaded */ }
@@ -124,13 +124,9 @@
   async function deepSearchFromBox() {
     const input = findSearchInput();
     const raw = input ? input.value.trim() : "";
-    if (!raw) { openPanel("adv"); return; }  // empty box: offer the form instead
+    if (!raw) { openPanel(); return; }  // empty box: offer the form instead
     deepSearch(raw);
   }
-
-  // ---------- refine results ----------
-  let refine = { text: "", mode: "fuzzy", hide: false };
-  let refineTimer = null;
 
   function findRows() {
     for (const sel of ROW_SELECTORS) {
@@ -139,49 +135,6 @@
     }
     return [];
   }
-  function rowText(r) {
-    return (r.innerText || r.textContent || "") + " " + (r.getAttribute("aria-label") || "");
-  }
-  function applyRefine() {
-    const rows = findRows();
-    const m = self.DeepSearch.makeMatcher(refine.text, refine.mode);
-    let shown = 0;
-    rows.forEach((r) => {
-      let want = null;
-      if (!m.empty && !m.error) {
-        if (m.test(rowText(r))) { shown++; want = "m365ds-hit"; }
-        else want = refine.hide ? "m365ds-hide" : "m365ds-dim";
-      }
-      // Only touch rows whose state changes, so re-applying never flickers.
-      ["m365ds-dim", "m365ds-hide", "m365ds-hit"].forEach((c) => {
-        if (c !== want && r.classList.contains(c)) r.classList.remove(c);
-      });
-      if (want && !r.classList.contains(want)) r.classList.add(want);
-    });
-    const active = !m.empty && !m.error;
-    setStatus(m.error ? m.error
-      : !rows.length ? "No results list found. Run a search first."
-      : active ? shown + " of " + rows.length + " loaded results match. Scroll the list to load more."
-      : rows.length + " results loaded.", !!m.error);
-    const menu = document.getElementById(MENU_ID);
-    if (menu) {
-      menu.classList.toggle("m365ds-active", active);
-      menu.title = active ? "Refining: " + shown + "/" + rows.length + " shown" : "Advanced search and refine";
-    }
-  }
-  function clearRefine() {
-    refine.text = "";
-    if (panel) panel.refineInput.value = "";
-    document.querySelectorAll(".m365ds-dim, .m365ds-hide, .m365ds-hit")
-      .forEach((r) => r.classList.remove("m365ds-dim", "m365ds-hide", "m365ds-hit"));
-    const menu = document.getElementById(MENU_ID);
-    if (menu) menu.classList.remove("m365ds-active");
-  }
-  function scheduleRefine() {
-    if (!refine.text) return;
-    clearTimeout(refineTimer);
-    refineTimer = setTimeout(applyRefine, 200);
-  }
 
   // ---------- panel ----------
   let panel = null;
@@ -189,36 +142,16 @@
     :host { all: initial; }
     :host([hidden]) { display: none !important; }
     .p { position: fixed; z-index: 2147483000; width: min(480px, calc(100vw - 16px)); max-height: 80vh; overflow: auto; box-sizing: border-box;
-      background: var(--ds-bg1); color: var(--ds-fg1); border-radius: var(--ds-radius-l); padding: 8px 16px 16px;
+      background: var(--ds-bg1); color: var(--ds-fg1); border-radius: var(--ds-radius-l); padding: 10px 16px 16px;
       box-shadow: var(--ds-shadow28); border: 1px solid var(--ds-stroke2);
       font-family: var(--ds-font); font-size: 14px; line-height: 20px; }
-    .tabs { display: flex; gap: 4px; margin: 0 -8px 12px; align-items: center; }
-    .tabs [role=tab] { position: relative; height: 36px; padding: 0 10px; border: 0; background: transparent; cursor: pointer;
-      font: 400 14px/20px var(--ds-font); color: var(--ds-fg2); border-radius: var(--ds-radius); }
-    .tabs [role=tab]:hover { background: var(--ds-bg-hover); color: var(--ds-fg1); }
-    .tabs [role=tab][aria-selected=true] { color: var(--ds-fg1); font-weight: 600; }
-    .tabs [role=tab][aria-selected=true]::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: 2px;
-      height: 3px; border-radius: 2px; background: var(--ds-brand-fg); }
-    .tabs .x { margin-left: auto; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+    .p-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; }
+    .p-title { font-weight: 600; font-size: 14px; line-height: 20px; color: var(--ds-fg1); }
+    .x { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
       border: 0; border-radius: var(--ds-radius); background: transparent; color: var(--ds-fg2); cursor: pointer; }
-    .tabs .x:hover { background: var(--ds-bg-hover); }
-    .tabs button:focus-visible { outline: 2px solid var(--ds-fg1); outline-offset: -2px; }
+    .x:hover { background: var(--ds-bg-hover); color: var(--ds-fg1); }
+    .x:focus-visible { outline: 2px solid var(--ds-fg1); outline-offset: -2px; }
     [hidden] { display: none !important; }
-    .r-row { display: flex; gap: 8px; }
-    .r-row input[type=text] { flex: 1; min-width: 0; }
-    .r-row input[type=text], .r-row select { font: inherit; height: 32px; padding: 0 10px; box-sizing: border-box;
-      background: var(--ds-bg1); color: var(--ds-fg1); border: 1px solid var(--ds-stroke1);
-      border-bottom-color: var(--ds-stroke-accessible); border-radius: var(--ds-radius); }
-    .r-row input:focus, .r-row select:focus { outline: none; border-bottom: 2px solid var(--ds-brand-fg); }
-    .r-opts { margin-top: 10px; font-size: 14px; display: flex; gap: 16px; align-items: center; }
-    .r-opts label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
-    .r-opts input { accent-color: var(--ds-brand); width: 16px; height: 16px; margin: 0; }
-    .r-status { margin-top: 10px; font-size: 12px; line-height: 16px; color: var(--ds-fg2); }
-    .r-status.err { color: var(--ds-danger); }
-    .r-help { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ds-stroke2); font-size: 12px; line-height: 16px; color: var(--ds-fg2); }
-    .r-help code { font: 12px/16px var(--ds-mono); background: var(--ds-bg3); color: var(--ds-fg1); padding: 0 4px; border-radius: 2px; }
-    button.link { background: none; border: 0; color: var(--ds-brand-fg); cursor: pointer; font: inherit; padding: 0; }
-    button.link:hover { text-decoration: underline; }
     .ic { width: 20px; height: 20px; }`;
 
   function buildPanel() {
@@ -227,27 +160,11 @@
     const sh = host.attachShadow({ mode: "open" });
     sh.innerHTML = `<style>${self.DSTheme.css(":host")}</style><style>${PANEL_CSS}</style>
       <div class="p" role="dialog" aria-label="Deep search">
-        <div class="tabs" role="tablist">
-          <button role="tab" data-tab="adv" aria-selected="true">Advanced search</button>
-          <button role="tab" data-tab="refine" aria-selected="false">Refine results</button>
-          <button class="x" aria-label="Close" title="Close (Esc)">${self.DSIcons.dismiss}</button>
+        <div class="p-head">
+          <span class="p-title">Deep Search</span>
+          <button type="button" class="x" aria-label="Close" title="Close (Esc)">${self.DSIcons.dismiss}</button>
         </div>
         <div data-panel="adv"></div>
-        <div data-panel="refine" hidden>
-          <div class="r-row">
-            <input type="text" id="rq" placeholder="budjet q3 -draft" aria-label="Refine text">
-            <select id="rm" aria-label="Match mode">
-              <option value="fuzzy">Fuzzy</option>
-              <option value="regex">Regex</option>
-            </select>
-          </div>
-          <div class="r-opts">
-            <label><input type="checkbox" id="rh"> Hide non-matches (otherwise dimmed)</label>
-            <button class="link" id="rc">Clear</button>
-          </div>
-          <div class="r-status" id="rs" aria-live="polite"></div>
-          <div class="r-help" id="rhelp"></div>
-        </div>
       </div>`;
     document.documentElement.appendChild(host);
     self.DSTheme.apply(host);
@@ -256,40 +173,12 @@
     const form = self.DeepSearchForm.mount($("[data-panel=adv]"), {
       onSubmit: (q, o) => { closePanel(); deepSearch(q, o); }, title: false
     });
-    const help = {
-      fuzzy: "Filters what Outlook already found, by sender, subject and preview. Tolerates typos " +
-        "(<code>budjet</code> finds budget), plural/singular and word roots. All words must match; " +
-        "<code>a|b</code> either one; <code>-word</code> exclude; <code>\"exact text\"</code>.",
-      regex: "JavaScript regular expression on sender, subject and preview. Case-insensitive unless " +
-        "you type a capital. Examples: <code>inv(oice)?\\s*#?\\d{4}</code>, <code>/^Marie/</code>, " +
-        "<code>\\b(q[34]|h2)\\b</code>."
-    };
-    const rq = $("#rq"), rm = $("#rm"), rh = $("#rh");
-    const showHelp = () => ($("#rhelp").innerHTML = help[rm.value]);
-    rq.addEventListener("input", () => { refine.text = rq.value; applyRefine(); });
-    rm.addEventListener("change", () => { refine.mode = rm.value; showHelp(); applyRefine(); });
-    rh.addEventListener("change", () => { refine.hide = rh.checked; applyRefine(); });
-    $("#rc").addEventListener("click", () => { clearRefine(); applyRefine(); rq.focus(); });
-    showHelp();
-
-    sh.querySelectorAll("[role=tab]").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab)));
     $(".x").addEventListener("click", closePanel);
     box.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanel(); e.stopPropagation(); });
-
-    function selectTab(t) {
-      sh.querySelectorAll("[role=tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
-      sh.querySelectorAll("[data-panel]").forEach((p) => (p.hidden = p.dataset.panel !== t));
-      if (t === "refine") { applyRefine(); rq.focus(); } else form.focus();
-    }
-    return { host, box, selectTab, refineInput: rq, status: $("#rs") };
+    return { host, box, focus: () => form.focus(), reloadHistory: () => form.reloadHistory && form.reloadHistory() };
   }
 
-  function setStatus(text, isErr) {
-    if (!panel) return;
-    panel.status.textContent = text;
-    panel.status.classList.toggle("err", !!isErr);
-  }
-  function openPanel(tab) {
+  function openPanel() {
     if (!panel) panel = buildPanel();
     const anchor = document.getElementById(MENU_ID) || document.getElementById(BTN_ID);
     const r = anchor ? anchor.getBoundingClientRect() : { left: 20, bottom: 60, right: 400 };
@@ -299,7 +188,8 @@
     panel.box.style.top = Math.round(r.bottom + 6) + "px";
     panel.box.style.maxHeight = Math.max(240, window.innerHeight - r.bottom - 18) + "px";
     panel.box.style.left = Math.round(Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))) + "px";
-    panel.selectTab(tab || "adv");
+    panel.reloadHistory();
+    panel.focus();
   }
   function closePanel() {
     if (!panel) return;
@@ -308,7 +198,7 @@
   }
   function togglePanel() {
     if (panel && !panel.host.hidden) closePanel();
-    else openPanel((refine.text && "refine") || undefined);
+    else openPanel();
   }
   document.addEventListener("mousedown", (e) => {
     if (!panel || panel.host.hidden) return;
@@ -338,8 +228,8 @@
     menu.id = MENU_ID;
     menu.type = "button";
     menu.className = "m365ds-menu";
-    menu.title = "Advanced search and refine";
-    menu.setAttribute("aria-label", "Advanced search and refine results");
+    menu.title = "Advanced search";
+    menu.setAttribute("aria-label", "Advanced search");
     menu.innerHTML = self.DSIcons.chevron;
     menu.addEventListener("mousedown", (e) => e.preventDefault());
     menu.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); togglePanel(); });
@@ -739,14 +629,11 @@
   // ---------- wiring ----------
   document.addEventListener("keydown", (e) => {
     if (e.altKey && e.shiftKey && (e.key === "D" || e.key === "d")) { e.preventDefault(); deepSearchFromBox(); }
-    if (e.altKey && e.shiftKey && (e.key === "R" || e.key === "r")) { e.preventDefault(); openPanel("refine"); }
   }, true);
 
-  // Outlook re-renders often: keep the buttons in place, and re-apply refine to
-  // rows that load as the list scrolls.
-  const obs = new MutationObserver((muts) => {
+  // Outlook re-renders often: keep the buttons in place.
+  const obs = new MutationObserver(() => {
     injectButtons();
-    if (refine.text && muts.some((m) => !(m.target instanceof Element) || !m.target.closest("#" + HOST_ID))) scheduleRefine();
   });
   obs.observe(document.documentElement, { childList: true, subtree: true });
   injectButtons();

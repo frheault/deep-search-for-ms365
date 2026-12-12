@@ -535,6 +535,13 @@
   function buildPasses(raw, settings, opts) {
     const s = Object.assign({}, DEFAULTS, settings || {});
     opts = opts || {};
+    if (opts.fuzzy === false) {
+      s.wordForms = false;
+      s.stemming = false;
+      s.includeSynonyms = false;
+      s.typos = 0;
+      s.relax = false;
+    }
     const steps = [
       { id: "exact", label: "Exact words", o: { wordForms: false, stemming: false, includeSynonyms: false } },
       { id: "forms", label: "Plural, singular and synonyms", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: false }, when: s.wordForms || s.includeSynonyms },
@@ -825,7 +832,7 @@
   function searchId(opts) {
     const o = opts || {};
     const normQ = String(o.raw || "").trim().replace(/\s+/g, " ").toLowerCase();
-    const key = [normQ, o.history ? "1" : "0", o.folder || "all", o.mailbox || ""].join("|");
+    const key = [normQ, o.history ? "1" : "0", o.folder || "all", o.fuzzy === false ? "0" : "1", o.mailbox || ""].join("|");
     let h1 = 0x811c9dc5, h2 = 0x01000193;
     for (let i = 0; i < key.length; i++) {
       const c = key.charCodeAt(i);

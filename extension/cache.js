@@ -276,6 +276,7 @@
       form: entry.form || (prev && prev.form) || null,
       history: !!entry.history,
       folder,
+      fuzzy: entry.fuzzy !== false,
       at: prev ? prev.at : now,
       lastUsed: now,
       uses: (prev ? prev.uses || 1 : 0) + 1

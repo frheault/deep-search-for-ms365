@@ -67,6 +67,7 @@ test("cc, category, attachment name, importance", () => {
 console.log("passes");
 test("passes go strict to loose and skip duplicates", () => {
   assert.deepStrictEqual(D.buildPasses("budget q3").map((p) => p.id), ["exact", "forms", "root", "typos", "any"]);
+  assert.deepStrictEqual(D.buildPasses("budget q3", {}, { fuzzy: false }).map((p) => p.id), ["exact"]);
   assert.deepStrictEqual(D.buildPasses("invoice").map((p) => p.id), ["exact", "forms", "root", "typos"]);
 });
 test("older mail: one pass per quarter, newest first", () => {
