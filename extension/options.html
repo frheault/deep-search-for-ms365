@@ -23,10 +23,11 @@
       </div>
     </div>
     <div class="field">
-      <span id="l-rw">Results page opens in<small>A new window keeps the Outlook tab visible while it searches. Chrome slows hidden tabs, which can make Outlook answer late or not at all.</small></span>
-      <select id="reportInWindow" aria-labelledby="l-rw">
-        <option value="1">A new window (recommended)</option>
-        <option value="0">A new tab</option>
+      <span id="l-rw">Results open in<small>The bottom panel keeps the Outlook tab visible while it searches (Chrome slows hidden tabs). If Outlook blocks it, a window is used.</small></span>
+      <select id="reportMode" aria-labelledby="l-rw">
+        <option value="dock">A panel at the bottom of Outlook (recommended)</option>
+        <option value="window">A separate window</option>
+        <option value="tab">A new tab</option>
       </select>
     </div>
     <div class="field">

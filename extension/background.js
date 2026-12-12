@@ -206,7 +206,27 @@ async function annotateRows(ctx, rows) {
   await self.DSCache.rememberRows(rows);
 }
 
-async function startJob({ raw, sourceTabId, reportTabId, history, folder, fuzzy, form, force }) {
+// How the results page is shown: "dock" (bottom panel inside the Outlook tab), "window" or "tab".
+function reportModeOf(settings) {
+  return settings.reportMode || (settings.reportInWindow === false ? "tab" : "window");
+}
+// Shows the results page as a bottom dock in an Outlook tab. false if that tab can't host it
+// (no content script, or Outlook's page rules block the frame): the caller then opens a window.
+async function openDockIn(tabId, jobId) {
+  if (!tabId) return false;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab || !OUTLOOK_RE.test(tab.url || "")) return false;
+    const res = await Promise.race([
+      chrome.tabs.sendMessage(tabId, { type: "openDock", jobId }),
+      new Promise((r) => setTimeout(() => r(null), 7000))
+    ]);
+    dlog("openDockIn", { tabId, jobId, ok: !!(res && res.ok) });
+    return !!(res && res.ok);
+  } catch (e) { dlog("openDockIn.error", e); return false; }
+}
+
+async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, folder, fuzzy, form, force }) {
   raw = String(raw || "").trim();
   if (!raw) return null;
   folder = folder || "all";
@@ -220,8 +240,14 @@ async function startJob({ raw, sourceTabId, reportTabId, history, folder, fuzzy,
   self.DSCache.recordHistory({ q: raw, form: form || null, history: !!history, folder, fuzzy }, settings.cacheDays)
     .catch((e) => console.warn("history", e));
 
+  const mode = reportModeOf(settings);
+  const dockTab = dockTabId || sourceTabId;
   // Deduplicate: if a report tab for this exact search ID is already open and not forced to refresh, focus it.
-  if (!force && !reportTabId) {
+  if (!force && !reportTabId && mode === "dock" && dockTab) {
+    // Dock mode: an identical, finished search is simply shown again in the dock.
+    const prev = await getJob(id);
+    if (prev && prev.status === "done" && !prev.stoppedByUser && (prev.count || 0) > 0 && await openDockIn(dockTab, id)) return id;
+  } else if (!force && !reportTabId) {
     const existingTabs = await chrome.tabs.query({ url: reportUrl });
     const existingJob = await getJob(id);
     // A stopped, empty or failed report is not worth showing again: run the search anew.
@@ -265,7 +291,14 @@ async function startJob({ raw, sourceTabId, reportTabId, history, folder, fuzzy,
 
   const activateReport = !passes.length;
   let reportTab;
-  if (reportTabId) {
+  let docked = false;
+  if (mode === "dock" && !reportTabId && dockTab && passes.length) {
+    docked = await openDockIn(dockTab, id);
+    if (docked) await patchJob(id, { dock: true, dockTabId: dockTab });
+  }
+  if (docked) {
+    // Shown inside the Outlook tab: no extra tab or window.
+  } else if (reportTabId) {
     reportTab = await chrome.tabs.update(reportTabId, { url: reportUrl, active: activateReport });
   } else {
     const existingTabs = await chrome.tabs.query({ url: reportUrl });
@@ -286,7 +319,7 @@ async function startJob({ raw, sourceTabId, reportTabId, history, folder, fuzzy,
       }
     }
   }
-  await patchJob(id, { reportTabId: reportTab.id });
+  if (reportTab) await patchJob(id, { reportTabId: reportTab.id });
 
   // Extra places, opened as background tabs when chosen in Settings.
   targets.filter((t) => t.id !== "outlook").forEach((t) => chrome.tabs.create({ url: t.url, active: false }));
@@ -445,11 +478,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || (sender && sender.id && sender.id !== chrome.runtime.id)) return;
   if (msg.type === "startJob" || msg.type === "deepSearch") {
     const sourceTabId = msg.sourceTabId || (sender.tab && sender.tab.id);
-    const reportTabId = msg.reuseTab && sender.tab ? sender.tab.id : undefined;
+    // The results page inside the dock is an iframe of the Outlook tab: never navigate that tab.
+    const fromDock = !!(sender && sender.tab && sender.frameId > 0);
+    const reportTabId = msg.reuseTab && sender.tab && !fromDock ? sender.tab.id : undefined;
     startJob({
       raw: msg.query,
       sourceTabId,
       reportTabId,
+      dockTabId: fromDock ? sender.tab.id : undefined,
       history: !!msg.history,
       folder: msg.folder || "all",
       fuzzy: msg.fuzzy !== false,
@@ -485,6 +521,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true });
     });
     return true;
+  }
+  if (msg.type === "popOutReport" && msg.jobId && sender.tab) {
+    const fromTab = sender.tab.id;
+    chrome.windows.create({ url: chrome.runtime.getURL("report.html?job=" + encodeURIComponent(msg.jobId)), focused: true, type: "normal" })
+      .then((win) => {
+        chrome.tabs.sendMessage(fromTab, { type: "closeDock" }).catch(() => {});
+        return patchJob(msg.jobId, { dock: false, reportTabId: win.tabs && win.tabs[0] && win.tabs[0].id });
+      }).catch((e) => dlog("popOut.error", e));
+    return;
   }
   if (msg.type === "focusOutlook" && msg.jobId) {
     getJob(msg.jobId).then(async (job) => {

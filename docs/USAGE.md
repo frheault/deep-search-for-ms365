@@ -35,6 +35,8 @@ As you type in the form, the **Recent searches** strip live-filters your encrypt
 
 ## Results page
 
+By default the results open as a panel at the bottom of the Outlook tab: drag its top edge to resize, use the buttons for collapse, taller/shorter, open in a window, and close. It collapses by itself when you open an email. Settings > Appearance > "Results open in" switches to a window or a tab.
+
 - **Folders** and **Sort by** dropdowns filter and sort without re-running the search.
 - **Filter results** (`/`) performs fuzzy filtering; **Count matches for** toggles individual terms off/on to rescore.
 - **Refresh** forces a fresh re-run in the same tab; **Save search** pins the query; **Export** downloads a CSV.

@@ -2,6 +2,10 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const jobId = new URLSearchParams(location.search).get("job");
+  // Shown inside the bottom dock of the Outlook tab (iframe): tell the page around us what to do.
+  const EMBED = new URLSearchParams(location.search).has("embed");
+  const toDock = (type) => { if (EMBED) { try { parent.postMessage({ dsDock: true, type }, "*"); } catch (e) { /* ignore */ } } };
+  if (EMBED) { document.documentElement.classList.add("embedded"); toDock("ready"); }
   const KEY = "job:" + jobId;
   const openedAt = Date.now();
   let settings = DeepSearch.DEFAULTS;
@@ -412,6 +416,7 @@
     if (fo) fo.addEventListener("click", () => chrome.runtime.sendMessage({ type: "focusOutlook", jobId }));
   }
   function finishDock() {
+    toDock("expand"); // results are in: make sure a collapsed dock opens again
     renderMessages();
     stopLoading();
     clearInterval(watchdogTimer);
@@ -494,6 +499,7 @@
     toast(msg);
     chrome.runtime.sendMessage({ type: "openResult", jobId, key: tr.dataset.key, target: mode }, (r) => {
       if (r && !r.ok) toast(r.error || "Couldn't open that email.");
+      else if (r && r.ok && mode === "same") toDock("collapse"); // Outlook is right here: get out of the way
     });
   }
   $("tbody").addEventListener("click", (e) => {

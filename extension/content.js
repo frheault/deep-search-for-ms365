@@ -376,6 +376,105 @@
     try { chrome.runtime.sendMessage({ type: "jobProgress", jobId, patch }); } catch (e) { /* ignore */ }
   }
 
+  // ---------- bottom dock: the results page, shown inside this Outlook tab ----------
+  // Keeps Outlook the visible, active tab (Chrome slows hidden tabs) while results are on screen.
+  // The results page is the extension's own report.html in an iframe, so it is the same page,
+  // scoring and filters as the separate window. If Outlook's page rules block the frame, it never
+  // reports back; we then remove the dock and the background opens a window instead.
+  const DOCK_ID = "m365-deep-search-dock";
+  const DOCK_BAR = 30;
+  let dock = null;
+  const extOrigin = () => { try { return new URL(chrome.runtime.getURL("/")).origin; } catch (e) { return ""; } };
+  function dockClamp(h) { return Math.max(160, Math.min(h, window.innerHeight - 90)); }
+  function buildDock() {
+    const host = document.createElement("div");
+    host.id = DOCK_ID;
+    const sh = host.attachShadow({ mode: "open" });
+    sh.innerHTML = `<style>
+      :host { all: initial; }
+      .d { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483001; display: flex; flex-direction: column;
+        background: #fff; border-top: 2px solid #0f6cbd; box-shadow: 0 -6px 24px rgba(0,0,0,.28); font: 12px/16px "Segoe UI", system-ui, sans-serif; }
+      .grip { height: 8px; margin-top: -6px; cursor: ns-resize; touch-action: none; }
+      .bar { height: ${DOCK_BAR - 2}px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: #0f6cbd; color: #fff; flex: none; }
+      .bar b { font-weight: 600; flex: 1; }
+      .bar button { all: unset; cursor: pointer; width: 24px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; }
+      .bar button:hover { background: rgba(255,255,255,.2); }
+      .bar svg { width: 14px; height: 14px; fill: currentColor; }
+      iframe { border: 0; width: 100%; flex: 1; min-height: 0; background: #fff; }
+      .d.min iframe { display: none; }
+      .d.min { height: auto !important; }
+    </style>
+    <div class="d" role="region" aria-label="Deep Search results">
+      <div class="grip" title="Drag to resize"></div>
+      <div class="bar">
+        <b>Deep Search</b>
+        <button type="button" data-a="toggle" title="Collapse / expand" aria-label="Collapse or expand"><svg viewBox="0 0 20 20"><path d="M4 7l6 6 6-6z"/></svg></button>
+        <button type="button" data-a="grow" title="Taller / shorter" aria-label="Make taller"><svg viewBox="0 0 20 20"><path d="M3 4h14v2H3zm0 5h14v2H3zm0 5h14v2H3z" opacity=".0"/><path d="M5 12l5-5 5 5z"/></svg></button>
+        <button type="button" data-a="popout" title="Open in its own window" aria-label="Open in a window"><svg viewBox="0 0 20 20"><path d="M11 3h6v6h-2V6.4l-5.3 5.3-1.4-1.4L13.6 5H11zM4 6h5v2H5v7h7v-4h2v6H3V6z"/></svg></button>
+        <button type="button" data-a="close" title="Close" aria-label="Close"><svg viewBox="0 0 20 20"><path d="M5.3 4l4.7 4.7L14.7 4 16 5.3 11.3 10l4.7 4.7-1.3 1.3L10 11.3 5.3 16 4 14.7 8.7 10 4 5.3z"/></svg></button>
+      </div>
+      <iframe title="Deep Search results"></iframe>
+    </div>`;
+    document.documentElement.appendChild(host);
+    const box = sh.querySelector(".d"), frame = sh.querySelector("iframe"), grip = sh.querySelector(".grip");
+    const d = { host, box, frame, jobId: null, height: dockClamp(Math.round(window.innerHeight * 0.5)), min: false, ready: null };
+    box.style.height = d.height + "px";
+    try { chrome.storage.local.get("dockHeight", (s) => { if (s && s.dockHeight) { d.height = dockClamp(s.dockHeight); if (!d.min) box.style.height = d.height + "px"; } }); } catch (e) { /* ignore */ }
+    const setMin = (m) => { d.min = m; box.classList.toggle("min", m); if (!m) box.style.height = d.height + "px"; };
+    d.setMin = setMin;
+    sh.querySelector(".bar").addEventListener("click", (e) => {
+      const a = e.target.closest("button") && e.target.closest("button").dataset.a;
+      if (a === "toggle") setMin(!d.min);
+      else if (a === "grow") { setMin(false); d.height = dockClamp(d.height > window.innerHeight * 0.6 ? Math.round(window.innerHeight * 0.4) : Math.round(window.innerHeight * 0.85)); box.style.height = d.height + "px"; }
+      else if (a === "popout") { try { chrome.runtime.sendMessage({ type: "popOutReport", jobId: d.jobId }); } catch (er) { /* ignore */ } }
+      else if (a === "close") closeDock();
+    });
+    grip.addEventListener("pointerdown", (e) => {
+      grip.setPointerCapture(e.pointerId);
+      setMin(false);
+      const move = (ev) => { d.height = dockClamp(window.innerHeight - ev.clientY); box.style.height = d.height + "px"; };
+      const up = () => {
+        grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up);
+        try { chrome.storage.local.set({ dockHeight: d.height }); } catch (er) { /* ignore */ }
+      };
+      grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up);
+    });
+    return d;
+  }
+  function closeDock() {
+    if (!dock) return;
+    dock.host.remove();
+    dock = null;
+  }
+  // Resolves true once the results page inside the frame says it is up; false if it never does
+  // (blocked frame), in which case the dock is removed.
+  function openDock(jobId) {
+    return new Promise((resolve) => {
+      if (!dock) dock = buildDock();
+      const d = dock;
+      d.jobId = jobId;
+      d.setMin(false);
+      let settled = false;
+      let timer = null;
+      d.ready = (ok) => { if (settled) return; settled = true; clearTimeout(timer); if (!ok) closeDock(); resolve(ok); };
+      // How long the results page has to answer (a storage key lets tests shorten it).
+      let waitMs = 5000;
+      const start = () => {
+        timer = setTimeout(() => { dlog("dock.timeout", { jobId, waitMs }); d.ready(false); }, waitMs);
+        d.frame.src = chrome.runtime.getURL("report.html?job=" + encodeURIComponent(jobId) + "&embed=1");
+        dlog("dock.open", { jobId });
+      };
+      try { chrome.storage.local.get("dockTimeoutMs", (s) => { if (s && Number(s.dockTimeoutMs) > 0) waitMs = Number(s.dockTimeoutMs); start(); }); } catch (e) { start(); }
+    });
+  }
+  window.addEventListener("message", (e) => {
+    if (!dock || e.origin !== extOrigin() || !e.data || e.data.dsDock !== true) return;
+    if (e.data.type === "ready") { if (dock.ready) dock.ready(true); }
+    else if (e.data.type === "collapse") dock.setMin(true);
+    else if (e.data.type === "expand") dock.setMin(false);
+    else if (e.data.type === "close") closeDock();
+  });
+
   // ---------- active-search banner & temporary favicon ----------
   let savedIcons = null;
   function setActiveFavicon(on) {
@@ -828,6 +927,11 @@
       sendResponse({ ok: true });
       return;
     }
+    if (msg.type === "openDock") {
+      openDock(msg.jobId).then((ok) => sendResponse({ ok }));
+      return true;
+    }
+    if (msg.type === "closeDock") { closeDock(); sendResponse({ ok: true }); return; }
     if (msg.type === "openRow") { openRow(msg.key, msg.row, msg.kql).then(sendResponse); return true; }
   });
 

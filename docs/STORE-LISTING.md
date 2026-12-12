@@ -19,6 +19,7 @@ Search features:
 - Fuzzy matching toggle: switch off typo, synonym and word-form passes for exact-only searches.
 - Live-filtered past search history sorted by most recently used.
 - Tab deduplication: repeating an open search focuses the existing results tab.
+- Results panel docked at the bottom of the Outlook tab (resizable, collapsible), or a separate window or tab.
 - Visual indicators: active-search banner with a Stop button and temporary magnifying glass favicon on the Outlook tab while collecting results.
 
 Results page:

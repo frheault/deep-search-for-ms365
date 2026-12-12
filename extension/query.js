@@ -20,6 +20,7 @@
     cache: true,              // remember searches (hashes on disk, text in memory only)
     cacheDays: 30,            // days to retain hashed cache and encrypted search history
     theme: "system",          // system | light | dark
+    reportMode: "dock",       // dock (bottom panel in the Outlook tab) | window | tab
     reportInWindow: true,     // results page opens in its own window, so the Outlook tab is never hidden
     panelWidth: 540,          // px: width of the Deep Search window under Outlook's search bar
     loadingMessages: "tips",  // tips | playful | off

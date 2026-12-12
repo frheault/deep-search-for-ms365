@@ -14,7 +14,7 @@
     const t = Object.assign({}, D.targets, stored.targets || {});
     radio("theme", s.theme || "system");
     radio("loadingMessages", s.loadingMessages || "tips");
-    $("reportInWindow").value = s.reportInWindow === false ? "0" : "1";
+    $("reportMode").value = s.reportMode || (s.reportInWindow === false ? "tab" : "dock");
     $("panelWidth").value = String(s.panelWidth || 540);
     if (!$("panelWidth").value) $("panelWidth").value = "540";
     $("maxResults").value = String(s.maxResults);
@@ -63,7 +63,8 @@
       loadingMessages: radioValue("loadingMessages") || "tips",
       targets: { outlook: true, m365: $("t_m365").checked, sharepoint: $("t_sharepoint").checked },
       sharepointHost: spHost,
-      reportInWindow: $("reportInWindow").value !== "0",
+      reportMode: $("reportMode").value,
+      reportInWindow: $("reportMode").value !== "tab",
       panelWidth: Number($("panelWidth").value),
       maxResults: Number($("maxResults").value),
       historyYears: Number($("historyYears").value),

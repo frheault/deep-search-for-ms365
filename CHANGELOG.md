@@ -9,6 +9,7 @@
 - Settings > Appearance: width of the Deep Search window under Outlook's search bar (Narrow 420, Normal 540 (default), Wide 720). The toolbar popup is 750 px wide.
 - The results page now opens in its own window (Settings > Appearance: window or tab). With the results tab in front, the Outlook tab was hidden and Chrome slowed it down, so Outlook's results appeared very late or not at all. The Outlook tab is also made the visible tab of its own window while it searches.
 - Passes that found emails last time now run first (most results first); the rest keep their strict-to-loose order. Each email keeps the strictest pass that found it, and the progress list follows whatever order the passes ran in.
+- Results can open as a panel docked at the bottom of the Outlook tab (Settings > Appearance > Results open in; the default). The Outlook tab stays the visible tab, so Chrome never slows it down; the panel can be dragged taller or shorter, collapsed, expanded, popped out into a window or closed, and collapses itself when you open an email. If the panel cannot load, a results window opens instead.
 - Progress list: each pass now says "N new · M already found", "no results" or "skipped" instead of a bare "0 new emails".
 - Fix: Refresh, Retry, "older mail" and saved searches now keep the Fuzzy matching setting (saved searches store it too).
 - Must-have words, bare or typed in quotes (+"word"), are searched both quoted and unquoted, since Outlook handles bare words poorly.

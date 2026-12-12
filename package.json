@@ -8,7 +8,8 @@
     "test": "node tests/unit.test.js",
     "test:e2e": "node tests/e2e.test.js",
     "build": "bash scripts/build.sh",
-    "build:debug": "bash scripts/build.sh all --debug"
+    "build:debug": "bash scripts/build.sh all --debug",
+    "test:dock": "node tests/dock.test.js"
   },
   "devDependencies": {
     "playwright": "^1.49.0"

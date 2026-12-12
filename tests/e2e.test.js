@@ -29,7 +29,7 @@ async function test(name, fn) {
   await ctx.route("https://outlook.office.com/**", (r) => r.fulfill({ contentType: "text/html", body: MOCK }));
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent("serviceworker");
   const extId = sw.url().split("/")[2];
-  await sw.evaluate(() => chrome.storage.sync.set({ historyYears: 3, maxResults: 150 }));
+  await sw.evaluate(() => chrome.storage.sync.set({ historyYears: 3, maxResults: 150, reportMode: "window" }));
   const errors = [];
   const watch = (p, n) => { p.on("pageerror", (e) => errors.push(n + ": " + e.message)); p.on("console", (m) => { if (m.type() === "error") errors.push(n + ": " + m.text()); }); };
 
