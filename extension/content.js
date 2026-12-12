@@ -187,6 +187,7 @@
   let panel = null;
   const PANEL_CSS = `
     :host { all: initial; }
+    :host([hidden]) { display: none !important; }
     .p { position: fixed; z-index: 2147483000; width: min(480px, calc(100vw - 16px)); max-height: 80vh; overflow: auto; box-sizing: border-box;
       background: var(--ds-bg1); color: var(--ds-fg1); border-radius: var(--ds-radius-l); padding: 8px 16px 16px;
       box-shadow: var(--ds-shadow28); border: 1px solid var(--ds-stroke2);
@@ -293,13 +294,18 @@
     const anchor = document.getElementById(MENU_ID) || document.getElementById(BTN_ID);
     const r = anchor ? anchor.getBoundingClientRect() : { left: 20, bottom: 60, right: 400 };
     panel.host.hidden = false;
+    panel.host.style.display = "";
     const w = Math.min(480, window.innerWidth - 16);
     panel.box.style.top = Math.round(r.bottom + 6) + "px";
     panel.box.style.maxHeight = Math.max(240, window.innerHeight - r.bottom - 18) + "px";
     panel.box.style.left = Math.round(Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))) + "px";
     panel.selectTab(tab || "adv");
   }
-  function closePanel() { if (panel) panel.host.hidden = true; }
+  function closePanel() {
+    if (!panel) return;
+    panel.host.hidden = true;
+    panel.host.style.display = "none";
+  }
   function togglePanel() {
     if (panel && !panel.host.hidden) closePanel();
     else openPanel((refine.text && "refine") || undefined);

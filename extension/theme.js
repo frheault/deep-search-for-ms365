@@ -41,10 +41,12 @@
     color-scheme: dark;`;
 
   // selector: where the variables live (":root" on pages, ":host" in a shadow root).
+  // Shadow DOM requires :host([attr=...]) with parentheses; :host[attr=...] does not match.
   function css(selector) {
+    const withAttr = (attr) => (selector === ":host" ? `:host([${attr}])` : `${selector}[${attr}]`);
     return `${selector} { ${LIGHT} }
-${selector}[data-theme="dark"] { ${DARK} }
-@media (prefers-color-scheme: dark) { ${selector}[data-theme="system"] { ${DARK} } }`;
+${withAttr('data-theme="dark"')} { ${DARK} }
+@media (prefers-color-scheme: dark) { ${withAttr('data-theme="system"')} { ${DARK} } }`;
   }
 
   function current(cb) {
