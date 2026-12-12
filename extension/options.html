@@ -23,6 +23,21 @@
       </div>
     </div>
     <div class="field">
+      <span id="l-rw">Results page opens in<small>A new window keeps the Outlook tab visible while it searches. Chrome slows hidden tabs, which can make Outlook answer late or not at all.</small></span>
+      <select id="reportInWindow" aria-labelledby="l-rw">
+        <option value="1">A new window (recommended)</option>
+        <option value="0">A new tab</option>
+      </select>
+    </div>
+    <div class="field">
+      <span id="l-pw">Window under Outlook's search bar<small>Width of the Deep Search window</small></span>
+      <select id="panelWidth" aria-labelledby="l-pw">
+        <option value="420">Narrow (420 px)</option>
+        <option value="540">Normal (540 px)</option>
+        <option value="720">Wide (720 px)</option>
+      </select>
+    </div>
+    <div class="field">
       <span id="l-msg">While searching, show<small>Messages under the progress bar</small></span>
       <div class="seg" role="radiogroup" aria-labelledby="l-msg">
         <label><input type="radio" name="loadingMessages" value="tips"><span>Search tips</span></label>

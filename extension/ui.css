@@ -8,7 +8,7 @@ a:hover { text-decoration: underline; }
 .ic { width: 20px; height: 20px; }
 
 /* popup */
-body.popup { width: min(500px, 100vw); min-width: 320px; max-width: 100vw; max-height: 580px; overflow-x: hidden; overflow-y: auto; }
+body.popup { width: min(750px, 100vw); min-width: 320px; max-width: 100vw; max-height: 580px; overflow-x: hidden; overflow-y: auto; }
 .quick-opts { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
 .quick-opts .inline-check { margin-top: 0; }
 .quick-opts select { height: 28px; font-size: 12px; }

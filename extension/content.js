@@ -2,6 +2,8 @@
 // and "Refine results" (typo-tolerant or regex filtering of the result list).
 (function () {
   "use strict";
+  const dlog = (ev, data) => { try { if (self.DSLog) self.DSLog.log("content", ev, data); } catch (e) { /* never break the page for a log */ } };
+  const ymdLocal = (ms) => { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
   const BTN_ID = "m365-deep-search-btn";
   const MENU_ID = "m365-deep-search-menu";
   const HOST_ID = "m365-deep-search-panel";
@@ -75,7 +77,7 @@
 
   // ---------- running a search ----------
   function findSearchSubmit(input) {
-    const scope = (input && input.closest("[role='search'], form")) || document;
+    if (!input) return null;
     const sels = [
       "button[aria-label='Search']",
       "button[aria-label='Rechercher']",
@@ -83,9 +85,15 @@
       "button[title='Rechercher']",
       "[role='search'] button[type='submit']"
     ];
-    for (const sel of sels) {
-      const b = scope.querySelector(sel);
-      if (b && b.offsetParent !== null && !b.closest("#" + HOST_ID) && b.id !== BTN_ID && b.id !== MENU_ID) return b;
+    // The search box's own button: look in the nearest enclosing containers first, so a "Search"
+    // button elsewhere on the page is not picked while a closer one exists. (On a freshly loaded
+    // Outlook the box may not sit inside a role=search / form, so don't require one.)
+    let scope = input.parentElement;
+    for (let up = 0; scope && up < 8; up++, scope = scope.parentElement) {
+      for (const sel of sels) {
+        const b = scope.querySelector(sel);
+        if (b && b.offsetParent !== null && !b.closest("#" + HOST_ID) && b.id !== BTN_ID && b.id !== MENU_ID) return b;
+      }
     }
     return null;
   }
@@ -97,11 +105,31 @@
     await sleep(150);
     setInputValue(input, kql);
     await sleep(150);
+    dlog("runInOutlook", { kql, path: location.pathname });
+    const pathBefore = location.pathname + location.search;
+    const rowsBefore = findRows().map(rowKey).join("|");
     pressEnter(input);
-    const submitBtn = findSearchSubmit(input);
-    if (submitBtn) {
-      await sleep(120);
-      submitBtn.click();
+    // Submit once: click the button only if Enter visibly did nothing.
+    await sleep(500);
+    // Focusing the search box often hides the message list behind suggestions, so "no rows" is not
+    // proof the search ran. Only a search page, or a different non-empty list, counts.
+    const rowsNow = findRows().map(rowKey).join("|");
+    const moved = (/\/search\b/i.test(location.pathname) && location.pathname + location.search !== pathBefore) ||
+      (!!rowsNow && rowsNow !== rowsBefore);
+    let submitBtn = moved ? null : findSearchSubmit(input);
+    // A freshly opened Outlook tab (open in tab/window) shows the search button a moment after the
+    // box is used, and the synthetic Enter rarely submits: wait for the button instead of giving up.
+    for (let i = 0; !moved && !submitBtn && i < 10; i++) {
+      await sleep(300);
+      submitBtn = findSearchSubmit(input);
+    }
+    dlog("submitted", { enterWorked: moved, clickedButton: !!submitBtn, buttonFound: !!submitBtn, path: location.pathname });
+    if (submitBtn) submitBtn.click();
+    else if (!moved) {
+      // Last resort: submit the form around the box, and press Enter again.
+      try { input.form && input.form.requestSubmit && input.form.requestSubmit(); } catch (e) { /* ignore */ }
+      input.focus();
+      pressEnter(input);
     }
     return true;
   }
@@ -141,11 +169,12 @@
   const PANEL_CSS = `
     :host { all: initial; }
     :host([hidden]) { display: none !important; }
-    .p { position: fixed; z-index: 2147483000; width: min(480px, calc(100vw - 16px)); max-height: 80vh; overflow: auto; box-sizing: border-box;
+    .p { position: fixed; z-index: 2147483000; width: min(720px, calc(100vw - 16px)); max-height: 80vh; overflow: auto; box-sizing: border-box;
       background: var(--ds-bg1); color: var(--ds-fg1); border-radius: var(--ds-radius-l); padding: 10px 16px 16px;
       box-shadow: var(--ds-shadow28); border: 1px solid var(--ds-stroke2);
       font-family: var(--ds-font); font-size: 14px; line-height: 20px; }
     .p-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; }
+    .p-actions { display: inline-flex; align-items: center; gap: 2px; }
     .p-title { font-weight: 600; font-size: 14px; line-height: 20px; color: var(--ds-fg1); }
     .x { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
       border: 0; border-radius: var(--ds-radius); background: transparent; color: var(--ds-fg2); cursor: pointer; }
@@ -162,7 +191,10 @@
       <div class="p" role="dialog" aria-label="Deep search">
         <div class="p-head">
           <span class="p-title">Deep Search</span>
-          <button type="button" class="x" aria-label="Close" title="Close (Esc)">${self.DSIcons.dismiss}</button>
+          <span class="p-actions">
+            <button type="button" class="x gear" aria-label="Settings" title="Settings">${self.DSIcons.settings}</button>
+            <button type="button" class="x close" aria-label="Close" title="Close (Esc)">${self.DSIcons.dismiss}</button>
+          </span>
         </div>
         <div data-panel="adv"></div>
       </div>`;
@@ -173,18 +205,34 @@
     const form = self.DeepSearchForm.mount($("[data-panel=adv]"), {
       onSubmit: (q, o) => { closePanel(); deepSearch(q, o); }, title: false
     });
-    $(".x").addEventListener("click", closePanel);
+    $(".x.close").addEventListener("click", closePanel);
+    $(".x.gear").addEventListener("click", () => {
+      try { chrome.runtime.sendMessage({ type: "openOptions" }); } catch (e) { /* extension reloaded */ }
+    });
     box.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanel(); e.stopPropagation(); });
     return { host, box, focus: () => form.focus(), reloadHistory: () => form.reloadHistory && form.reloadHistory() };
   }
 
+  // Width of the window under Outlook's search bar: an option (Settings > Appearance).
+  let panelWidth = 540;
+  function loadPanelWidth() {
+    try {
+      chrome.storage.sync.get("panelWidth", (s) => {
+        const v = Number(s && s.panelWidth);
+        if (v >= 360 && v <= 900) panelWidth = v;
+      });
+    } catch (e) { /* extension reloaded */ }
+  }
+  loadPanelWidth();
   function openPanel() {
+    loadPanelWidth(); // picks up a changed option for the next time the window opens
     if (!panel) panel = buildPanel();
     const anchor = document.getElementById(MENU_ID) || document.getElementById(BTN_ID);
     const r = anchor ? anchor.getBoundingClientRect() : { left: 20, bottom: 60, right: 400 };
     panel.host.hidden = false;
     panel.host.style.display = "";
-    const w = Math.min(480, window.innerWidth - 16);
+    const w = Math.min(panelWidth, window.innerWidth - 16);
+    panel.box.style.width = w + "px";
     panel.box.style.top = Math.round(r.bottom + 6) + "px";
     panel.box.style.maxHeight = Math.max(240, window.innerHeight - r.bottom - 18) + "px";
     panel.box.style.left = Math.round(Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))) + "px";
@@ -313,10 +361,16 @@
     }
     return null;
   }
+  // Outlook shows these once a search is applied (the "close search" button, the filter bar).
+  function inSearchMode() {
+    const text = (document.body && document.body.innerText) || "";
+    return /fermer\s*l.?\s*recherche|close search|outils de recherche|search tools/i.test(text);
+  }
   function noResultsShown() {
     if (findRows().length) return false;
-    const main = document.querySelector("[role='main']") || document.body;
-    return /we didn.t find anything|no results|aucun résultat|nous n.avons rien trouvé/i.test(main.innerText || "");
+    // Not just [role=main]: in Outlook that is the reading pane; the "nothing found" text is in the list pane.
+    const text = (document.body && document.body.innerText) || "";
+    return /we didn.t find anything|no results|nothing found|aucun résultat|aucun élément ne correspond|nous n.avons rien trouvé|rien trouvé/i.test(text);
   }
   function report(jobId, patch) {
     try { chrome.runtime.sendMessage({ type: "jobProgress", jobId, patch }); } catch (e) { /* ignore */ }
@@ -365,90 +419,178 @@
     if (b) b.remove();
   }
 
-  let activeJob = null;
+  let activeJob = null, activeRun = 0;
+  // Chromium pauses requestAnimationFrame and virtualized list rendering in hidden/occluded tabs,
+  // so Outlook stops painting search results and scroll rows while document.hidden is true.
+  // Pause waits and scrolling until the tab is visible again instead of timing out.
+  async function waitWhileHidden(cancelled, onHidden) {
+    if (!document.hidden) return false;
+    dlog("tab.hidden", { path: location.pathname });
+    if (onHidden) onHidden(true);
+    await new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        document.removeEventListener("visibilitychange", onVis);
+        clearInterval(iv);
+        resolve();
+      };
+      const onVis = () => { if (!document.hidden || cancelled()) finish(); };
+      document.addEventListener("visibilitychange", onVis);
+      const iv = setInterval(() => { if (!document.hidden || cancelled()) finish(); }, 500);
+    });
+    if (onHidden) onHidden(false);
+    if (!cancelled()) {
+      dlog("tab.visible", { path: location.pathname });
+      await sleep(400); // give Outlook's virtualized list a frame to paint
+    }
+    return true;
+  }
+
   // Waits until Outlook shows the results of a search just submitted.
   // Returns { ok, unchanged }: unchanged=true means the list never changed from `before`.
   async function waitForResults(before, cancelled, onTick, opts) {
     opts = opts || {};
     const beforeSig = Array.from(before).join(",");
     const requireChange = !!opts.requireChange && before.size > 0;
-    const sameWaitMs = requireChange ? 15000 : 4000;
-    const t0 = Date.now();
-    let lastSig = beforeSig, stableSince = Date.now(), retried = false;
-    while (Date.now() - t0 < 20000) {
-      await sleep(350);
-      if (cancelled()) return { ok: false, unchanged: true };
-      const keys = findRows().map(rowKey);
-      const sig = keys.join(",");
-      if (sig !== lastSig) { lastSig = sig; stableSince = Date.now(); }
-      const stable = Date.now() - stableSince;
-      if (sig !== beforeSig && keys.length && stable > 800) return { ok: true, unchanged: false }; // new list settled
-      if (noResultsShown() && Date.now() - t0 > 1200) return { ok: true, unchanged: false };       // nothing found
-      if (requireChange && !retried && sig === beforeSig && Date.now() - t0 > 5000 && opts.retrySubmit) {
-        retried = true;
-        await opts.retrySubmit();
+    // Outlook needs 5-8 s after a search is sent before its list appears. An empty list with no
+    // "no results" message is therefore "still loading", not "empty": give it time (the log showed
+    // results arriving a second after we had given up at 5 s).
+    const sameWaitMs = requireChange ? 15000 : before.size === 0 ? 12000 : 4000;
+    let visibleMs = 0, lastTick = Date.now();
+    let lastSig = beforeSig, lastSame = true, stableSince = Date.now(), retried = false;
+    // Outlook lazily renders more of the list it already shows (the Inbox on a fresh page): that is
+    // the same list growing, not the results of our search.
+    const grew = (keys) => before.size >= 3 && Array.from(before).every((k) => keys.includes(k));
+    while (visibleMs < 20000) {
+      if (document.hidden) {
+        await waitWhileHidden(cancelled, opts.onHidden);
+        if (cancelled()) return { ok: false, unchanged: true };
+        lastTick = Date.now();
+        stableSince = Date.now();
         continue;
       }
-      if (sig === beforeSig && Date.now() - t0 > sameWaitMs && stable > 1500) {
+      await sleep(350);
+      if (cancelled()) return { ok: false, unchanged: true };
+      if (document.hidden) continue;
+      const now = Date.now();
+      visibleMs += Math.min(now - lastTick, 1500);
+      lastTick = now;
+      const keys = findRows().map(rowKey);
+      const sig = keys.join(",");
+      if (sig !== lastSig) { lastSig = sig; stableSince = now; }
+      const stable = now - stableSince;
+      const same = sig === beforeSig || grew(keys);
+      lastSame = same;
+      if (!same && keys.length && stable > 800) return { ok: true, unchanged: false }; // new list settled
+      if (noResultsShown() && visibleMs > 1200) return { ok: true, unchanged: false };       // nothing found
+      if (requireChange && !retried && same && visibleMs > 5000 && opts.retrySubmit) {
+        retried = true;
+        await opts.retrySubmit();
+        lastTick = Date.now();
+        continue;
+      }
+      // No list at all and Outlook never entered search mode: the search was not submitted. Send it again once.
+      if (!retried && opts.retrySubmit && !keys.length && visibleMs > 7000 && !inSearchMode() && !noResultsShown()) {
+        retried = true;
+        dlog("retrySubmit", { reason: "no list and not in search mode after 7 s" });
+        await opts.retrySubmit();
+        lastTick = Date.now();
+        continue;
+      }
+      // In search mode, empty list, no message: don't wait out the whole 20 s (the answer is "unconfirmed").
+      if (!keys.length && visibleMs > 12000 && inSearchMode() && !noResultsShown()) {
+        return { ok: true, unchanged: false, timedOut: true };
+      }
+      if (same && visibleMs > sameWaitMs && stable > 1500) {
         return { ok: true, unchanged: true };
       }
-      if (onTick) onTick(Math.min(1, (Date.now() - t0) / sameWaitMs));
+      if (onTick) onTick(Math.min(1, visibleMs / sameWaitMs));
     }
-    return { ok: true, unchanged: lastSig === beforeSig };
+    // 20 s of visible time passed with neither a list nor Outlook's "no results" message: we don't know the answer.
+    return { ok: true, unchanged: lastSame, timedOut: true };
   }
 
   // Runs each pass (most likely first) and streams new emails to the report as they appear.
-  async function collect(jobId, passes, max) {
+  async function collect(jobId, passes, max, order) {
     max = max || 150;
     if (activeJob && activeJob !== jobId) report(activeJob, { status: "error", error: "Replaced by a newer search." });
+    const runId = ++activeRun;
     activeJob = jobId;
-    const cancelled = () => activeJob !== jobId;
+    dlog("collect", { jobId, runId, max, startPath: location.pathname, passes: passes.map((p) => [p.id, p.kql, !!p.canStop, (p.known || []).length]) });
+    const cancelled = () => activeRun !== runId;
     const found = new Map();
     const fallbacks = [];
     const fallbackRan = new Set();
     const flushEmpty = (i, meta) => report(jobId, Object.assign({ progress: pct(i, 1) }, meta));
     const total = passes.length;
-    const pct = (i, frac) => Math.round(8 + 88 * (i + Math.min(1, frac)) / total);
+    // Passes may run in a different order from their strictness order: `i` is the pass, `step` how
+    // many have run (for the progress bar).
+    if (!Array.isArray(order) || order.length !== total) order = passes.map((_, k) => k);
+    let step = 0;
+    const pct = (_i, frac) => Math.round(8 + 88 * (step + Math.min(1, frac)) / total);
     const stopSearch = () => {
-      if (activeJob !== jobId) return;
+      if (activeRun !== runId) return;
+      dlog("stoppedByUser", { jobId });
+      activeRun++;
       activeJob = null;
       hideBanner();
       setActiveFavicon(false);
       report(jobId, { status: "done", phase: "done", progress: 100, finished: Date.now(), stoppedByUser: true });
     };
 
+    const onHidden = (hidden) => report(jobId, { outlookHidden: hidden });
     setActiveFavicon(true);
-    showBanner("Deep Search is using this tab. Do not navigate away.", stopSearch);
+    showBanner("Deep Search is using this tab. Keep it visible — results will open when done.", stopSearch);
     // Remember if the tab started on a folder (e.g. Inbox) rather than a search results page.
     const startedInFolder = !/\/search\b/i.test(location.pathname);
     let searchEntered = !startedInFolder;
+    let skippedPasses = 0;
 
     try {
-    for (let i = 0; i < total && found.size < max && !cancelled(); i++) {
+    for (let n = 0; n < total && found.size < max && !cancelled(); n++) {
+      const i = order[n];
+      step = n;
       // Short cooldown between passes to avoid triggering Outlook rate limits.
-      if (i > 0) {
+      if (n > 0) {
         await sleep(900 + Math.floor(Math.random() * 500));
         if (cancelled()) return;
       }
+      await waitWhileHidden(cancelled, onHidden);
+      if (cancelled()) return;
       const pass = passes[i];
-      showBanner("Deep Search is using this tab (pass " + (i + 1) + " of " + total + "). Do not navigate away.", stopSearch);
-      const meta = { phase: "pass", passIndex: i, passCount: total, passLabel: pass.label };
-      report(jobId, Object.assign({ progress: pct(i, 0) }, meta));
+      showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") · " + found.size + " found — keep this tab visible.", stopSearch);
+      const meta = { phase: "pass", passIndex: i, passCount: total, passLabel: pass.label, passStart: Date.now() };
+      report(jobId, Object.assign({ progress: pct(i, 0), outlookHidden: false }, meta));
       const before = new Set(findRows().map(rowKey));
-      if (!(await runInOutlook(pass.kql))) {
+      const passT0 = Date.now();
+      // Incremental: only mail received since the newest one we already know (older mail is in memory).
+      const sinceMs = pass.since || 0;
+      const kql = sinceMs ? "(" + pass.kql + ") AND received>=" + ymdLocal(sinceMs) : pass.kql;
+      dlog("pass.start", { i, id: pass.id, kql, incremental: !!sinceMs, rowsBefore: before.size, path: location.pathname, searchEntered });
+      if (!(await runInOutlook(kql))) {
+        dlog("pass.noSearchBox", { i });
         report(jobId, { status: "error", error: "Couldn't find Outlook's search box in this tab." });
         return;
       }
       const needFreshList = !searchEntered && before.size > 0;
       const wr = await waitForResults(before, cancelled,
         (f) => report(jobId, Object.assign({ progress: pct(i, 0.2 * f) }, meta)),
-        { requireChange: needFreshList, retrySubmit: () => runInOutlook(pass.kql) });
+        { requireChange: needFreshList, retrySubmit: () => runInOutlook(kql), onHidden });
+      dlog("pass.waited", { i, ok: wr.ok, timedOut: !!wr.timedOut, unchanged: wr.unchanged, ms: Date.now() - passT0, rows: findRows().length, noResults: noResultsShown(), path: location.pathname,
+        // What Outlook shows when there is no list, to learn its "empty" wording.
+        // Lines that could be Outlook's "empty" message, to learn its real wording.
+        emptyHints: findRows().length ? undefined : String((document.body && document.body.innerText) || "").split(/\n+/)
+          .map((x) => x.trim()).filter((x) => x.length > 3 && x.length < 160 && /r[ée]sultat|trouv|aucun|result|found|nothing|essay|try|search|recherch/i.test(x)).slice(0, 12) });
       if (!wr.ok) return;
       if (!wr.unchanged || /\/search\b/i.test(location.pathname)) searchEntered = true;
       // Never scrape the user's unrelated Inbox/folder if Outlook didn't transition to search results.
       if (needFreshList && wr.unchanged && !/\/search\b/i.test(location.pathname)) {
-        report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: 1, complete: false, earlyStop: false, fallback: true } });
+        dlog("pass.skipped", { i, reason: "Outlook stayed on the folder list", path: location.pathname });
+        report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: 1, complete: false, earlyStop: false, fallback: true, skipped: true } });
         flushEmpty(i, meta);
+        skippedPasses++;
         continue;
       }
       let usedFallback = false;
@@ -462,12 +604,13 @@
           continue;
         }
         fallbackRan.add(pass.fallback);
+        dlog("pass.fallback", { i, plain: pass.fallback });
         await sleep(400);
         if (cancelled()) return;
         const before2 = new Set(findRows().map(rowKey));
         queriesRun = 2;
         if (await runInOutlook(pass.fallback)) {
-          const wr2 = await waitForResults(before2, cancelled);
+          const wr2 = await waitForResults(before2, cancelled, null, { onHidden });
           if (!wr2.ok) return;
           if (!noResultsShown()) { usedFallback = true; fallbacks.push(i); report(jobId, { fallbacks: fallbacks.slice() }); }
         }
@@ -511,25 +654,35 @@
       const first = findRows()[0];
       const scroller = first && !noResultsShown() && scrollParent(first);
       let complete = !scroller; // nothing to scroll: we saw the whole list
+      // A timeout with no rows is "unknown", not "empty": never remember it as a complete, empty search.
+      if (!findRows().length && !noResultsShown() && !usedFallback) complete = false;
       if (scroller) {
-        const deadline = Date.now() + 60000;
+        let deadline = Date.now() + 60000;
         let idleAtBottom = 0;
         while (found.size < max && idleAtBottom < 2 && Date.now() < deadline && !cancelled()) {
+          if (document.hidden) {
+            const h0 = Date.now();
+            await waitWhileHidden(cancelled, onHidden);
+            deadline += Date.now() - h0;
+            if (cancelled()) return;
+            continue;
+          }
           if (reachedKnown()) { earlyStop = true; break; }
-          const n = found.size;
+          const nBefore = found.size;
           const rowsBefore = findRows().length, heightBefore = scroller.scrollHeight;
           scroller.scrollTop += Math.max(200, scroller.clientHeight * 0.85);
           const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
           const waitEnd = Date.now() + (atBottom ? 2000 : 350);
-          while (Date.now() < waitEnd) {
+          while (Date.now() < waitEnd && !document.hidden) {
             await sleep(150);
             grab();
             // At the bottom, wait until Outlook has actually added rows (or grown the list).
-            if (atBottom && (found.size > n || findRows().length > rowsBefore || scroller.scrollHeight > heightBefore)) break;
+            if (atBottom && (found.size > nBefore || findRows().length > rowsBefore || scroller.scrollHeight > heightBefore)) break;
           }
+          if (document.hidden) continue;
           grab();
           const nowBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
-          idleAtBottom = found.size === n && atBottom && nowBottom ? idleAtBottom + 1 : 0;
+          idleAtBottom = found.size === nBefore && atBottom && nowBottom ? idleAtBottom + 1 : 0;
           if (idleAtBottom === 1) {
             // Before concluding this is the end, nudge the list: some lists only load more
             // when they see a fresh scroll.
@@ -537,10 +690,12 @@
             await sleep(200);
             scroller.scrollTop = scroller.scrollHeight;
             const nudgeEnd = Date.now() + 1500;
-            while (Date.now() < nudgeEnd && findRows().length <= rowsBefore && scroller.scrollHeight <= heightBefore) await sleep(150);
+            while (Date.now() < nudgeEnd && !document.hidden && findRows().length <= rowsBefore && scroller.scrollHeight <= heightBefore) await sleep(150);
+            if (document.hidden) { idleAtBottom = 0; continue; }
             grab();
-            if (found.size > n || findRows().length > rowsBefore || scroller.scrollHeight > heightBefore) idleAtBottom = 0;
+            if (found.size > nBefore || findRows().length > rowsBefore || scroller.scrollHeight > heightBefore) idleAtBottom = 0;
           }
+          showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") · " + found.size + " found — keep this tab visible.", stopSearch);
           const frac = 0.25 + 0.75 * Math.min(1, scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight));
           flush(frac);
         }
@@ -548,23 +703,41 @@
         scroller.scrollTop = 0;
       }
       flush(1);
+      dlog("pass.read", { i, found: found.size, passRows: passKeys.size, complete, earlyStop, usedFallback, ms: Date.now() - passT0 });
       let newest = null, oldest = null;
       passKeys.forEach((k) => {
         const t = tsOf.get(k);
         if (t && (!newest || t > newest)) newest = t;
         if (t && (!oldest || t < oldest)) oldest = t;
       });
+      // Incremental pass read to the end: everything older is taken from memory, like an early stop,
+      // and nothing before the cut-off date may be called "gone".
+      const incremental = !!sinceMs && !usedFallback && complete && found.size < max;
+      if (incremental) oldest = new Date(ymdLocal(sinceMs) + "T00:00:00").getTime();
       report(jobId, { passDone: {
         i, keys: Array.from(passKeys), scanned: passKeys.size, queriesRun,
-        complete: !usedFallback && complete && found.size < max, earlyStop, newest, oldest, fallback: usedFallback
+        complete: !usedFallback && complete && found.size < max, earlyStop: earlyStop || incremental, newest, oldest, fallback: usedFallback
       } });
     }
     if (cancelled()) return;
     activeJob = null;
+    if (skippedPasses > 0 && skippedPasses >= total && found.size === 0) {
+      report(jobId, { status: "error", error: "Outlook did not open the search results in this tab, so nothing was searched. Reload Outlook, then try again." });
+      return;
+    }
     report(jobId, { status: "done", phase: "done", progress: 100, finished: Date.now(),
       truncated: found.size >= max });
+    } catch (e) {
+      // Never leave the results page spinning: say what went wrong.
+      if (activeRun === runId) {
+        activeJob = null;
+        report(jobId, { status: "error", error: "The search stopped unexpectedly in the Outlook tab (" + (e && e.message || e) + "). Reload Outlook and try again." });
+      }
+      console.warn("Deep Search:", e);
+      dlog("collect.error", e);
     } finally {
-      if (activeJob === null || activeJob === jobId) {
+      if (activeRun === runId) {
+        activeJob = null;
         hideBanner();
         setActiveFavicon(false);
       }
@@ -596,11 +769,14 @@
     if (!row) return "";
     const parts = [];
     const subj = String(row.subject || "").replace(/^(re|fw|fwd|tr)\s*:\s*/i, "").replace(/"/g, " ").trim();
-    if (subj) parts.push('subject:"' + subj.slice(0, 80) + '"');
+    // Subjects with characters KQL treats specially, or long ones we would have to cut, would
+    // match nothing: skip the direct query and let the caller use the pass query.
+    if (subj && (/[\\()<>:*]/.test(subj) || subj.length > 80)) return "";
+    if (subj) parts.push('subject:"' + subj + '"');
     const from = String(row.from || "").replace(/"/g, " ").trim();
     if (from && !/@/.test(from)) {
       const firstWord = from.split(/\s+/)[0];
-      if (firstWord && firstWord.length >= 2) parts.push("from:" + firstWord);
+      if (firstWord && firstWord.length >= 3 && /^[\p{L}\p{N}._-]+$/u.test(firstWord)) parts.push("from:" + firstWord);
     } else if (from) {
       parts.push("from:" + from);
     }
@@ -610,7 +786,7 @@
     if (!query) return null;
     const before = new Set(findRows().map(rowKey));
     if (!(await runInOutlook(query))) return null;
-    await waitForResults(before, () => false);
+    await waitForResults(before, () => false, null, { retrySubmit: () => runInOutlook(query) });
     let el = findRowEl(key, row);
     if (!el) el = await waitFor(() => findRowEl(key, row), 4000);
     const first = findRows()[0];
@@ -623,6 +799,7 @@
     return el;
   }
   async function openRow(key, row, kql) {
+    dlog("openRow", { path: location.pathname, rowsHere: findRows().length, found: !!findRowEl(key, row), direct: buildDirectRowQuery(row) });
     let el = findRowEl(key, row);
     if (!el) {
       // Try a targeted query for this exact email first (fast in a fresh tab/window),
@@ -631,7 +808,8 @@
       if (direct) el = await searchAndFindRow(direct, key, row);
       if (!el && kql && kql !== direct) el = await searchAndFindRow(kql, key, row);
     }
-    if (!el) return { ok: false, error: "Couldn't find that email in Outlook's list any more." };
+    if (!el) { dlog("openRow.notFound", { rowsHere: findRows().length, path: location.pathname }); return { ok: false, error: "Couldn't find that email in Outlook's list any more." }; }
+    dlog("openRow.clicked", {});
     fireClick(el);
     el.classList.add("m365ds-opened");
     setTimeout(() => el.classList.remove("m365ds-opened"), 2500);
@@ -646,7 +824,7 @@
     }
     if (msg.type === "collect") {
       const passes = msg.passes || [{ id: "all", label: "Search", kql: msg.kql }];
-      collect(msg.jobId, passes, msg.max);
+      collect(msg.jobId, passes, msg.max, msg.order);
       sendResponse({ ok: true });
       return;
     }

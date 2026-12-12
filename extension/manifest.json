@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Deep Search for Outlook",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "description": "Advanced, typo-tolerant search for Outlook on the web, with a ranked and highlighted results page.",
   "icons": {
     "16": "icons/icon16.png",
@@ -20,7 +20,7 @@
   "background": {
     "service_worker": "background.js"
   },
-  "permissions": ["contextMenus", "storage", "tabs"],
+  "permissions": ["contextMenus", "storage", "tabs", "downloads"],
   "options_page": "options.html",
   "commands": {
     "_execute_action": {
@@ -36,7 +36,7 @@
         "https://outlook.cloud.microsoft/*",
         "https://outlook.live.com/*"
       ],
-      "js": ["icons.js", "theme.js", "query.js", "form.js", "content.js"],
+      "js": ["debug.js", "icons.js", "theme.js", "query.js", "form.js", "content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
     }

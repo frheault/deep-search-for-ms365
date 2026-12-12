@@ -1,5 +1,7 @@
 # Store Listing (Chrome Web Store / Edge Add-ons)
 
+**Version:** 3.5.0 (`dist/deep-search-for-outlook-3.5.0.zip`; Firefox: `-firefox.zip`)
+
 **Name:** Deep Search for Outlook
 **Category:** Productivity
 **Language:** English (supports English and French search terms)
@@ -14,12 +16,13 @@ Search features:
 - Advanced form with Must have (AND), Any of (OR), Exact phrase (""), Exclude, From, To, Folders, Date range, attachment/status filters, Include older mail (quarter-by-quarter), and More options (Look in, CC, Category, Attachment name).
 - Folder scope filtering: All folders, Inbox only, Deleted / Archived, or User-created folders.
 - Spelling suggestions (~50,000 English and French words), plural/singular forms, root prefixes, custom synonyms, code splitting (INV-2024-0457), and substring filtering (*w65).
+- Fuzzy matching toggle: switch off typo, synonym and word-form passes for exact-only searches.
 - Live-filtered past search history sorted by most recently used.
 - Tab deduplication: repeating an open search focuses the existing results tab.
 - Visual indicators: active-search banner with a Stop button and temporary magnifying glass favicon on the Outlook tab while collecting results.
 
 Results page:
-- Ranked table with highlighted matches, word hit counts, and pass labels.
+- Ranked table with highlighted matches, word hit counts, and pass labels. Scores (0-100) weigh exact vs similar words, subject vs sender vs preview, and how often a word appears.
 - Sort by score, date, hits, sender, subject, or pass; toggle search terms on/off; fuzzy filter; export to CSV; click any row to open the email in Outlook.
 - Bottom summary showing results count, searches run, emails covered, cached count, and elapsed time.
 
@@ -28,9 +31,18 @@ Privacy and local storage:
 - Email text is kept in memory only (chrome.storage.session) and cleared when Chrome closes.
 - Disk storage holds only HMAC-SHA-256 repeat-search hashes and AES-GCM encrypted search history/saved queries, with configurable retention (7/30/90 days) and one-click erase in Settings.
 
+Previews are the short excerpt Outlook shows in its own result list (about 200 characters), not the full email; click a result to open the whole message in Outlook.
+
 Works with Microsoft 365 work/school accounts, shared mailboxes, and Outlook.com. Light and dark themes.
 
 Not affiliated with or endorsed by Microsoft. Outlook and Microsoft 365 are trademarks of Microsoft Corporation.
+
+## What's new in 3.5.0 (release notes field)
+- New scoring: ranks by match kind, where the word appears, and how often, so far fewer results share the same score.
+- Refresh, Retry and saved searches now keep the Fuzzy matching setting.
+- A search whose results never open in Outlook now shows an error instead of "No results".
+- Must-have words are searched both quoted and unquoted for better Outlook matching.
+- Fewer double searches and more reliable opening of emails in slow Outlook tabs.
 
 ## Single purpose
 Runs expanded searches in the user's Outlook on the web tab and displays combined, scored results in a dedicated results tab.

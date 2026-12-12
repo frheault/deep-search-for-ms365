@@ -298,7 +298,7 @@
     const exists = list.some((s) => s.q === entry.q);
     const next = exists
       ? list.filter((s) => s.q !== entry.q)
-      : [{ q: entry.q, form: entry.form || null, history: !!entry.history, folder: entry.folder || "all", at: Date.now() }, ...list];
+      : [{ q: entry.q, form: entry.form || null, history: !!entry.history, fuzzy: entry.fuzzy !== false, folder: entry.folder || "all", at: Date.now() }, ...list];
     await chrome.storage.local.set({ [SV_KEY]: await encryptJson(next) });
     return { saved: !exists, list: next };
   }

@@ -75,6 +75,10 @@ test("passes go strict to loose and skip duplicates", () => {
     D.buildPasses('+"bradipho"').map((p) => [p.id, p.kql]),
     [["quoted", '"bradipho"'], ["unquoted", "bradipho"]]
   );
+  // A bare must-have word is searched quoted, then unquoted
+  assert.deepStrictEqual(D.buildPasses("+bradipho").slice(0, 2).map((p) => [p.id, p.kql]), [["quoted", '"bradipho"'], ["exact", "bradipho"]]);
+  // Nothing to quote: one pass, labelled exact
+  assert.deepStrictEqual(D.buildPasses("report*").map((p) => p.id), ["exact"]);
   // Multi-word exact phrases stay quoted without an unquoted pass
   assert.deepStrictEqual(
     D.buildPasses('+"annual review"').map((p) => [p.id, p.kql]),
@@ -147,11 +151,21 @@ test("OR alternatives count as one requirement", () => {
   const a = S.scoreRow({ from: "x", subject: "Q3 budget", preview: "" }, info).score;
   const b = S.scoreRow({ from: "x", subject: "Q4 budget", preview: "" }, info).score;
   assert.strictEqual(a, b);
-  assert.strictEqual(a, 100);
+  assert.ok(a >= 90 && a < 100, "both terms in subject, one occurrence: " + a);
+});
+test("score ranks exact over stem, subject over preview, and more occurrences higher", () => {
+  const info = S.extractTerms("budget");
+  const sc = (r, pass) => S.scoreRow(Object.assign({ from: "x", subject: "", preview: "" }, r), info, pass || "exact").sortScore;
+  assert.ok(sc({ subject: "budget" }) > sc({ subject: "budgeting" }));
+  assert.ok(sc({ subject: "budget" }) > sc({ preview: "the budget" }));
+  assert.ok(sc({ preview: "the budget and the budget again" }) > sc({ preview: "the budget" }));
+  assert.ok(sc({ subject: "budget", preview: "budget" }) > sc({ subject: "budget" }));
+  assert.ok(sc({ subject: "hello" }, "exact") > sc({ subject: "hello" }, "root"), "body-only credit follows the pass");
 });
 test("did-you-mean spelling scores near exact", () => {
   const info = S.extractTerms("bugdet", {}, [{ word: "bugdet", fix: "budget" }]);
-  assert.ok(S.scoreRow({ from: "x", subject: "budget", preview: "" }, info).score >= 90);
+  assert.ok(S.scoreRow({ from: "x", subject: "budget", preview: "" }, info).score >= 80);
+  assert.ok(S.scoreRow({ from: "x", subject: "budget", preview: "" }, info).score < S.scoreRow({ from: "x", subject: "budget", preview: "" }, S.extractTerms("budget")).score);
 });
 test("codes written with spaces still match", () => {
   const info = S.extractTerms("INV-2024-0457");

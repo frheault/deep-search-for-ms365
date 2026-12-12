@@ -93,7 +93,7 @@
   function item(entry, kind) {
     const star = kind === "saved" ? DSIcons.starFilled : DSIcons.star;
     const when = entry.lastUsed || entry.at;
-    return '<li><button type="button" class="q-run" data-q="' + esc(entry.q) + '" data-h="' + (entry.history ? 1 : 0) + '" data-f="' + esc(entry.folder || "all") + '" title="Run this search">' +
+    return '<li><button type="button" class="q-run" data-q="' + esc(entry.q) + '" data-h="' + (entry.history ? 1 : 0) + '" data-z="' + (entry.fuzzy === false ? 0 : 1) + '" data-f="' + esc(entry.folder || "all") + '" title="Run this search">' +
       DSIcons.search + '<span class="q-text">' + esc(entry.q) + "</span>" +
       (entry.history ? '<span class="q-tag">older mail</span>' : "") +
       (when ? '<span class="q-when">' + ago(when) + "</span>" : "") + "</button>" +
@@ -127,7 +127,7 @@
   });
   $("saved").addEventListener("click", (e) => {
     const runBtn = e.target.closest(".q-run");
-    if (runBtn) return run(runBtn.dataset.q, { history: runBtn.dataset.h === "1", folder: runBtn.dataset.f || "all" });
+    if (runBtn) return run(runBtn.dataset.q, { history: runBtn.dataset.h === "1", fuzzy: runBtn.dataset.z !== "0", folder: runBtn.dataset.f || "all" });
     const act = e.target.closest(".q-act");
     if (!act) return;
     chrome.runtime.sendMessage({

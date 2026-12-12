@@ -38,5 +38,18 @@ As you type in the form, the **Recent searches** strip live-filters your encrypt
 - **Folders** and **Sort by** dropdowns filter and sort without re-running the search.
 - **Filter results** (`/`) performs fuzzy filtering; **Count matches for** toggles individual terms off/on to rescore.
 - **Refresh** forces a fresh re-run in the same tab; **Save search** pins the query; **Export** downloads a CSV.
+- Each row shows the full preview Outlook gave us, which is only its short excerpt (about 200 characters) and not the whole email.
 - Click any row (or press `Enter`) to focus Outlook and open that email.
 - The muted footer at the bottom reports `X results found over Y searches covering Z emails (U were cached) in W seconds`.
+
+## How results are scored
+
+Each email gets a score from 0 to 100. Every search word (or group of `OR` alternatives) is scored from 0 to 1, then the scores are averaged, so an email matching all your words beats one matching a single word.
+
+- **Match kind**: exact word 1.0, did-you-mean spelling 0.95, other form (plural, synonym) 0.8, same root 0.6, part of a word 0.5, typo 0.45.
+- **Where it was seen**: subject 1.0, sender 0.75, preview 0.6. The best field counts.
+- **Bonuses** (up to 10% of a word's score): repeated occurrences, matches in several fields, and a subject that starts with the word.
+- **Body-only matches**: Outlook also searches full bodies, which the extension cannot read. A word Outlook found but that is not visible is credited 0.35 times how strict the pass was (exact 1.0, forms 0.8, root 0.6, typos 0.45, any-word 0.15).
+- **Penalties**: excluded (`-`) words shown in the email, a required word missing in an any-word pass, and emails found only by the plain-word retry.
+
+An exact word in the subject scores 90; the rest comes from the bonuses. Switching a term off under **Count matches for** rescores without searching again.

@@ -1,16 +1,19 @@
 {
   "name": "deep-search-for-outlook",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "private": true,
   "description": "Chrome/Edge extension: typo-tolerant, thorough search for Outlook on the web with a ranked results page.",
   "license": "MIT",
   "scripts": {
     "test": "node tests/unit.test.js",
     "test:e2e": "node tests/e2e.test.js",
-    "build": "bash scripts/build.sh"
+    "build": "bash scripts/build.sh",
+    "build:debug": "bash scripts/build.sh all --debug"
   },
   "devDependencies": {
     "playwright": "^1.49.0"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  }
 }

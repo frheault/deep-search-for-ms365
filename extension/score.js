@@ -6,7 +6,6 @@
 
   const KIND_WEIGHT = { exact: 1, fix: 0.95, form: 0.8, stem: 0.6, part: 0.5, fuzzy: 0.45 };
   const KIND_LABEL = { exact: "exact", fix: "did you mean", form: "other form", stem: "same root", part: "part of a word", fuzzy: "typo" };
-  const FIELD_WEIGHT = { subject: 1, from: 0.8, preview: 0.6, text: 0.5 };
 
   function norm(t) {
     return String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -134,52 +133,90 @@
     }).join("");
   }
 
+  // ---- Scoring formula (0-100) --------------------------------------------------------
+  // Each search term (or group of OR alternatives) gets a 0-1 "term score"; the row score is the
+  // weighted average over terms, so an email matching every term beats one matching a single term.
+  //
+  //   base     = KIND_WEIGHT[match kind] x FIELD_WEIGHT[where it was seen]      (best over fields)
+  //              exact 1 > did-you-mean .95 > other form .8 > same root .6 > part-of-word .5 > typo .45
+  //              subject 1 > sender .75 > preview .6
+  //   bonus    = .45 x occurrences + .35 x spread over fields + .20 x match opens the subject
+  //              occurrences = log2(matching words)/3 capped at 1 (2 hits .33, 8 hits 1)
+  //   term     = .9 x base + .1 x bonus                       (exact in subject: 90, up to 100)
+  //   unseen   = Outlook also searches the full body, which we can't read. A term Outlook found
+  //              but we cannot see is credited .35 (body weight) x how loose the pass was
+  //              (exact 1, forms .8, root .6, typos .45, any-word .15).
+  //   row      = 100 x sum(weight x term) / sum(weight)       phrases weigh 1.5, other terms 1
+  //   then     x .6 if a required (+) term is missing in an any-word pass, x .3 if an excluded
+  //              (-) word shows, x .6 if found only by the plain-word retry,
+  //              + up to 3 points when matched words make up much of the visible text.
+  const FIELD_W = { subject: 1, from: 0.75, preview: 0.6 };
+  const BODY_W = 0.35;
+  const PASS_W = { quoted: 1, exact: 1, unquoted: 1, forms: 0.8, slice: 0.8, root: 0.6, typos: 0.45, any: 0.15 };
+
   // row: { from, subject, preview, text }
   function scoreRow(row, info, passId) {
     const fields = ["subject", "from", "preview"].filter((f) => row[f]);
     if (!fields.length) fields.push("text");
     const annotated = {};
     fields.forEach((f) => (annotated[f] = annotate(row[f], info).filter((t) => t.word)));
-    let total = 0, max = 0, missingMust = 0;
+    const passW = PASS_W[passId] != null ? PASS_W[passId] : 0.5;
+    let total = 0, max = 0, missingMust = 0, matchedWords = 0;
     const hits = [];
     const groups = new Map();
     info.terms.forEach((t) => { if (!groups.has(t.group)) groups.set(t.group, []); groups.get(t.group).push(t); });
     groups.forEach((members) => {
       const weight = members.every((t) => t.phrase) ? 1.5 : 1;
       max += weight;
-      let groupBest = 0, groupMust = members.some((t) => t.must);
+      let groupBest = 0, groupSeen = false;
+      const groupMust = members.some((t) => t.must);
       members.forEach((term) => {
-        let best = 0, bestKind = null, fieldsHit = 0, count = 0;
+        let base = 0, bestKind = null, fieldsHit = 0, count = 0, early = 0;
         fields.forEach((f) => {
           let fb = 0, fk = null;
-          annotated[f].forEach((w) => {
+          annotated[f].forEach((w, idx) => {
             if (w.term !== term.text) return;
             count++;
+            if (f === "subject" && idx === 0) early = 1;
             if (KIND_WEIGHT[w.kind] > fb) { fb = KIND_WEIGHT[w.kind]; fk = w.kind; }
           });
           if (fb) fieldsHit++;
-          const v = fb * FIELD_WEIGHT[f];
-          if (v > best) { best = v; bestKind = fk; }
+          const v = fb * (FIELD_W[f] != null ? FIELD_W[f] : 0.5);
+          if (v > base) { base = v; bestKind = fk; }
         });
         hits.push({ term: term.text, norm: term.norm, kind: bestKind, group: term.group, count });
-        if (best) groupBest = Math.max(groupBest, Math.min(1, best + 0.1 * (fieldsHit - 1)));
+        let ts;
+        if (count) {
+          groupSeen = true;
+          matchedWords += count;
+          const occ = Math.min(1, Math.log2(count) / 3);
+          const spread = Math.min(1, (fieldsHit - 1) / 2);
+          ts = 0.9 * base + 0.1 * (0.45 * occ + 0.35 * spread + 0.2 * early);
+        } else {
+          ts = 0; // handled below, once we know whether any alternative was seen
+        }
+        groupBest = Math.max(groupBest, ts);
       });
+      if (!groupSeen) {
+        // Not visible in sender/subject/preview: it must be in the body (or an attachment).
+        groupBest = 0.9 * BODY_W * passW;
+        if (groupMust && passId === "any") missingMust++;
+      }
       total += weight * groupBest;
-      if (!groupBest && groupMust) missingMust++;
     });
     let score = max ? (total / max) * 100 : 0;
     if (missingMust) score *= 0.6;
     const all = norm([row.subject, row.from, row.preview, row.text].join(" "));
     if (info.nots.some((n) => all.includes(n.norm))) score *= 0.3;
-    // Outlook found it, so it matched somewhere (often the full body). Earlier passes are
-    // stricter, so what they find deserves a higher floor.
-    const FLOOR = { quoted: 54, exact: 50, unquoted: 46, forms: 42, slice: 40, root: 34, typos: 24, any: 10 };
-    score = Math.max(score, FLOOR[passId] != null ? FLOOR[passId] : 5);
     // Found only by the plain-word retry: the search's filters were not applied.
-    if (row.fallback) score = Math.min(score, Math.round(score * 0.6));
+    if (row.fallback) score *= 0.6;
+    // Density: a match in a short subject/preview says more than one in a long preview.
+    const visibleWords = fields.reduce((n, f) => n + annotated[f].length, 0);
+    if (visibleWords) score += 3 * Math.min(1, matchedWords / visibleWords) * (score / 100);
+    score = Math.max(1, Math.min(100, score));
     // Occurrences: how many words in the sender, subject and preview matched any search term.
     const occ = hits.reduce((n, h) => n + h.count, 0);
-    return { score: Math.round(score), hits, occ };
+    return { score: Math.round(score), sortScore: Math.round(score * 100) / 100, hits, occ };
   }
 
   // Text the person asked to find inside words (*w65): rows must contain all of it.

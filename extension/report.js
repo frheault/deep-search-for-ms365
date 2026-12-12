@@ -5,7 +5,7 @@
   const KEY = "job:" + jobId;
   const openedAt = Date.now();
   let settings = DeepSearch.DEFAULTS;
-  let job = null, info = null, scored = [], sort = { key: "score", dir: -1 }, shownDone = false, doneScheduled = false;
+  let job = null, info = null, scored = [], sort = { key: "score", dir: -1 }, shownDone = false, doneScheduled = false, lastHidden = false;
   const off = new Set(); // search terms switched off in the report (by normalized text)
 
   DSTheme.apply(document.documentElement, { inject: document, selector: ":root" });
@@ -18,6 +18,7 @@
   $("filterIcon").outerHTML = I.filter;
   $("helpSlot").appendChild(DeepSearchForm.helpButton());
   $("settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
+  $("focusOutlookBtn").addEventListener("click", () => chrome.runtime.sendMessage({ type: "focusOutlook", jobId }));
 
   // ---------- messages under the progress bar ----------
   // "tips": how to search better.  "playful": light, original jokes.  "off": status only.
@@ -33,7 +34,7 @@
     "Press <code>/</code> on the results page to filter them",
     "Select any result to open the email in Outlook",
     "Misspelled words are matched to the closest common word",
-    "Earlier passes are stricter, so their results score higher"
+    "Scores weigh exact vs similar words, subject vs preview, and how many times a word appears"
   ];
   const PLAYFUL = [
     "Untangling reply-all chains\u2026", "Politely skipping out-of-office replies\u2026",
@@ -73,8 +74,11 @@
     tipsRunning = true;
     nextTip();
     tipTimer = setInterval(nextTip, 4000);
+    tickTimer = setInterval(() => { if (job && !resultsShown && job.status === "running") renderSteps(); }, 1000);
   }
-  function stopLoading() { clearInterval(tipTimer); tipsRunning = false; }
+  function stopLoading() { clearInterval(tipTimer); clearInterval(tickTimer); tipsRunning = false; }
+  // Keeps the running pass's timer moving even when Outlook is quiet.
+  let tickTimer = null;
 
   // One line per search pass: done (with count), running, or waiting. Older-mail
   // quarters are grouped into a single line.
@@ -82,8 +86,10 @@
     const passes = job.passes || [];
     const counts = passes.map(() => 0);
     (job.rows || []).forEach((r) => { if (counts[r.pass] != null) counts[r.pass]++; });
-    const active = job.phase === "pass" ? job.passIndex || 0 : job.status === "done" ? passes.length : -1;
     const ended = job.status === "done";
+    const info0 = job.passInfo || {};
+    // Passes can run in any order: done = reported back, active = the one running now.
+    const stateOf = (k) => ended || info0[k] ? "done" : job.phase === "pass" && (job.passIndex || 0) === k ? "active" : "todo";
     const lines = [];
     passes.forEach((p, i) => {
       if (p.id === "slice") {
@@ -93,13 +99,31 @@
       } else lines.push({ first: i, last: i, count: counts[i], label: p.label });
     });
     $("steps").innerHTML = lines.map((l) => {
-      const state = ended || active > l.last ? "done" : active >= l.first ? "active" : "todo";
+      const states = [];
+      for (let k = l.first; k <= l.last; k++) states.push(stateOf(k));
+      const state = states.every((x) => x === "done") ? "done" : states.some((x) => x === "active") ? "active" : states.some((x) => x === "done") ? "active" : "todo";
       const label = l.slice
-        ? "Older mail, quarter by quarter" + (state === "active" ? " (" + (active - l.first + 1) + " of " + (l.last - l.first + 1) + ")" : "")
+        ? "Older mail, quarter by quarter" + (state === "active" ? " (" + (states.filter((x) => x === "done").length + 1) + " of " + states.length + ")" : "")
         : l.label;
       const iconHtml = state === "done" ? I.checkCircle : state === "active" ? '<span class="spinner"></span>' : I.circle;
-      const count = state === "todo" ? "" : l.count + (l.count === 1 ? " new email" : " new emails");
-      return '<li class="' + state + '">' + iconHtml + "<span>" + esc(label) + '</span><span class="count">' + count + "</span></li>";
+      let count = "";
+      if (state !== "todo") {
+        const info = job.passInfo || {};
+        let seen = 0, skipped = 0, doneN = 0, unsure = 0;
+        for (let k = l.first; k <= l.last; k++) {
+          if (info[k]) { doneN++; seen += info[k].scanned || 0; if (info[k].skipped) skipped++; if (info[k].complete === false) unsure++; }
+        }
+        const finished = doneN === l.last - l.first + 1;
+        const already = Math.max(0, seen - l.count);
+        if (skipped && skipped === doneN && finished) count = "skipped: Outlook showed no results page";
+        else if (state === "active") {
+          const secs = job.passStart ? Math.max(0, Math.round((Date.now() - job.passStart) / 1000)) : 0;
+          count = l.count + " found so far" + (job.passStart ? " \u00b7 " + secs + " s" : "");
+        }
+        else if (!seen && !l.count) count = unsure ? "Outlook didn\u2019t answer in time" : "no results";
+        else count = l.count + " new" + (already ? " \u00b7 " + already + " already found" : "");
+      }
+      return '<li class="' + state + '">' + iconHtml + "<span>" + esc(label) + '</span><span class="count" title="New = emails first found by this pass. Already found = emails Outlook returned again that an earlier pass had listed.">' + count + "</span></li>";
     }).join("");
   }
 
@@ -135,10 +159,12 @@
     const p = Math.max(2, Math.min(100, Math.round(job.progress || 0)));
     $("fill").style.width = p + "%";
     $("bar").setAttribute("aria-valuenow", String(p));
-    const text = (PHASE[job.phase] || PHASE.start)(job);
+    const paused = !!(job.outlookHidden && job.status === "running");
+    const text = paused ? "Paused — Outlook tab is hidden" : (PHASE[job.phase] || PHASE.start)(job);
     $("dockFill").style.width = p + "%";
     $("dockBar").setAttribute("aria-valuenow", String(p));
     $("dockSub").textContent = text;
+    if ($("hiddenNotice")) $("hiddenNotice").hidden = !paused;
     if (!resultsShown) renderSteps();
   }
 
@@ -165,7 +191,7 @@
     if ($("hideGrey").checked) list = list.filter((r) => !r.grey);
     const k = sort.key, d = sort.dir;
     list.sort((a, b) => {
-      if (k === "score") return d * (a.score - b.score) || a.index - b.index;
+      if (k === "score") return d * ((a.sortScore != null ? a.sortScore : a.score) - (b.sortScore != null ? b.sortScore : b.score)) || a.index - b.index;
       if (k === "date") {
         // Real dates when known; otherwise Outlook's own order (newest first).
         if (a.ts && b.ts && a.ts !== b.ts) return d * (a.ts - b.ts);
@@ -263,6 +289,7 @@
     const full = DeepScore.scoreRow(sr, info, passId);
     const act = off.size ? DeepScore.scoreRow(sr, activeInfo(), passId) : full;
     sr.score = act.score;
+    sr.sortScore = act.sortScore;
     sr.occ = act.occ;
     sr.hits = full.hits;
     sr.grey = !!off.size && full.hits.some((h) => h.kind && off.has(h.norm)) && !full.hits.some((h) => h.kind && !off.has(h.norm));
@@ -345,14 +372,19 @@
   // Notes above the table: "did you mean", syntax fallback, Outlook's result limit.
   function renderMessages() {
     const msgs = [];
+    if (job.outlookHidden && job.status === "running") {
+      msgs.push(I.warning + '<span><b>Paused:</b> Chrome pauses Outlook when its tab is hidden or covered. ' +
+        '<button type="button" class="linkbtn" id="focusOutlookMsg">Show Outlook to continue</button></span>');
+    }
     if (job.suggestions && job.suggestions.length) {
       msgs.push(I.info + "<span>Did you mean " + job.suggestions.map((x) => "<b>" + esc(x.fix) + "</b> for \u201c" + esc(x.word) + "\u201d").join(", ") +
         "? Emails with that spelling are included and ranked near the top.</span>");
     }
     if (job.cache && (job.cache.earlier || job.cache.related) && job.status !== "done") {
-      msgs.push(I.history + "<span>Showing " + (job.cache.earlier + job.cache.related) + " emails remembered from earlier searches" +
+      msgs.push(I.history + "<span><b>Saved results.</b> Showing " + (job.cache.earlier + job.cache.related) + " emails remembered from earlier searches" +
         (job.cache.priorAt ? " (last run " + esc(new Date(job.cache.priorAt).toLocaleString()) + ")" : "") +
-        " while Outlook checks for new mail and confirms them.</span>");
+        (job.cache.since ? "; checking Outlook only for mail received since the last search (" + esc(new Date(job.cache.since).toLocaleDateString()) + ")" : "; checking Outlook for new mail") +
+        ". Press Refresh to search the whole mailbox again.</span>");
     }
     if (job.status === "done" && job.cache && job.cache.prior) {
       const nNew = scored.filter((r) => r.isNew).length, nGone = scored.filter((r) => r.gone).length;
@@ -375,7 +407,9 @@
     $("dym").innerHTML = msgs.map((m) => '<div class="msg">' + m + "</div>").join("");
     $("dym").hidden = !msgs.length;
     const dig = $("digOlder");
-    if (dig) dig.addEventListener("click", () => newSearch(job.raw, { history: true }));
+    if (dig) dig.addEventListener("click", () => newSearch(job.raw, { history: true, fuzzy: job.fuzzy, folder: job.folder || "all", form: job.form || null }));
+    const fo = $("focusOutlookMsg");
+    if (fo) fo.addEventListener("click", () => chrome.runtime.sendMessage({ type: "focusOutlook", jobId }));
   }
   function finishDock() {
     renderMessages();
@@ -384,7 +418,7 @@
     shownDone = true;
     $("note").textContent = (job.truncated ? "Stopped at " + job.max + " emails (change the limit in Settings). " : "") +
       (job.stoppedByUser ? "Stopped early from the Outlook tab. " : "") +
-      "Scores use the subject, sender and preview, plus how strict the pass that found the email was. Outlook also matches full bodies and attachments.";
+      "Score = how well each search word matches (exact beats other forms, typos and part-of-word), where it appears (subject, then sender, then preview), and how often. Words Outlook found only in the body are credited by how strict the pass was. Previews are the short excerpt (about 200 characters) that Outlook shows in its own list, not the full email: open the email to read the rest.";
     $("dockTip").textContent = "";
     $("dockSub").textContent = "Search complete \u00b7 " + scored.length + " emails";
     $("dock").classList.add("finished");
@@ -416,7 +450,8 @@
     if (resultsShown) {
       refresh(false);
       const fb = (job.fallbacks || []).length;
-      if (fb !== lastFallbacks) { lastFallbacks = fb; renderMessages(); }
+      const hid = !!(job.outlookHidden && job.status === "running");
+      if (fb !== lastFallbacks || hid !== lastHidden) { lastFallbacks = fb; lastHidden = hid; renderMessages(); }
       if (job.status === "done") renderMessages();
       if (job.status === "done" && !doneScheduled) { doneScheduled = true; renderTable(); finishDock(); }
       else if (job.status === "error") { toast(job.error || "The search stopped early."); finishDock(); }
@@ -517,7 +552,7 @@
   $("folderFilter").addEventListener("change", renderTable);
   $("refresh").addEventListener("click", () => {
     if (!job) return;
-    newSearch(job.raw, { history: !!job.history, folder: $("folderFilter").value || "all", form: job.form || null, force: true });
+    newSearch(job.raw, { history: !!job.history, fuzzy: job.fuzzy, folder: $("folderFilter").value || "all", form: job.form || null, force: true });
   });
   $("filter").addEventListener("input", renderTable);
   document.addEventListener("keydown", (e) => {
@@ -567,7 +602,7 @@
     $("newSearch").setAttribute("aria-expanded", String(!sec.hidden));
     if (!sec.hidden) sec.querySelector("input").focus();
   });
-  $("retry").addEventListener("click", () => job && newSearch(job.raw, { history: !!job.history, folder: job.folder || "all", form: job.form || null, force: true }));
+  $("retry").addEventListener("click", () => job && newSearch(job.raw, { history: !!job.history, fuzzy: job.fuzzy, folder: job.folder || "all", form: job.form || null, force: true }));
 
   // ---------- save this search (encrypted in local storage via background) ----------
   function renderSave() {
@@ -583,7 +618,7 @@
     if (!job) return;
     chrome.runtime.sendMessage({
       type: "toggleSaved",
-      entry: { q: job.raw, form: job.form || null, history: !!job.history, folder: $("folderFilter").value || "all" }
+      entry: { q: job.raw, form: job.form || null, history: !!job.history, fuzzy: job.fuzzy !== false, folder: $("folderFilter").value || "all" }
     }, (res) => {
       if (chrome.runtime.lastError || !res) return;
       renderSave();
@@ -593,7 +628,7 @@
 
   // If Outlook stops reporting progress (tab closed or reloaded), say so instead of spinning forever.
   const watchdogTimer = setInterval(() => {
-    if (job && job.status === "running" && job.updated && Date.now() - job.updated > 60000) {
+    if (job && job.status === "running" && !job.outlookHidden && job.updated && Date.now() - job.updated > 60000) {
       const msg = "Outlook stopped responding. Make sure the Outlook tab is still open and signed in, then try again.";
       job.status = "error";
       if (resultsShown) { toast(msg); finishDock(); } else showError(msg);

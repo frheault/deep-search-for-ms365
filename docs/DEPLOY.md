@@ -37,6 +37,12 @@ Once published (Public or Private):
   - Edge: `<id>;https://edge.microsoft.com/extensionwebstorebase/v1/crx`
 - **Google Admin Console**: Devices -> Chrome -> Apps & extensions -> Add by Chrome Web Store ID -> Force install.
 
+## Debug logging (testing only)
+
+`extension/debug.js` records search decisions (search text, KQL passes, waits, counts, errors; never senders, subjects or previews) and, when a search ends, writes `Downloads/deep-search-debug/deep-search-<jobId>.txt` and `deep-search-latest.txt` using the `downloads` permission. The unpacked `extension/` folder and `npm run build:debug` (`dist/*-debug.zip`, named "(DEBUG)") include it.
+
+`npm run build` is the release build: it deletes `debug.js`, removes it from the manifest, drops the `downloads` permission and fails if any trace remains. Publish only those zips.
+
 ## Pre-release checklist
 
 - [ ] `npm test` and `npm run test:e2e` pass with zero console/page errors
@@ -44,3 +50,4 @@ Once published (Public or Private):
 - [ ] Contact email filled in `docs/PRIVACY.md` and hosted publicly
 - [ ] `extension/manifest.json`, `package.json`, and `CHANGELOG.md` versions match
 - [ ] Screenshots contain sample data only
+- [ ] Uploaded zip comes from `npm run build` (no `-debug` in the name; manifest has no `downloads` permission)

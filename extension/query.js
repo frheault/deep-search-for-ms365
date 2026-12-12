@@ -20,6 +20,8 @@
     cache: true,              // remember searches (hashes on disk, text in memory only)
     cacheDays: 30,            // days to retain hashed cache and encrypted search history
     theme: "system",          // system | light | dark
+    reportInWindow: true,     // results page opens in its own window, so the Outlook tab is never hidden
+    panelWidth: 540,          // px: width of the Deep Search window under Outlook's search bar
     loadingMessages: "tips",  // tips | playful | off
     sharepointHost: "",
     outlookHost: "outlook.office.com",
@@ -562,12 +564,18 @@
       if (st.when === false) return;
       const q = buildQuery(raw, Object.assign({}, s, st.o));
       if (st.id === "any" && q.explain.filter((e) => e.kind === "optional").length < 2) return; // one word only
-      if (passes.some((p) => p.kql === q.kql)) return; // adds nothing new
+      const dup = passes.find((p) => p.kql === q.kql);
+      if (dup) {
+        // Nothing was quoted, so the "quoted" pass is really the exact one: say so.
+        if (dup.id === "quoted" && st.id === "exact" && !/"/.test(raw)) { dup.id = "exact"; dup.label = st.label; }
+        return; // adds nothing new
+      }
       if (!q.kql) return;
       passes.push({ id: st.id, label: st.label, kql: q.kql });
     });
-    // If pass 1 had single-word quoted terms (e.g. +"bradipho") and no unquoted pass was
-    // generated yet, insert an unquoted pass right after pass 1 so Outlook's compound/prefix matches are still found.
+    // Outlook handles bare words badly and quoted words strictly, so a single quoted word (added by
+    // us or typed, e.g. +"bradipho") is searched both ways: quoted first, then unquoted, which also
+    // finds Outlook's compound and prefix matches.
     if (passes.length) {
       const unquoted = passes[0].kql.replace(/(^|[\s(:])"([^\s":()]+)"(?=$|[\s)])/g, "$1$2");
       if (unquoted !== passes[0].kql && !passes.some((p) => p.kql === unquoted)) {
@@ -575,7 +583,7 @@
       }
     }
     // If Outlook ignores the syntax and finds nothing, retry as plain words.
-    // On the quoted pass, quotes alone don't trigger fallback when an unquoted pass follows.
+    // On the quoted pass, quotes alone don't trigger fallback when an exact (unquoted) pass follows.
     const hasUnquotedNext = passes.some((x) => x.id === "exact" || x.id === "unquoted");
     const plain = plainQuery(raw);
     passes.forEach((p) => {
