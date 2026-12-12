@@ -782,9 +782,9 @@
           const rowsBefore = findRows().length, heightBefore = scroller.scrollHeight;
           scroller.scrollTop += Math.max(200, scroller.clientHeight * 0.85);
           const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
-          const waitEnd = Date.now() + (atBottom ? scaled(2000) : 350);
+          const waitEnd = Date.now() + scaled(atBottom ? 2000 : 350);
           while (Date.now() < waitEnd && !document.hidden) {
-            await sleep(150);
+            await sleep(scaled(150));
             grab();
             // At the bottom, wait until Outlook has actually added rows (or grown the list).
             if (atBottom && (found.size > nBefore || findRows().length > rowsBefore || scroller.scrollHeight > heightBefore)) break;

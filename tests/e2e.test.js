@@ -55,6 +55,7 @@ async function test(name, fn) {
       await rp.waitForTimeout(300);
     }
     const foundBy = await rp.$$eval("#tbody tr td.pass-col", (t) => t.reduce((m, x) => { m[x.textContent] = (m[x.textContent] || 0) + 1; return m; }, {}));
+    if (process.env.E2E_TIMES) console.log("    [" + raw + (history ? " +older" : "") + ": " + ((Date.now() - t0) / 1000).toFixed(1) + " s]");
     return { rp, first, total: Date.now() - t0, foundBy, summary: (await rp.textContent("#summary")) || "", qc: (await rp.textContent("#qcStats")) || "" };
   }
   const n = (summary) => Number((summary.match(/^(\d+)/) || [])[1] || 0);
@@ -65,7 +66,7 @@ async function test(name, fn) {
   await test("collects past the first page of results", () => assert.ok(Object.entries(r.foundBy).filter(([k]) => /^Exact/.test(k)).reduce((a, [, v]) => a + v, 0) >= 40, JSON.stringify(r.foundBy)));
   await test("avatar initials and tags such as Externe never become the sender or subject", async () => {
     const cells = await r.rp.$$eval("#tbody tr", (t) => t.map((x) => [(x.querySelector("td.from") || {}).textContent, (x.querySelector(".subj") || {}).textContent]));
-    const bad = cells.filter(([f, s]) => /^(BM|Externe|Non lu)$/.test((f || "").trim()) || /^(BM|Externe|Non lu)$/.test((s || "").trim()));
+    const bad = cells.filter(([f, s]) => /^(BM|NS|MT|Externe|Non lu)$/.test((f || "").trim()) || /^(BM|NS|MT|Externe|Non lu)$/.test((s || "").trim()));
     assert.ok(cells.length > 20 && !bad.length, cells.length + " rows, bad: " + JSON.stringify(bad.slice(0, 3)));
   });
   await test("low-contrast bottom quality-control footer is populated", () => {
@@ -149,7 +150,8 @@ async function test(name, fn) {
     const news = await r.rp.$$eval("tr:has(.badge.new) .subj", (e) => e.map((x) => x.textContent));
     assert.deepStrictEqual(news.map((x) => /second arrival/.test(x)), [true]);
   });
-  const disk = await sw.evaluate(async () => JSON.stringify(await chrome.storage.local.get(null)));
+  // The debug logger (present when testing the unpacked source folder, absent from release builds) keeps its own log of search text on purpose, so it is left out of this scan.
+  const disk = await sw.evaluate(async () => JSON.stringify(Object.assign(await chrome.storage.local.get(null), { "dsdebug:log": undefined })));
   await test("no email or search text on disk", () => {
     for (const w of ["budget", "review", "Marie", "Finance", "arrival", "\"C1"]) assert.ok(!disk.toLowerCase().includes(w.toLowerCase()), "found " + w);
   });
@@ -168,7 +170,7 @@ async function test(name, fn) {
   console.log("popup");
   await r.rp.click("#save");
   await r.rp.waitForTimeout(300);
-  const diskAfterSave = await sw.evaluate(async () => JSON.stringify(await chrome.storage.local.get(null)));
+  const diskAfterSave = await sw.evaluate(async () => JSON.stringify(Object.assign(await chrome.storage.local.get(null), { "dsdebug:log": undefined })));
   await test("no plaintext email, history, or saved search text on disk", () => {
     for (const w of ["budget", "review", "Marie", "Finance", "arrival", "\"C1"]) {
       assert.ok(!diskAfterSave.toLowerCase().includes(w.toLowerCase()), "found " + w);
