@@ -45,6 +45,16 @@ stage() {
   fi
 }
 
+# Also leaves an unpacked copy at a fixed path (dist/unpacked/<browser>[-debug]): load it once with "Load
+# unpacked" (Firefox: about:debugging > Load Temporary Add-on > its manifest.json) and just press Reload
+# after each build. The source extension/ folder has no logger and no "downloads" permission, so it
+# cannot write debug log files; the -debug folders can.
+unpack() {
+  local D="dist/unpacked/$2$SUFFIX"
+  rm -rf "$D" && mkdir -p "$D" && cp -R "$1"/. "$D/"
+  echo "Unpacked $PWD/$D"
+}
+
 build_chrome() {
   local TMP
   TMP=$(mktemp -d)
@@ -54,13 +64,7 @@ build_chrome() {
   rm -f "$OUT"
   (cd "$TMP" && zip -qr "$OLDPWD/$OUT" . -x "*.DS_Store")
   echo "Built $OUT"
-  # Debug builds also refresh a folder that stays at the same path: load it once with "Load unpacked",
-  # then just press Reload on the extensions page after each build (the source extension/ folder has
-  # no logger and no "downloads" permission, so it cannot write log files).
-  if [ "$DEBUG" = 1 ]; then
-    rm -rf dist/unpacked/chrome-debug && mkdir -p dist/unpacked/chrome-debug && cp -R "$TMP"/. dist/unpacked/chrome-debug/
-    echo "Unpacked $PWD/dist/unpacked/chrome-debug"
-  fi
+  unpack "$TMP" chrome
 }
 
 build_firefox() {
@@ -85,11 +89,7 @@ build_firefox() {
   rm -f "$OUT"
   (cd "$TMP" && zip -qr "$OLDPWD/$OUT" . -x "*.DS_Store")
   echo "Built $OUT"
-  # Debug: a folder at a fixed path for about:debugging > Load Temporary Add-on (pick its manifest.json).
-  if [ "$DEBUG" = 1 ]; then
-    rm -rf dist/unpacked/firefox-debug && mkdir -p dist/unpacked/firefox-debug && cp -R "$TMP"/. dist/unpacked/firefox-debug/
-    echo "Unpacked $PWD/dist/unpacked/firefox-debug"
-  fi
+  unpack "$TMP" firefox
 }
 
 case "$TARGET" in
