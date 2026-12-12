@@ -328,8 +328,6 @@
         }
         return;
       }
-      const passId = ((job.passes || [])[r.pass] || {}).id;
-      void passId;
       const sr = computeRow(Object.assign({ index }, r));
       byKey.set(r.key, sr);
       scored.push(sr);
@@ -650,17 +648,69 @@
   }, 5000);
 
   // ---------- start ----------
+  let sawStorageChange = false;
   chrome.storage.onChanged.addListener((changes, area) => {
     if (DBG && !changes[KEY] && area === "session") rlog("storage.other", { area, keys: Object.keys(changes).slice(0, 3) });
-    if (area === "session" && changes[KEY]) onJob(changes[KEY].newValue);
+    if (area === "session" && changes[KEY]) { sawStorageChange = true; onJob(changes[KEY].newValue); }
   });
-  chrome.storage.sync.get(null, (stored) => {
-    settings = Object.assign({}, DeepSearch.DEFAULTS, stored);
-    chrome.storage.session.get(KEY, (r) => {
-      rlog("session.get", { found: !!r[KEY], status: r[KEY] && r[KEY].status });
-      if (!r[KEY]) return showError("This search has expired. Start a new one from the toolbar icon.");
-      startLoading();
-      onJob(r[KEY]);
+  // Read a storage area with a time limit, accepting either the callback or the promise form, so a
+  // browser that never answers produces a visible error (and a debug-log line) instead of a bar that never moves.
+  function readStorage(area, key) {
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const finish = (fn, v) => { if (done) return; done = true; clearTimeout(timer); fn(v); };
+      const timer = setTimeout(() => finish(reject, new Error(area + " storage did not answer within 5 s")), 5000);
+      try {
+        const p = chrome.storage[area].get(key, (r) => {
+          if (chrome.runtime.lastError) finish(reject, new Error(chrome.runtime.lastError.message));
+          else finish(resolve, r || {});
+        });
+        if (p && typeof p.then === "function") p.then((r) => finish(resolve, r || {}), (e) => finish(reject, e));
+      } catch (e) { finish(reject, e); }
     });
-  });
+  }
+  let pollTimer = null;
+  function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+  function fetchJobFromBg() {
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage({ type: "getJob", jobId }, (res) => {
+          if (chrome.runtime.lastError) { resolve(null); return; }
+          resolve(res && res.job ? res.job : null);
+        });
+      } catch (e) { resolve(null); }
+    });
+  }
+  function startPolling() {
+    if (pollTimer) return;
+    pollTimer = setInterval(async () => {
+      if (job && (job.status === "done" || job.status === "error")) { stopPolling(); return; }
+      const j = await fetchJobFromBg();
+      if (j) onJob(j);
+    }, 400);
+  }
+  (async () => {
+    try { settings = Object.assign({}, DeepSearch.DEFAULTS, await readStorage("sync", null)); }
+    catch (e) { rlog("start.sync.error", { error: String(e && e.message || e) }); settings = Object.assign({}, DeepSearch.DEFAULTS); }
+    let initial = null, usedFallback = false;
+    try {
+      const r = await readStorage("session", KEY);
+      initial = r[KEY] || null;
+      rlog("session.get", { found: !!initial, status: initial && initial.status });
+    } catch (e) {
+      rlog("start.session.error", { error: String(e && e.message || e) });
+    }
+    if (!initial) {
+      initial = await fetchJobFromBg();
+      usedFallback = !!initial;
+      rlog("bg.getJob", { found: !!initial, status: initial && initial.status });
+    }
+    if (!initial) return showError("This search has expired. Start a new one from the toolbar icon.");
+    startLoading();
+    onJob(initial);
+    if (initial.status === "running") {
+      if (usedFallback) startPolling();
+      else setTimeout(() => { if (!sawStorageChange && job && job.status === "running") startPolling(); }, 1500);
+    }
+  })();
 })();

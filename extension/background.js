@@ -628,4 +628,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     getSettings().then(sendResponse);
     return true;
   }
+  if (msg.type === "getJob" && typeof msg.jobId === "string") {
+    getJob(msg.jobId).then((job) => sendResponse({ job: job || null })).catch(() => sendResponse({ job: null }));
+    return true;
+  }
 });

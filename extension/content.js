@@ -411,7 +411,7 @@
       <div class="bar">
         <b>Deep Search</b>
         <button type="button" data-a="toggle" title="Collapse / expand" aria-label="Collapse or expand"><svg viewBox="0 0 20 20"><path d="M4 7l6 6 6-6z"/></svg></button>
-        <button type="button" data-a="grow" title="Taller / shorter" aria-label="Make taller"><svg viewBox="0 0 20 20"><path d="M3 4h14v2H3zm0 5h14v2H3zm0 5h14v2H3z" opacity=".0"/><path d="M5 12l5-5 5 5z"/></svg></button>
+        <button type="button" data-a="grow" title="Taller / shorter" aria-label="Make taller"><svg viewBox="0 0 20 20"><path d="M5 12l5-5 5 5z"/></svg></button>
         <button type="button" data-a="popout" title="Open in its own window" aria-label="Open in a window"><svg viewBox="0 0 20 20"><path d="M11 3h6v6h-2V6.4l-5.3 5.3-1.4-1.4L13.6 5H11zM4 6h5v2H5v7h7v-4h2v6H3V6z"/></svg></button>
         <button type="button" data-a="close" title="Close" aria-label="Close"><svg viewBox="0 0 20 20"><path d="M5.3 4l4.7 4.7L14.7 4 16 5.3 11.3 10l4.7 4.7-1.3 1.3L10 11.3 5.3 16 4 14.7 8.7 10 4 5.3z"/></svg></button>
       </div>
