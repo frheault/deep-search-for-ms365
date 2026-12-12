@@ -15,7 +15,7 @@ for(let k=0;k<300;k++){const d=new Date(now.getTime()-k*3.6*864e5); mail.push({i
 const fmt=d=>(d.getMonth()+1)+'/'+d.getDate()+'/'+d.getFullYear();
 let all=[],shown=0;
 function row(i){const m=all[i];const el=document.createElement('div');el.setAttribute('role','option');el.setAttribute('data-convid','C'+m.id);el.setAttribute('data-folder',m.folder||'Inbox');el.style.cssText='padding:8px 12px;border-bottom:1px solid #eee';
- el.innerHTML='<div>'+m.f+'</div><div>'+m.s+'</div><div><span title="'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][m.d.getDay()]+' '+fmt(m.d)+' 9:30 AM">'+fmt(m.d)+'</span></div><div>'+m.p+'</div>';
+ el.innerHTML=(m.id%4===1?'<div>'+m.f.split(' ').map(w=>w[0]).join('')+'</div>':'')+(m.id%8===1?'<div>Externe</div>':'')+(m.id%12===0?'<div>Non lu</div>':'')+'<div>'+m.f+'</div><div>'+m.s+'</div><div><span title="'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][m.d.getDay()]+' '+fmt(m.d)+' 9:30 AM">'+fmt(m.d)+'</span></div><div>'+m.p+'</div>';
  el.onclick=()=>{reading.textContent='OPENED: '+m.s};return el;}
 function more(){const n=Math.min(all.length,shown+20);for(let i=shown;i<n;i++)lb.appendChild(row(i));shown=n;}
 const inp=document.getElementById('topSearchInput');window.queries=[];

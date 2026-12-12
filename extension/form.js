@@ -318,7 +318,8 @@
         const hay = [item.q, item.folder, item.form ? Object.values(item.form).join(" ") : ""].join(" ").toLowerCase();
         if (v.folder && v.folder !== "all" && item.folder && item.folder !== v.folder) return false;
         return toks.every((t) => hay.includes(t));
-      }).slice(0, 5);
+      }).filter((item, i, all) => all.findIndex((o) => o.q === item.q && (o.folder || "all") === (item.folder || "all")) === i) // same text twice = one line
+        .slice(0, 5);
       if (!matches.length) { recentBox.hidden = true; return; }
       recentTitle.textContent = toks.length ? "Matching past searches" : "Recent searches (click to fill)";
       recentList.innerHTML = "";

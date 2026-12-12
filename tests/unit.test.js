@@ -232,5 +232,21 @@ test("host sanitizers allowlist Outlook/M365 and reject non-SharePoint or malfor
   assert.strictEqual(D.sanitizeSharepointHost("contoso.sharepoint.com?x=1"), "");
 });
 
+console.log("\nrow text lines");
+test("avatar initials before the sender are dropped", () => {
+  assert.deepStrictEqual(D.cleanRowLines(["MT", "Marie Tremblay", "[lab] Team meeting today", "preview"]), ["Marie Tremblay", "[lab] Team meeting today", "preview"]);
+  assert.deepStrictEqual(D.cleanRowLines(["BS", "Bhansali, Shekhar", "Re: budget", "x"])[0], "Bhansali, Shekhar");
+  assert.deepStrictEqual(D.cleanRowLines(["GL", "Graham Little", "Hello", "x"])[0], "Graham Little");
+});
+test("tags like Externe / Non lu / Réduit are dropped", () => {
+  assert.deepStrictEqual(D.cleanRowLines(["Non lu", "Externe", "Rominger, Sofia", "Subject", "preview"]), ["Rominger, Sofia", "Subject", "preview"]);
+  assert.deepStrictEqual(D.cleanRowLines(["UD", "Externe", "Unit Dev", "Subject", "p"]), ["Unit Dev", "Subject", "p"]);
+});
+test("a real all-caps sender or subject is kept", () => {
+  assert.deepStrictEqual(D.cleanRowLines(["IBM", "Your invoice", "preview text"]), ["IBM", "Your invoice", "preview text"]);
+  assert.deepStrictEqual(D.cleanRowLines(["ISMRM/ISMRT", "Abstract submitted", "p"]), ["ISMRM/ISMRT", "Abstract submitted", "p"]);
+  assert.deepStrictEqual(D.cleanRowLines(["Marie", "Externe offer", "p"]), ["Marie", "Externe offer", "p"]);
+});
+
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

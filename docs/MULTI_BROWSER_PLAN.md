@@ -2,6 +2,8 @@
 
 Target browsers: Chrome, Edge, Brave/Opera/Vivaldi (Chromium), Firefox, and Safari.
 
+**Status (3.7.0):** done: the build produces Chromium and Firefox zips (Firefox manifest with `browser_specific_settings.gecko` id `deep-search-for-ms365@local.extension` and `background.scripts`), `importScripts` is guarded, the storage-size fallback exists in `cache.js`, and the popup scrolls at 580 px. Not done: Firefox end-to-end tests (the Firefox zip and the bottom panel have only been built, not run in Firefox), Safari, and AMO `data_collection_permissions`. The sections below are the original plan.
+
 ## 1. Compatibility matrix
 
 | Browser | Engine | Manifest V3 status | Main gaps vs. current `extension/` |
@@ -21,7 +23,7 @@ Keep `extension/manifest.json` as the Chromium baseline and generate browser-spe
     ```json
     "browser_specific_settings": {
       "gecko": {
-        "id": "deep-search-for-ms365@example.org",
+        "id": "deep-search-for-ms365@local.extension",
         "strict_min_version": "121.0"
       }
     }

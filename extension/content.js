@@ -227,6 +227,7 @@
   function openPanel() {
     loadPanelWidth(); // picks up a changed option for the next time the window opens
     if (!panel) panel = buildPanel();
+    if (dock && dock.setMin) dock.setMin(true); // the results panel must not cover the form
     const anchor = document.getElementById(MENU_ID) || document.getElementById(BTN_ID);
     const r = anchor ? anchor.getBoundingClientRect() : { left: 20, bottom: 60, right: 400 };
     panel.host.hidden = false;
@@ -329,8 +330,9 @@
     const lines = (r.innerText || r.textContent || "").split(/\n+/).map((x) => x.trim())
       .filter((x) => x && x.length > 1 && !/^(\[.*\]|•)$/.test(x));
     let date = "";
-    const rest = [];
-    lines.forEach((l) => { if (!date && DATE_RE.test(l)) date = l; else rest.push(l); });
+    const restRaw = [];
+    lines.forEach((l) => { if (!date && DATE_RE.test(l)) date = l; else restRaw.push(l); });
+    const rest = self.DeepSearch.cleanRowLines(restRaw); // without avatar initials and "Externe" / "Non lu" tags
     const from = rest[0] || "";
     const subject = rest[1] || "";
     const tail = rest.slice(2);
@@ -427,7 +429,7 @@
       if (a === "toggle") setMin(!d.min);
       else if (a === "grow") { setMin(false); d.height = dockClamp(d.height > window.innerHeight * 0.6 ? Math.round(window.innerHeight * 0.4) : Math.round(window.innerHeight * 0.85)); box.style.height = d.height + "px"; }
       else if (a === "popout") { try { chrome.runtime.sendMessage({ type: "popOutReport", jobId: d.jobId }); } catch (er) { /* ignore */ } }
-      else if (a === "close") closeDock();
+      else if (a === "close") closeDock(true);
     });
     grip.addEventListener("pointerdown", (e) => {
       grip.setPointerCapture(e.pointerId);
@@ -441,16 +443,19 @@
     });
     return d;
   }
-  function closeDock() {
+  // `byUser`: the person closed the panel, so a search still running behind it is stopped too.
+  function closeDock(byUser) {
     if (!dock) return;
+    const jobId = dock.jobId;
     dock.host.remove();
     dock = null;
+    if (byUser && jobId) { try { chrome.runtime.sendMessage({ type: "dockClosed", jobId }); } catch (e) { /* ignore */ } }
   }
   // Resolves true once the results page inside the frame says it is up; false if it never does
   // (blocked frame), in which case the dock is removed.
   function openDock(jobId) {
     return new Promise((resolve) => {
-      if (!dock) dock = buildDock();
+      if (!dock || !dock.host.isConnected) dock = buildDock(); // rebuild if the page dropped our node
       const d = dock;
       d.jobId = jobId;
       d.setMin(false);
@@ -472,7 +477,7 @@
     if (e.data.type === "ready") { if (dock.ready) dock.ready(true); }
     else if (e.data.type === "collapse") dock.setMin(true);
     else if (e.data.type === "expand") dock.setMin(false);
-    else if (e.data.type === "close") closeDock();
+    else if (e.data.type === "close") closeDock(true);
   });
 
   // ---------- active-search banner & temporary favicon ----------
@@ -614,6 +619,12 @@
   // Runs each pass (most likely first) and streams new emails to the report as they appear.
   async function collect(jobId, passes, max, order) {
     max = max || 150;
+    // Test hook (storage.local.timeScale, 0.1..1): shortens the built-in pauses so the test suite runs faster.
+    let timeScale = 1;
+    try {
+      timeScale = await new Promise((res) => chrome.storage.local.get("timeScale", (v) => { const n = Number(v && v.timeScale); res(n > 0 && n < 1 ? Math.max(0.1, n) : 1); }));
+    } catch (e) { /* keep 1 */ }
+    const scaled = (ms) => Math.round(ms * timeScale);
     if (activeJob && activeJob !== jobId) report(activeJob, { status: "error", error: "Replaced by a newer search." });
     const runId = ++activeRun;
     activeJob = jobId;
@@ -630,7 +641,7 @@
     let step = 0;
     const pct = (_i, frac) => Math.round(8 + 88 * (step + Math.min(1, frac)) / total);
     const stopSearch = () => {
-      if (activeRun !== runId) return;
+      if (activeRun !== runId) { hideBanner(); return; } // stale banner: just remove it
       dlog("stoppedByUser", { jobId });
       activeRun++;
       activeJob = null;
@@ -653,13 +664,13 @@
       step = n;
       // Short cooldown between passes to avoid triggering Outlook rate limits.
       if (n > 0) {
-        await sleep(900 + Math.floor(Math.random() * 500));
+        await sleep(scaled(900 + Math.floor(Math.random() * 500)));
         if (cancelled()) return;
       }
       await waitWhileHidden(cancelled, onHidden);
       if (cancelled()) return;
       const pass = passes[i];
-      showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") · " + found.size + " found — keep this tab visible.", stopSearch);
+      if (!cancelled()) showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found \u2014 keep this tab visible.", stopSearch);
       const meta = { phase: "pass", passIndex: i, passCount: total, passLabel: pass.label, passStart: Date.now() };
       report(jobId, Object.assign({ progress: pct(i, 0), outlookHidden: false }, meta));
       const before = new Set(findRows().map(rowKey));
@@ -771,9 +782,9 @@
           const rowsBefore = findRows().length, heightBefore = scroller.scrollHeight;
           scroller.scrollTop += Math.max(200, scroller.clientHeight * 0.85);
           const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
-          const waitEnd = Date.now() + (atBottom ? 2000 : 350);
+          const waitEnd = Date.now() + scaled(atBottom ? 2000 : 350);
           while (Date.now() < waitEnd && !document.hidden) {
-            await sleep(150);
+            await sleep(scaled(150));
             grab();
             // At the bottom, wait until Outlook has actually added rows (or grown the list).
             if (atBottom && (found.size > nBefore || findRows().length > rowsBefore || scroller.scrollHeight > heightBefore)) break;
@@ -788,13 +799,13 @@
             scroller.scrollTop -= 120;
             await sleep(200);
             scroller.scrollTop = scroller.scrollHeight;
-            const nudgeEnd = Date.now() + 1500;
+            const nudgeEnd = Date.now() + scaled(1500);
             while (Date.now() < nudgeEnd && !document.hidden && findRows().length <= rowsBefore && scroller.scrollHeight <= heightBefore) await sleep(150);
             if (document.hidden) { idleAtBottom = 0; continue; }
             grab();
             if (found.size > nBefore || findRows().length > rowsBefore || scroller.scrollHeight > heightBefore) idleAtBottom = 0;
           }
-          showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") · " + found.size + " found — keep this tab visible.", stopSearch);
+          if (!cancelled()) showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found \u2014 keep this tab visible.", stopSearch);
           const frac = 0.25 + 0.75 * Math.min(1, scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight));
           flush(frac);
         }
@@ -838,6 +849,9 @@
       if (activeRun === runId) {
         activeJob = null;
         hideBanner();
+        setActiveFavicon(false);
+      } else if (!activeJob) {
+        hideBanner(); // stopped or cancelled and nothing newer running: never leave the banner behind
         setActiveFavicon(false);
       }
     }

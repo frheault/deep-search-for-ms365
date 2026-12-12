@@ -956,7 +956,22 @@
     return "s" + (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
   }
 
-  const api = { DEFAULTS, parse, buildQuery, buildTargets, parseSynonyms, wordForms, stem, explainText,
+  // Outlook's rows put extra short lines in front of the sender: avatar initials ("ES"), tags
+  // ("Externe", "Non lu", "Réduit"). Taking the first two lines by position then gives the wrong
+  // From and Subject, so drop them. `lines` are the row's text lines with the date already removed.
+  const ROW_TAG = /^(externe|external|expéditeur externe|external sender|non lu|unread|réduit|collapsed|développé|expanded)$/i;
+  function cleanRowLines(lines) {
+    const out = [];
+    lines.forEach((l, i) => { if (!(i < 4 && ROW_TAG.test(l.trim()))) out.push(l); });
+    const first = out[0] || "";
+    if (out.length > 2 && /^[A-Z\u00C0-\u00DD]{2,3}$/.test(first)) {
+      const words = (out[1] || "").split(/[\s,]+/).filter(Boolean).map((w) => w[0].toUpperCase());
+      if (first === words.slice(0, first.length).join("") || first === words.slice(0, 2).join("")) out.shift(); // avatar initials of the name that follows
+    }
+    return out;
+  }
+
+  const api = { cleanRowLines, DEFAULTS, parse, buildQuery, buildTargets, parseSynonyms, wordForms, stem, explainText,
     formToQuery, makeMatcher, lev, maxTypos, typoVariants, buildPasses, cleanInput, suggest, isKnownWord,
     plainQuery, parseOutlookDate, FOLDER_SCOPES, classifyFolder, matchesFolderScope, searchId,
     sanitizeOutlookHost, sanitizeM365Host, sanitizeSharepointHost };

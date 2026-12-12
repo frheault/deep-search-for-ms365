@@ -82,6 +82,53 @@ async function test(name, fn) {
   await test("the cancelled search stays cancelled (late progress ignored)", async () => assert.strictEqual((await jobOf(ids[0])).status, "error"));
   await ol.evaluate(() => document.getElementById("m365-deep-search-dock") && document.getElementById("m365-deep-search-dock").remove());
 
+  console.log("closing the dock stops its search");
+  const sid = await sw.evaluate(async (x) => {
+    const id = await startJob({ raw: "project", sourceTabId: x, history: false, force: true });
+    await new Promise((r) => setTimeout(r, 1500));
+    return id;
+  }, olId);
+  await test("the search is running behind the open dock", async () => {
+    assert.strictEqual((await jobOf(sid)).status, "running");
+    assert.ok(await ol.evaluate(() => !!document.getElementById("m365-deep-search-dock")));
+  });
+  await ol.evaluate(() => document.getElementById("m365-deep-search-dock").shadowRoot.querySelector("[data-a=close]").click());
+  await new Promise((r) => setTimeout(r, 1200));
+  await test("closing the dock cancels that search", async () => {
+    const j = await jobOf(sid);
+    assert.ok(j.cancelled && j.status === "error", JSON.stringify({ s: j.status, c: j.cancelled }));
+  });
+  await test("Outlook's banner is gone too", async () => assert.ok(await ol.evaluate(() => !document.getElementById("m365-deep-search-banner"))));
+  await test("closing a finished search's dock leaves it alone", async () => {
+    const j = await jobOf(ids[1]);
+    assert.strictEqual(j.status, "done");
+  });
+
+  console.log("Stop in the banner really stops");
+  await sw.evaluate(() => self.DSCache.clear()); // no remembered results: the search must scroll the list, not stop early
+  const stopId = await sw.evaluate(async (x) => {
+    const id = await startJob({ raw: "budget", sourceTabId: x, history: false, force: true });
+    await new Promise((r) => setTimeout(r, 1500));
+    return id;
+  }, olId);
+  // Click Stop just after the banner first shows emails found, i.e. while the results list is being scrolled.
+  const clicked = await ol.evaluate(() => new Promise((resolve) => {
+    let last = "", n = 0; window.__bt = [];
+    const iv = setInterval(() => {
+      const b = document.querySelector("#m365-deep-search-banner");
+      if (!b) { if (++n > 400) { clearInterval(iv); resolve(false); } return; }
+      const t = b.querySelector(".m365ds-btext").textContent; if (window.__bt[window.__bt.length - 1] !== t) window.__bt.push(t);
+      if (/[1-9]\d* found/.test(t)) { clearInterval(iv); setTimeout(() => { const x = document.querySelector("#m365-deep-search-banner .m365ds-stop"); if (x) x.click(); resolve(true); }, 60); }
+      last = t;
+    }, 20);
+  }));
+  if (!clicked) console.log("texts:", JSON.stringify(await ol.evaluate(() => window.__bt)));
+  await test("Stop was clicked while the search was in flight", () => assert.ok(clicked));
+  await new Promise((r) => setTimeout(r, 6000)); // longer than a scroll step still in flight
+  await test("the banner stays gone after Stop", async () => assert.ok(await ol.evaluate(() => !document.getElementById("m365-deep-search-banner"))));
+  await test("the search is recorded as stopped", async () => { const j = await jobOf(stopId); assert.ok(j.status === "done" && j.stoppedByUser, JSON.stringify({ s: j.status, st: j.stoppedByUser })); });
+  await ol.evaluate(() => document.getElementById("m365-deep-search-dock") && document.getElementById("m365-deep-search-dock").shadowRoot.querySelector("[data-a=close]").click());
+
   console.log("emails open only after the search");
   const early = await sw.evaluate(async (x) => {
     const id = await startJob({ raw: "invoice", sourceTabId: x, history: false, force: true });

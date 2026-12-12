@@ -6,17 +6,18 @@ Manifest V3, plain JavaScript, no runtime dependencies, no external network requ
 
 | File | Context | Responsibility |
 |---|---|---|
-| `manifest.json` | Config | Permissions: `storage`, `contextMenus`, and Outlook-only `host_permissions` (no broad `tabs` or `downloads` permission); explicit MV3 CSP |
-| `background.js` | Service worker | Job orchestration, deterministic search-ID tab deduplication, cache/history endpoints, tab-close handling |
+| `manifest.json` | Config | Permissions: `storage`, `contextMenus`, and Outlook-only `host_permissions` (no broad `tabs` or `downloads` permission); explicit MV3 CSP; `report.html` is web-accessible to the Outlook sites only (for the bottom panel) |
+| `background.js` | Service worker | Job orchestration (one running search at a time: starting another cancels it; late progress from a cancelled job is dropped), opening the panel / window / tab, deterministic search-ID reuse, cache/history endpoints, opening an email only when no search is running |
 | `query.js` | Shared | Query parser to KQL, word forms, stemmer, typo generator, passes, form serializer, folder classifier, search ID hash, regex/fuzzy matcher, date parser |
 | `dict.js` | Service worker | ~50,000 English/French words by frequency for spelling suggestions |
 | `cache.js` | Service worker | HMAC-SHA-256 repeat-search index on disk, AES-GCM encrypted search history/saved lists on disk, LRU row store in session memory |
-| `content.js`, `content.css` | Outlook tab | Header buttons, shadow-DOM panel, active-search warning banner, temporary favicon, paced search execution, row/folder extraction, Refine filter |
+| `content.js`, `content.css` | Outlook tab | Header buttons, shadow-DOM form panel, bottom results dock (shadow DOM host with an iframe of `report.html?embed=1`), active-search banner with Stop, temporary favicon, paced search execution, row/folder extraction (avatar initials and tags removed), Refine filter |
 | `score.js` | Results page | Row scoring, hit highlighting, `*text` local filtering |
-| `report.html/js/css` | Results page | Loading view, streaming table, folder filter, sorting, term toggles, Refresh, CSV export, bottom metrics footer |
+| `report.html/js/css` | Results page | Loading view, streaming table, folder filter, sorting, term toggles, Refresh, CSV export, bottom metrics footer. Runs standalone (window / tab) or embedded in the Outlook tab (`embed=1`), where it tells its parent to collapse, expand or close the dock |
 | `popup.html/js`, `options.html/js`, `ui.css` | Extension pages | Toolbar popup (Advanced, Quick, Saved) and Settings |
 | `form.js` | Popup, results, Outlook panel | Shared Advanced search form, live-filtered history strip, Search tips popover |
 | `theme.js`, `icons.js` | All UI | Fluent 2 CSS tokens (light/dark/system) and SVG icons |
+| `debug.js` | Debug builds only | Logger (search text, passes, counts, timings; never senders, subjects or previews) that saves `Downloads/deep-search-debug/*.txt`. Not in the source manifest: `build.sh --debug` adds it; release builds delete it |
 
 ## Search flow
 
@@ -24,21 +25,24 @@ Manifest V3, plain JavaScript, no runtime dependencies, no external network requ
 popup / Outlook button / context menu
   -> startJob({ raw, history, folder, form, force })        background.js
        |- compute deterministic searchId(raw, history, folder, mailbox)
-       |- if matching report.html?job=<id> tab exists and !force: focus it and return
+       |- dock mode: an identical finished search is shown again in the dock (running ones are cancelled first)
        |- recordHistory() -> AES-GCM encrypted hx.blob      cache.js
        |- buildPasses(raw, settings, { history })           query.js
-       |- open or reuse report.html?job=<id>
-       |- find or open one Outlook tab
+       |- cancelRunningJobs(): the Outlook tab can only run one search
        |- cache.prepare(mailbox, passes) -> session rows + known keys
+       |- open the results: dock in the Outlook tab (content.js builds it, waits for the frame's "ready");
+       |    if it does not answer within 5 s, or the setting says so, a window or tab opens instead
        `- sendMessage(tabId, { type: "collect", passes })   content.js
-            |- show warning banner + magnifying glass favicon
+            |- show banner (with Stop) + magnifying glass favicon
             |- for each pass (with 0.9-1.4 s jittered cooldown between passes):
             |    type KQL -> waitForResults -> scroll & extract rows (incl. folder)
             |    -> jobProgress { newRows } -> patchJob queue -> chrome.storage.session
-            |    -> jobProgress { passDone } -> update stats + cache.recordPass
+            |    -> jobProgress { passDone } -> update stats + cache.recordPass   (only when a pass completes)
             `- finally: hide banner + restore Outlook favicon
 report.js listens to chrome.storage.onChanged -> scores, filters by folder, renders table & footer
 ```
+
+Cancelling (a newer search, **Stop**, or closing the dock): the job is marked cancelled, the content script stops (`cancelCollect`), the pass it was in the middle of is never cached, finished passes stay cached, and any later progress from that job is ignored. Rows only open in Outlook (`openResult`) when no job is running, because opening an email drives the same tab the search uses.
 
 ## Storage model
 
@@ -59,3 +63,4 @@ report.js listens to chrome.storage.onChanged -> scores, filters by folder, rend
 - CSV export prefixes cells starting with `=`, `+`, `-`, `@`, tab, or CR to prevent spreadsheet formula injection.
 - Regex Refine mode rejects patterns over 200 characters or with nested quantifiers to prevent ReDoS.
 - No email body, attachment content, or plaintext search query is written to disk.
+- The bottom panel is the extension's own `report.html` in an iframe. Messages between the page and the iframe are checked against the extension's origin, and `report.html` is web-accessible to the Outlook hosts only.
