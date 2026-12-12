@@ -427,7 +427,7 @@
       if (a === "toggle") setMin(!d.min);
       else if (a === "grow") { setMin(false); d.height = dockClamp(d.height > window.innerHeight * 0.6 ? Math.round(window.innerHeight * 0.4) : Math.round(window.innerHeight * 0.85)); box.style.height = d.height + "px"; }
       else if (a === "popout") { try { chrome.runtime.sendMessage({ type: "popOutReport", jobId: d.jobId }); } catch (er) { /* ignore */ } }
-      else if (a === "close") closeDock();
+      else if (a === "close") closeDock(true);
     });
     grip.addEventListener("pointerdown", (e) => {
       grip.setPointerCapture(e.pointerId);
@@ -441,16 +441,19 @@
     });
     return d;
   }
-  function closeDock() {
+  // `byUser`: the person closed the panel, so a search still running behind it is stopped too.
+  function closeDock(byUser) {
     if (!dock) return;
+    const jobId = dock.jobId;
     dock.host.remove();
     dock = null;
+    if (byUser && jobId) { try { chrome.runtime.sendMessage({ type: "dockClosed", jobId }); } catch (e) { /* ignore */ } }
   }
   // Resolves true once the results page inside the frame says it is up; false if it never does
   // (blocked frame), in which case the dock is removed.
   function openDock(jobId) {
     return new Promise((resolve) => {
-      if (!dock) dock = buildDock();
+      if (!dock || !dock.host.isConnected) dock = buildDock(); // rebuild if the page dropped our node
       const d = dock;
       d.jobId = jobId;
       d.setMin(false);
@@ -472,7 +475,7 @@
     if (e.data.type === "ready") { if (dock.ready) dock.ready(true); }
     else if (e.data.type === "collapse") dock.setMin(true);
     else if (e.data.type === "expand") dock.setMin(false);
-    else if (e.data.type === "close") closeDock();
+    else if (e.data.type === "close") closeDock(true);
   });
 
   // ---------- active-search banner & temporary favicon ----------

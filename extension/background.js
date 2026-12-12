@@ -236,13 +236,13 @@ async function runningJobs(exceptId) {
   const all = await chrome.storage.session.get(null);
   return Object.entries(all).filter(([k, j]) => k.startsWith("job:") && j && j.id && j.status === "running" && j.id !== exceptId).map(([, j]) => j);
 }
+async function cancelJob(old, reason) {
+  await patchJob(old.id, { status: "error", error: reason, cancelled: true, finished: Date.now() });
+  if (old.outlookTabId) await chrome.tabs.sendMessage(old.outlookTabId, { type: "cancelCollect", jobId: old.id }).catch(() => {});
+  dlog("cancelled", { id: old.id, raw: old.raw, reason });
+}
 async function cancelRunningJobs(exceptId) {
-  const running = await runningJobs(exceptId);
-  for (const old of running) {
-    await patchJob(old.id, { status: "error", error: "Cancelled: a newer search was started.", cancelled: true, finished: Date.now() });
-    if (old.outlookTabId) await chrome.tabs.sendMessage(old.outlookTabId, { type: "cancelCollect", jobId: old.id }).catch(() => {});
-    dlog("cancelled", { id: old.id, raw: old.raw });
-  }
+  for (const old of await runningJobs(exceptId)) await cancelJob(old, "Cancelled: a newer search was started.");
 }
 
 async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, folder, fuzzy, form, force }) {
@@ -567,6 +567,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       sendResponse({ ok: true });
     });
+    return true;
+  }
+  // Closing the results panel while its search runs stops that search (nothing from the interrupted
+  // pass is cached; finished passes stay).
+  if (msg.type === "dockClosed" && msg.jobId && sender.tab) {
+    getJob(msg.jobId).then(async (job) => {
+      if (job && job.status === "running" && job.dockTabId === sender.tab.id) await cancelJob(job, "Cancelled: the results panel was closed.");
+      sendResponse({ ok: true });
+    }).catch(() => sendResponse({ ok: false }));
     return true;
   }
   if (msg.type === "popOutReport" && msg.jobId && sender.tab) {

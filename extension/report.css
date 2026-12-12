@@ -59,6 +59,7 @@ button { font-family: inherit; }
   flex-wrap: wrap; font-size: 13px; line-height: 18px; color: var(--ds-fg2); }
 .hidden-notice b { color: var(--ds-fg1); }
 .hidden-notice[hidden] { display: none; }
+html.embedded .hidden-notice { display: none !important; } /* docked: this page lives in the Outlook tab itself */
 .message { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--ds-stroke2); color: var(--ds-fg2);
   font-size: 12px; line-height: 16px; min-height: 29px; transition: opacity .2s; }
 .message:empty { display: none; }

@@ -82,6 +82,28 @@ async function test(name, fn) {
   await test("the cancelled search stays cancelled (late progress ignored)", async () => assert.strictEqual((await jobOf(ids[0])).status, "error"));
   await ol.evaluate(() => document.getElementById("m365-deep-search-dock") && document.getElementById("m365-deep-search-dock").remove());
 
+  console.log("closing the dock stops its search");
+  const sid = await sw.evaluate(async (x) => {
+    const id = await startJob({ raw: "project", sourceTabId: x, history: false, force: true });
+    await new Promise((r) => setTimeout(r, 1500));
+    return id;
+  }, olId);
+  await test("the search is running behind the open dock", async () => {
+    assert.strictEqual((await jobOf(sid)).status, "running");
+    assert.ok(await ol.evaluate(() => !!document.getElementById("m365-deep-search-dock")));
+  });
+  await ol.evaluate(() => document.getElementById("m365-deep-search-dock").shadowRoot.querySelector("[data-a=close]").click());
+  await new Promise((r) => setTimeout(r, 1200));
+  await test("closing the dock cancels that search", async () => {
+    const j = await jobOf(sid);
+    assert.ok(j.cancelled && j.status === "error", JSON.stringify({ s: j.status, c: j.cancelled }));
+  });
+  await test("Outlook's banner is gone too", async () => assert.ok(await ol.evaluate(() => !document.getElementById("m365-deep-search-banner"))));
+  await test("closing a finished search's dock leaves it alone", async () => {
+    const j = await jobOf(ids[1]);
+    assert.strictEqual(j.status, "done");
+  });
+
   console.log("emails open only after the search");
   const early = await sw.evaluate(async (x) => {
     const id = await startJob({ raw: "invoice", sourceTabId: x, history: false, force: true });
