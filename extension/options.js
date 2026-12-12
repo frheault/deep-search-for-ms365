@@ -52,10 +52,13 @@
     r.addEventListener("change", () => chrome.storage.sync.set({ theme: radioValue("theme") })));
 
   $("save").addEventListener("click", () => {
-    const spHost = $("sharepointHost").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    const rawSp = $("sharepointHost").value.trim();
+    const spHost = rawSp ? DeepSearch.sanitizeSharepointHost(rawSp) : "";
     if ($("t_sharepoint").checked && !spHost) {
       $("status").style.color = "var(--ds-danger)";
-      $("status").textContent = "Add your SharePoint address, or turn off SharePoint.";
+      $("status").textContent = rawSp
+        ? "Enter a valid SharePoint host (for example, contoso.sharepoint.com)."
+        : "Add your SharePoint address, or turn off SharePoint.";
       return;
     }
     chrome.storage.sync.set({
@@ -68,7 +71,7 @@
       panelWidth: Number($("panelWidth").value),
       maxResults: Number($("maxResults").value),
       historyYears: Number($("historyYears").value),
-      outlookHost: $("outlookHost").value,
+      outlookHost: DeepSearch.sanitizeOutlookHost($("outlookHost").value),
       wordForms: $("wordForms").checked,
       stemming: $("stemming").checked,
       includeSynonyms: $("includeSynonyms").checked,

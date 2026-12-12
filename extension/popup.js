@@ -150,10 +150,17 @@
         const onOffice = activeTab && OFFICE_RE.test(activeTab.url || "");
         // On an Office 365 tab, always open on the advanced form.
         showTab(onOffice ? "adv" : (r.lastTab || "adv"), false);
-        chrome.tabs.query({}, (all) => {
-          const outlookTabs = all.filter((t) => OUTLOOK_RE.test(t.url || ""));
+        chrome.tabs.query({
+          url: [
+            "https://outlook.office.com/*",
+            "https://outlook.office365.com/*",
+            "https://outlook.cloud.microsoft/*",
+            "https://outlook.live.com/*"
+          ]
+        }, (outlookTabs) => {
+          outlookTabs = (outlookTabs || []).filter((t) => OUTLOOK_RE.test(t.url || ""));
           if (outlookTabs.length > 1) {
-            $("mailbox").innerHTML = outlookTabs.map((t) => '<option value="' + t.id + '"' +
+            $("mailbox").innerHTML = outlookTabs.map((t) => '<option value="' + Number(t.id) + '"' +
               (activeTab && t.id === activeTab.id ? " selected" : "") + ">" + esc(mailboxName(t)) + "</option>").join("");
             $("mailboxRow").hidden = false;
           }

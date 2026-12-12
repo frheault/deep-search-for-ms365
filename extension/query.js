@@ -20,8 +20,9 @@
     cache: true,              // remember searches (hashes on disk, text in memory only)
     cacheDays: 30,            // days to retain hashed cache and encrypted search history
     theme: "system",          // system | light | dark
-    reportMode: "dock",       // dock (bottom panel in the Outlook tab) | window | tab
-    reportInWindow: true,     // results page opens in its own window, so the Outlook tab is never hidden
+    // reportMode: dock (bottom panel in the Outlook tab, the default) | window | tab. Not listed here
+    // on purpose: an unset value means "dock", unless an older version saved reportInWindow: false.
+    reportInWindow: true,
     panelWidth: 540,          // px: width of the Deep Search window under Outlook's search bar
     loadingMessages: "tips",  // tips | playful | off
     sharepointHost: "",
@@ -32,7 +33,73 @@
     includeSynonyms: true,
     typos: 8,              // likely misspellings to try per word in the typo pass (0 = off)
     relax: true,           // last pass: any of your words instead of all
-    synonyms: "invoice, bill, receipt\nmeeting, call, sync\ncontract, agreement\nreport, summary\nbudget, forecast"
+    synonyms: [
+      // Finance, purchasing & admin
+      "invoice, bill, receipt, facture",
+      "budget, forecast, estimate, prévision",
+      "reimbursement, expense, claim, remboursement",
+      "purchase, procurement, order, achat",
+      "quote, quotation, bid, soumission",
+      "salary, payroll, stipend, salaire",
+      "tax, fiscal, audit",
+      // Meetings, scheduling & projects
+      "meeting, call, sync, réunion",
+      "agenda, minutes, notes",
+      "deadline, due, cutoff, échéance",
+      "schedule, timeline, calendar, calendrier",
+      "milestone, deliverable, target, jalon",
+      "update, status, progress, suivi",
+      "task, action, ticket, tâche",
+      "project, initiative, program, projet",
+      // Contracts, approvals & governance
+      "contract, agreement, mou, contrat",
+      "approval, signoff, authorization, approbation",
+      "policy, guideline, procedure, politique",
+      "compliance, regulation, governance, conformité",
+      "confidential, nda, privacy, confidentiel",
+      "committee, board, council, comité",
+      // Documents, communication & HR
+      "report, summary, brief, rapport",
+      "draft, version, revision, brouillon",
+      "feedback, review, comment, rétroaction",
+      "proposal, pitch, application, proposition",
+      "presentation, slides, deck, présentation",
+      "attachment, enclosure, file, fichier",
+      "hiring, recruitment, candidate, recrutement",
+      "resume, cv, bio",
+      "onboarding, orientation, training, formation",
+      "vacation, leave, pto, congé",
+      "travel, flight, hotel, voyage",
+      // Academic & research
+      "paper, manuscript, article, preprint",
+      "thesis, dissertation, mémoire, thèse",
+      "grant, funding, fellowship, bourse, subvention",
+      "conference, symposium, workshop, colloque",
+      "abstract, poster, talk, résumé",
+      "journal, publication, proceedings, revue",
+      "reviewer, referee, peer, évaluateur",
+      "citation, reference, bibliography, bibliographie",
+      "ethics, irb, cer, éthique",
+      "dataset, corpus, benchmark, données",
+      "experiment, trial, study, expérience",
+      "method, methodology, protocol, protocole",
+      "lab, laboratory, laboratoire",
+      "student, trainee, intern, étudiant",
+      "supervisor, advisor, mentor, directeur",
+      "course, class, lecture, cours",
+      "syllabus, curriculum, outline",
+      "exam, quiz, midterm, examen",
+      "grade, mark, transcript",
+      "tuition, scholarship, award, prix",
+      "faculty, department, dean, faculté",
+      "sabbatical, tenure, promotion, permanence",
+      // IT, access & support
+      "access, permission, credentials, accès",
+      "password, login, mfa, connexion",
+      "server, cluster, compute, serveur",
+      "bug, issue, outage, incident",
+      "software, license, tool, logiciel"
+    ].join("\n")
   };
 
   const STOPWORDS = new Set(
@@ -511,6 +578,23 @@
     return lines.join("\n");
   }
 
+  const OUTLOOK_HOSTS = new Set(["outlook.office.com", "outlook.office365.com", "outlook.cloud.microsoft", "outlook.live.com"]);
+  const M365_HOSTS = new Set(["m365.cloud.microsoft", "www.office.com", "www.microsoft365.com"]);
+  const SHAREPOINT_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.sharepoint(?:-mil)?\.(?:com|us|de|cn)$/;
+
+  function sanitizeOutlookHost(host) {
+    const h = String(host || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    return OUTLOOK_HOSTS.has(h) ? h : DEFAULTS.outlookHost;
+  }
+  function sanitizeM365Host(host) {
+    const h = String(host || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    return M365_HOSTS.has(h) ? h : DEFAULTS.m365Host;
+  }
+  function sanitizeSharepointHost(host) {
+    const h = String(host || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    return SHAREPOINT_HOST_RE.test(h) ? h : "";
+  }
+
   function buildTargets(raw, settings) {
     const s = Object.assign({}, DEFAULTS, settings || {});
     s.targets = Object.assign({}, DEFAULTS.targets, (settings || {}).targets || {});
@@ -519,16 +603,18 @@
     const list = [];
     if (s.targets.outlook) {
       list.push({ id: "outlook", label: "Outlook mail",
-        url: "https://" + s.outlookHost + "/mail/#m365deepsearch=" + enc(q.kql) });
+        url: "https://" + sanitizeOutlookHost(s.outlookHost) + "/mail/#m365deepsearch=" + enc(q.kql) });
     }
     if (s.targets.m365) {
       list.push({ id: "m365", label: "Microsoft 365 (files, sites, people)",
-        url: "https://" + s.m365Host + "/search?q=" + enc(q.simple) });
+        url: "https://" + sanitizeM365Host(s.m365Host) + "/search?q=" + enc(q.simple) });
     }
     if (s.targets.sharepoint && s.sharepointHost) {
-      const host = s.sharepointHost.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-      list.push({ id: "sharepoint", label: "SharePoint and OneDrive",
-        url: "https://" + host + "/_layouts/15/search.aspx/?q=" + enc(q.kql) });
+      const host = sanitizeSharepointHost(s.sharepointHost);
+      if (host) {
+        list.push({ id: "sharepoint", label: "SharePoint and OneDrive",
+          url: "https://" + host + "/_layouts/15/search.aspx/?q=" + enc(q.kql) });
+      }
     }
     return { query: q, targets: list };
   }
@@ -872,7 +958,8 @@
 
   const api = { DEFAULTS, parse, buildQuery, buildTargets, parseSynonyms, wordForms, stem, explainText,
     formToQuery, makeMatcher, lev, maxTypos, typoVariants, buildPasses, cleanInput, suggest, isKnownWord,
-    plainQuery, parseOutlookDate, FOLDER_SCOPES, classifyFolder, matchesFolderScope, searchId };
+    plainQuery, parseOutlookDate, FOLDER_SCOPES, classifyFolder, matchesFolderScope, searchId,
+    sanitizeOutlookHost, sanitizeM365Host, sanitizeSharepointHost };
   root.DeepSearch = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof self !== "undefined" ? self : globalThis);

@@ -916,8 +916,8 @@
     return { ok: true };
   }
 
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (!msg) return;
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (!msg || (sender && sender.id && sender.id !== chrome.runtime.id)) return;
     if (msg.type === "ping") {
       sendResponse({ ok: true, hasSearch: !!findSearchInput(), hasRows: findRows().length > 0 });
       return;

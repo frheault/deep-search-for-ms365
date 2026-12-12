@@ -172,7 +172,7 @@ async function findOutlookTab(preferId, settings, onWait) {
   const mail = tabs.find((t) => /\/mail\b/.test(t.url)) || tabs[0];
   if (mail) return mail.id;
   if (onWait) await onWait();
-  const created = await chrome.tabs.create({ url: "https://" + settings.outlookHost + "/mail/", active: false });
+  const created = await chrome.tabs.create({ url: "https://" + self.DeepSearch.sanitizeOutlookHost(settings.outlookHost) + "/mail/", active: false });
   return created.id;
 }
 
@@ -190,7 +190,7 @@ async function resolveMailboxForId(sourceTabId, settings) {
   const tabs = await chrome.tabs.query({ url: OUTLOOK_PATTERNS });
   const mail = tabs.find((t) => /\/mail\b/.test(t.url)) || tabs[0];
   if (mail && mail.url) return self.DSCache.mailboxId(mail.url);
-  return (settings.outlookHost || "outlook.office.com").replace(/^outlook\.(office365|cloud)\./, "outlook.office.") + "/me";
+  return self.DeepSearch.sanitizeOutlookHost(settings.outlookHost).replace(/^outlook\.(office365|cloud)\./, "outlook.office.") + "/me";
 }
 
 // ---------- repeat-search cache ----------
@@ -211,7 +211,7 @@ async function annotateRows(ctx, rows) {
 
 // How the results page is shown: "dock" (bottom panel inside the Outlook tab), "window" or "tab".
 function reportModeOf(settings) {
-  return settings.reportMode || (settings.reportInWindow === false ? "tab" : "window");
+  return settings.reportMode || (settings.reportInWindow === false ? "tab" : "dock");
 }
 // Shows the results page as a bottom dock in an Outlook tab. false if that tab can't host it
 // (no content script, or Outlook's page rules block the frame): the caller then opens a window.
@@ -232,9 +232,12 @@ async function openDockIn(tabId, jobId) {
 // A running search is cancelled when a new one starts. Passes it already finished stay in the cache
 // (each is a complete, accurate result); the pass it was in the middle of is never recorded, and
 // anything that still arrives from it afterwards is ignored.
-async function cancelRunningJobs() {
+async function runningJobs(exceptId) {
   const all = await chrome.storage.session.get(null);
-  const running = Object.entries(all).filter(([k, j]) => k.startsWith("job:") && j && j.id && j.status === "running").map(([, j]) => j);
+  return Object.entries(all).filter(([k, j]) => k.startsWith("job:") && j && j.id && j.status === "running" && j.id !== exceptId).map(([, j]) => j);
+}
+async function cancelRunningJobs(exceptId) {
+  const running = await runningJobs(exceptId);
   for (const old of running) {
     await patchJob(old.id, { status: "error", error: "Cancelled: a newer search was started.", cancelled: true, finished: Date.now() });
     if (old.outlookTabId) await chrome.tabs.sendMessage(old.outlookTabId, { type: "cancelCollect", jobId: old.id }).catch(() => {});
@@ -262,7 +265,10 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
   if (!force && !reportTabId && mode === "dock" && dockTab) {
     // Dock mode: an identical, finished search is simply shown again in the dock.
     const prev = await getJob(id);
-    if (prev && prev.status === "done" && !prev.stoppedByUser && (prev.count || 0) > 0 && await openDockIn(dockTab, id)) return id;
+    if (prev && prev.status === "done" && !prev.stoppedByUser && (prev.count || 0) > 0) {
+      await cancelRunningJobs(id); // showing another search here must not leave one running behind it
+      if (await openDockIn(dockTab, id)) return id;
+    }
   } else if (!force && !reportTabId) {
     const existingTabs = await chrome.tabs.query({ url: reportUrl });
     const existingJob = await getJob(id);
@@ -424,7 +430,7 @@ async function openResult({ jobId, key }) {
   const job = await getJob(jobId);
   if (!job) return { ok: false, error: "This search has expired. Run it again." };
   // Opening an email drives the Outlook tab, which would break a search still running in it.
-  if (job.status === "running") return { ok: false, error: "You can open emails once the search has finished." };
+  if (job.status === "running" || (await runningJobs()).length) return { ok: false, error: "You can open emails once the search has finished." };
   const settings = await getSettings();
   const row = (job.rows || []).find((r) => r.key === key);
   dlog("openResult", { jobId, status: job.status, hasRow: !!row });
@@ -498,8 +504,55 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (self.DSLog && msg.e && typeof msg.e === "object") self.DSLog.log(String(msg.e.src || "content"), String(msg.e.ev), msg.e.data);
     return;
   }
-  if (msg.type === "jobProgress" && msg.jobId && msg.patch && typeof msg.patch === "object") {
-    const pt = msg.patch;
+  if (msg.type === "jobProgress" && typeof msg.jobId === "string" && msg.patch && typeof msg.patch === "object") {
+    // Allowlist fields from content-script progress updates so a compromised page cannot inject arbitrary job state.
+    const rawPt = msg.patch;
+    const pt = {};
+    if (typeof rawPt.phase === "string") pt.phase = rawPt.phase.slice(0, 40);
+    if (typeof rawPt.status === "string" && /^(running|done|error)$/.test(rawPt.status)) pt.status = rawPt.status;
+    if (typeof rawPt.error === "string") pt.error = rawPt.error.slice(0, 400);
+    if (typeof rawPt.progress === "number" && Number.isFinite(rawPt.progress)) pt.progress = Math.max(0, Math.min(100, rawPt.progress));
+    if (typeof rawPt.passIndex === "number" && Number.isInteger(rawPt.passIndex)) pt.passIndex = rawPt.passIndex;
+    if (typeof rawPt.passCount === "number" && Number.isInteger(rawPt.passCount)) pt.passCount = rawPt.passCount;
+    if (typeof rawPt.passLabel === "string") pt.passLabel = rawPt.passLabel.slice(0, 120);
+    if (typeof rawPt.passStart === "number" && Number.isFinite(rawPt.passStart)) pt.passStart = rawPt.passStart;
+    if (typeof rawPt.finished === "number" && Number.isFinite(rawPt.finished)) pt.finished = rawPt.finished;
+    if (typeof rawPt.truncated === "boolean") pt.truncated = rawPt.truncated;
+    if (typeof rawPt.stoppedByUser === "boolean") pt.stoppedByUser = rawPt.stoppedByUser;
+    if (typeof rawPt.outlookHidden === "boolean") pt.outlookHidden = rawPt.outlookHidden;
+    if (Array.isArray(rawPt.fallbacks)) pt.fallbacks = rawPt.fallbacks.filter((n) => Number.isInteger(n) && n >= 0).slice(0, 40);
+    if (Array.isArray(rawPt.newRows)) {
+      pt.newRows = rawPt.newRows.filter((r) => r && typeof r === "object" && typeof r.key === "string").slice(0, 200).map((r) => ({
+        key: String(r.key).slice(0, 200),
+        from: String(r.from || "").slice(0, 300),
+        subject: String(r.subject || "").slice(0, 500),
+        preview: String(r.preview || "").slice(0, 800),
+        folder: String(r.folder || "").slice(0, 100),
+        date: String(r.date || "").slice(0, 100),
+        ts: typeof r.ts === "number" && Number.isFinite(r.ts) ? r.ts : null,
+        text: String(r.text || "").slice(0, 1200),
+        unread: !!r.unread,
+        attachment: !!r.attachment,
+        flagged: !!r.flagged,
+        pass: Number.isInteger(r.pass) && r.pass >= 0 ? r.pass : 0,
+        fallback: !!r.fallback
+      }));
+    }
+    if (rawPt.passDone && typeof rawPt.passDone === "object") {
+      const d = rawPt.passDone;
+      pt.passDone = {
+        i: Number.isInteger(d.i) ? d.i : 0,
+        keys: Array.isArray(d.keys) ? d.keys.filter((k) => typeof k === "string").slice(0, 2000) : [],
+        scanned: Number.isFinite(Number(d.scanned)) ? Math.max(0, Number(d.scanned)) : 0,
+        queriesRun: Number.isFinite(Number(d.queriesRun)) ? Math.max(1, Number(d.queriesRun)) : 1,
+        complete: !!d.complete,
+        earlyStop: !!d.earlyStop,
+        newest: typeof d.newest === "number" && Number.isFinite(d.newest) ? d.newest : null,
+        oldest: typeof d.oldest === "number" && Number.isFinite(d.oldest) ? d.oldest : null,
+        fallback: !!d.fallback,
+        skipped: !!d.skipped
+      };
+    }
     const logKey = [pt.phase, pt.passIndex, pt.status, pt.error, pt.stoppedByUser].join("|");
     const worth = pt.status || pt.error || pt.passDone || pt.newRows || pt.fallbacks || logKeys.get(msg.jobId) !== logKey;
     logKeys.set(msg.jobId, logKey);

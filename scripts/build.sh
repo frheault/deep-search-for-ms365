@@ -31,6 +31,10 @@ stage() {
       (m.content_scripts || []).forEach((c) => { c.js = c.js.filter((f) => f !== "debug.js"); });
     } else {
       m.name += " (DEBUG)";
+      m.permissions = Array.from(new Set((m.permissions || []).concat(["downloads"])));
+      (m.content_scripts || []).forEach((c) => {
+        if (!c.js.includes("debug.js")) c.js.unshift("debug.js");
+      });
     }
     fs.writeFileSync(p, JSON.stringify(m, null, 2) + "\n");
   ' "$1" "$DEBUG"

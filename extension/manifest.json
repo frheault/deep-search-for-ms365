@@ -20,19 +20,20 @@
   "background": {
     "service_worker": "background.js"
   },
-  "permissions": [
-    "contextMenus",
-    "storage",
-    "tabs",
-    "downloads"
+  "permissions": ["contextMenus", "storage"],
+  "host_permissions": [
+    "https://outlook.office.com/*",
+    "https://outlook.office365.com/*",
+    "https://outlook.cloud.microsoft/*",
+    "https://outlook.live.com/*"
   ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none';"
+  },
   "options_page": "options.html",
   "commands": {
     "_execute_action": {
-      "suggested_key": {
-        "default": "Alt+Shift+F",
-        "mac": "Alt+Shift+F"
-      },
+      "suggested_key": { "default": "Alt+Shift+F", "mac": "Alt+Shift+F" },
       "description": "Open Deep Search"
     }
   },
@@ -44,25 +45,14 @@
         "https://outlook.cloud.microsoft/*",
         "https://outlook.live.com/*"
       ],
-      "js": [
-        "debug.js",
-        "icons.js",
-        "theme.js",
-        "query.js",
-        "form.js",
-        "content.js"
-      ],
-      "css": [
-        "content.css"
-      ],
+      "js": ["icons.js", "theme.js", "query.js", "form.js", "content.js"],
+      "css": ["content.css"],
       "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": [
-        "report.html"
-      ],
+      "resources": ["report.html"],
       "matches": [
         "https://outlook.office.com/*",
         "https://outlook.office365.com/*",

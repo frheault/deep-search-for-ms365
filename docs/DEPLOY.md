@@ -47,7 +47,7 @@ Once published (Public or Private):
 
 - [ ] `npm test` and `npm run test:e2e` pass with zero console/page errors
 - [ ] Manual checklist in [TESTING.md](TESTING.md) verified against a real Outlook mailbox
-- [ ] Contact email filled in `docs/PRIVACY.md` and hosted publicly
+- [ ] `docs/PRIVACY.md` hosted publicly (with GitHub issues link: `https://github.com/frheault/deep-search-for-ms365/issues`)
 - [ ] `extension/manifest.json`, `package.json`, and `CHANGELOG.md` versions match
 - [ ] Screenshots contain sample data only
 - [ ] Uploaded zip comes from `npm run build` (no `-debug` in the name; manifest has no `downloads` permission)

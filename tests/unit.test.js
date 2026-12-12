@@ -219,6 +219,18 @@ test("regex matcher blocks catastrophic nested quantifiers and excessive length"
   assert.ok(D.makeMatcher("(a+)+$", "regex").error);
   assert.ok(D.makeMatcher("a".repeat(205), "regex").error);
 });
+test("host sanitizers allowlist Outlook/M365 and reject non-SharePoint or malformed hosts", () => {
+  assert.strictEqual(D.sanitizeOutlookHost("outlook.cloud.microsoft"), "outlook.cloud.microsoft");
+  assert.strictEqual(D.sanitizeOutlookHost("evil.com"), "outlook.office.com");
+  assert.strictEqual(D.sanitizeOutlookHost("outlook.office.com@evil.com"), "outlook.office.com");
+  assert.strictEqual(D.sanitizeM365Host("www.office.com"), "www.office.com");
+  assert.strictEqual(D.sanitizeM365Host("evil.com"), "m365.cloud.microsoft");
+  assert.strictEqual(D.sanitizeSharepointHost("https://contoso-my.sharepoint.com/personal"), "contoso-my.sharepoint.com");
+  assert.strictEqual(D.sanitizeSharepointHost("agency.sharepoint-mil.us"), "agency.sharepoint-mil.us");
+  assert.strictEqual(D.sanitizeSharepointHost("evil.com"), "");
+  assert.strictEqual(D.sanitizeSharepointHost("contoso.sharepoint.com@evil.com"), "");
+  assert.strictEqual(D.sanitizeSharepointHost("contoso.sharepoint.com?x=1"), "");
+});
 
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

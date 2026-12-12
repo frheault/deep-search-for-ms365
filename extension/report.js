@@ -216,15 +216,18 @@
       const when = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
       const badge = r.isNew ? '<span class="badge new" title="Not in this search\u2019s results on ' + esc(when(r.newSince)) + '">New</span>' : "";
       const p = (job.passes || [])[r.pass] || {};
+      const scoreNum = Math.max(0, Math.min(100, Number(r.score) || 0));
+      const occNum = Math.max(0, Number(r.occ) || 0);
+      const passNum = Math.max(0, Number(r.pass) || 0);
       return '<tr tabindex="0" data-key="' + esc(r.key) + '"' + (cls ? ' class="' + cls + '"' : "") + ">" +
-        '<td class="num"><div class="score"><span class="meter"><i style="width:' + r.score + '%"></i></span>' + r.score + "</div></td>" +
+        '<td class="num"><div class="score"><span class="meter"><i style="width:' + scoreNum + '%"></i></span>' + scoreNum + "</div></td>" +
         '<td class="date" data-ts="' + esc(r.ts || "") + '" title="' + esc(r.ts ? new Date(r.ts).toLocaleString() : r.date) + '">' + esc(fmtDate(r)) + "</td>" +
         '<td class="from" title="' + esc(r.from) + '">' + DeepScore.highlight(r.from, ai) + "</td>" +
         '<td><span class="subj">' + badge + (DeepScore.highlight(r.subject || "(no subject)", ai)) +
         icons + "</span>" +
         '<span class="prev">' + DeepScore.highlight(r.preview || (r.subject ? "" : r.text), ai) + "</span></td>" +
         '<td><div class="hits">' + hitsHtml(r.hits) + "</div></td>" +
-        '<td class="num occ">' + (r.occ || 0) + "</td>" +
+        '<td class="num occ">' + occNum + "</td>" +
         '<td class="pass-col">' + (r.gone
           ? '<span class="pass gone" title="Matched on ' + esc(when(r.cachedAt)) + ', but Outlook did not return it this time: deleted, moved, or no longer matching.">Not found now</span>'
           : r.cached === "related" && !r.confirmed
@@ -233,7 +236,7 @@
           ? '<span class="pass cachedp" title="From this search on ' + esc(when(r.cachedAt)) + '. Waiting for Outlook to confirm.">Earlier search</span>'
           : r.fallback
           ? '<span class="pass warn" title="Found by retrying as plain words: this search\u2019s filters (people, dates, categories\u2026) were not applied to this email. Check it.">' + I.warning + "Plain words</span>"
-          : '<span class="pass p' + (r.pass || 0) + '" title="' + esc(p.label || "") + '">' + esc(PASS_SHORT[p.id] || p.label || "") + "</span>") + "</td>" +
+          : '<span class="pass p' + passNum + '" title="' + esc(p.label || "") + '">' + esc(PASS_SHORT[p.id] || p.label || "") + "</span>") + "</td>" +
         "</tr>";
     }).join("");
     $("empty").hidden = list.length > 0;

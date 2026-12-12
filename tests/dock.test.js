@@ -109,10 +109,21 @@ async function test(name, fn) {
   await ol.reload();
   await ol.waitForSelector("#m365-deep-search-btn");
   await sw.evaluate(() => chrome.storage.local.set({ dockTimeoutMs: 1 })); // the results page cannot answer in 1 ms
-  const opened = ctx.waitForEvent("page", { predicate: (x) => x.url().includes("report.html") && !/embed=1/.test(x.url()), timeout: 30000 }).catch(() => null);
+  // A new window starts at about:blank, so look for it by polling rather than on the "page" event.
+  const opened = (async () => {
+    for (let i = 0; i < 120; i++) {
+      const f = ctx.pages().find((x) => x.url().includes("report.html") && !/embed=1/.test(x.url()));
+      if (f) return f;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return null;
+  })();
   await sw.evaluate((x) => startJob({ raw: "invoice", sourceTabId: x, history: false }), olId);
   const rp = await opened;
-  await test("falls back to a results window", () => assert.ok(rp, "no results page opened"));
+  await test("falls back to a results window", async () => {
+    const info = rp ? "" : JSON.stringify({ pages: ctx.pages().map((x) => x.url()), jobs: await sw.evaluate(async () => Object.values(await chrome.storage.session.get(null)).filter((j) => j && j.raw).map((j) => [j.raw, j.status, j.cancelled, j.error, j.dock])) });
+    assert.ok(rp, "no results page opened " + info);
+  });
   await test("and leaves no dock behind", async () => assert.ok(await ol.evaluate(() => !document.getElementById("m365-deep-search-dock"))));
   await test("no page errors", () => assert.deepStrictEqual(errors, []));
 
