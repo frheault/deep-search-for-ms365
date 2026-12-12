@@ -22,12 +22,13 @@ Upload `packages/deep-search-for-ms365-{{VERSION}}.zip` (do not unzip). If an ol
 | Mature content | No |
 
 ## Privacy
+Each text box below is limited to 1,000 characters; the texts here are 244 to 544.
 | Field | Value |
 |---|---|
-| Single purpose | Runs expanded searches in the user's Outlook on the web tab and displays combined, scored results in a results panel, window or tab. |
-| Host permission justification | Inject the search buttons, find the user's open Outlook tab, show the results panel inside it, and run user-initiated searches there. Limited to the four Outlook web addresses (outlook.office.com, outlook.office365.com, outlook.cloud.microsoft, outlook.live.com); no broad browsing-history (`tabs`) access is requested. |
-| `storage` justification | Save settings, the encrypted search history and saved searches, the hashed repeat-search index, and in-memory results. |
-| `contextMenus` justification | Adds "Deep search Outlook" to the right-click menu on selected text. |
+| Single purpose | Deep Search for Outlook has one purpose: to search the user's own Outlook on the web mailbox more thoroughly than Outlook's built-in search. When the user starts a search, the extension runs several paced searches (exact words, plural/singular forms, synonyms, word roots, likely typos) in the user's open Outlook tab, then shows the combined, scored and highlighted results in a panel at the bottom of that tab, or in a window or tab. |
+| Host permission justification | The four Outlook on the web addresses (outlook.office.com, outlook.office365.com, outlook.cloud.microsoft, outlook.live.com) are needed to: add the Deep search button next to Outlook's search bar, find the user's open Outlook tab, run the user's searches there by typing them into Outlook's own search box, read the result list Outlook displays (sender, subject, date, preview, folder), and show the results panel inside that tab. The extension never contacts any other site, has no server, and requests no broad browsing-history (tabs) access. |
+| `storage` justification | Stores the user's settings (theme, result limit, panel position), their search history and saved searches (encrypted with AES-GCM and kept for a retention period the user chooses, with a one-click erase in Settings), a hashed index used to recognise repeated searches (HMAC-SHA-256, no readable text), and, in memory only (chrome.storage.session), the results of the current search so the results panel can display them. Nothing stored is sent anywhere. |
+| `contextMenus` justification | Adds a single right-click menu entry, "Deep search Outlook", on selected text. It lets the user start a search from words they have selected, in the same way as typing them into the extension's own search form. It is not used for anything else. |
 | Remote code | No, I am not using remote code. |
 | Data usage | Tick **Website content** only (the visible Outlook result list: sender, subject, date, preview, folder; processed locally, never sent anywhere). Leave every other box empty. |
 | Certifications | Tick all three: not sold or transferred outside approved uses; not used or transferred for unrelated purposes; not used or transferred to determine creditworthiness or for lending. |
