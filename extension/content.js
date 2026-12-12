@@ -367,23 +367,34 @@
 
   let activeJob = null;
   // Waits until Outlook shows the results of a search just submitted.
-  async function waitForResults(before, cancelled, onTick) {
+  // Returns { ok, unchanged }: unchanged=true means the list never changed from `before`.
+  async function waitForResults(before, cancelled, onTick, opts) {
+    opts = opts || {};
     const beforeSig = Array.from(before).join(",");
+    const requireChange = !!opts.requireChange && before.size > 0;
+    const sameWaitMs = requireChange ? 15000 : 4000;
     const t0 = Date.now();
-    let lastSig = beforeSig, stableSince = Date.now();
+    let lastSig = beforeSig, stableSince = Date.now(), retried = false;
     while (Date.now() - t0 < 20000) {
       await sleep(350);
-      if (cancelled()) return false;
+      if (cancelled()) return { ok: false, unchanged: true };
       const keys = findRows().map(rowKey);
       const sig = keys.join(",");
       if (sig !== lastSig) { lastSig = sig; stableSince = Date.now(); }
       const stable = Date.now() - stableSince;
-      if (sig !== beforeSig && keys.length && stable > 800) break;          // new list settled
-      if (noResultsShown() && Date.now() - t0 > 1200) break;              // nothing found
-      if (sig === beforeSig && Date.now() - t0 > 4000 && stable > 1500) break; // same list as before
-      if (onTick) onTick(Math.min(1, (Date.now() - t0) / 4000));
+      if (sig !== beforeSig && keys.length && stable > 800) return { ok: true, unchanged: false }; // new list settled
+      if (noResultsShown() && Date.now() - t0 > 1200) return { ok: true, unchanged: false };       // nothing found
+      if (requireChange && !retried && sig === beforeSig && Date.now() - t0 > 5000 && opts.retrySubmit) {
+        retried = true;
+        await opts.retrySubmit();
+        continue;
+      }
+      if (sig === beforeSig && Date.now() - t0 > sameWaitMs && stable > 1500) {
+        return { ok: true, unchanged: true };
+      }
+      if (onTick) onTick(Math.min(1, (Date.now() - t0) / sameWaitMs));
     }
-    return true;
+    return { ok: true, unchanged: lastSig === beforeSig };
   }
 
   // Runs each pass (most likely first) and streams new emails to the report as they appear.
@@ -408,6 +419,9 @@
 
     setActiveFavicon(true);
     showBanner("Deep Search is using this tab. Do not navigate away.", stopSearch);
+    // Remember if the tab started on a folder (e.g. Inbox) rather than a search results page.
+    const startedInFolder = !/\/search\b/i.test(location.pathname);
+    let searchEntered = !startedInFolder;
 
     try {
     for (let i = 0; i < total && found.size < max && !cancelled(); i++) {
@@ -425,7 +439,18 @@
         report(jobId, { status: "error", error: "Couldn't find Outlook's search box in this tab." });
         return;
       }
-      if (!(await waitForResults(before, cancelled, (f) => report(jobId, Object.assign({ progress: pct(i, 0.2 * f) }, meta))))) return;
+      const needFreshList = !searchEntered && before.size > 0;
+      const wr = await waitForResults(before, cancelled,
+        (f) => report(jobId, Object.assign({ progress: pct(i, 0.2 * f) }, meta)),
+        { requireChange: needFreshList, retrySubmit: () => runInOutlook(pass.kql) });
+      if (!wr.ok) return;
+      if (!wr.unchanged || /\/search\b/i.test(location.pathname)) searchEntered = true;
+      // Never scrape the user's unrelated Inbox/folder if Outlook didn't transition to search results.
+      if (needFreshList && wr.unchanged && !/\/search\b/i.test(location.pathname)) {
+        report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: 1, complete: false, earlyStop: false, fallback: true } });
+        flushEmpty(i, meta);
+        continue;
+      }
       let usedFallback = false;
       let queriesRun = 1;
       if (pass.fallback && noResultsShown()) {
@@ -441,7 +466,9 @@
         if (cancelled()) return;
         const before2 = new Set(findRows().map(rowKey));
         queriesRun = 2;
-        if (await runInOutlook(pass.fallback) && await waitForResults(before2, cancelled)) {
+        if (await runInOutlook(pass.fallback)) {
+          const wr2 = await waitForResults(before2, cancelled);
+          if (!wr2.ok) return;
           if (!noResultsShown()) { usedFallback = true; fallbacks.push(i); report(jobId, { fallbacks: fallbacks.slice() }); }
         }
         if (cancelled()) return;
