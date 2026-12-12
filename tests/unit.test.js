@@ -69,6 +69,15 @@ test("passes go strict to loose and skip duplicates", () => {
   assert.deepStrictEqual(D.buildPasses("budget q3").map((p) => p.id), ["exact", "forms", "root", "typos", "any"]);
   assert.deepStrictEqual(D.buildPasses("budget q3", {}, { fuzzy: false }).map((p) => p.id), ["exact"]);
   assert.deepStrictEqual(D.buildPasses("invoice").map((p) => p.id), ["exact", "forms", "root", "typos"]);
+  assert.deepStrictEqual(
+    D.buildPasses('+"bradipho"').map((p) => [p.id, p.kql]),
+    [["exact", '"bradipho"'], ["unquoted", "bradipho"]]
+  );
+  // Multi-word exact phrases stay quoted without an unquoted pass
+  assert.deepStrictEqual(
+    D.buildPasses('+"annual review"').map((p) => [p.id, p.kql]),
+    [["exact", '"annual review"']]
+  );
 });
 test("older mail: one pass per quarter, newest first", () => {
   const now = new Date(2026, 11, 12).getTime();

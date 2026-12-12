@@ -235,7 +235,7 @@
       searches + (searches === 1 ? " search" : " searches") + " covering " +
       covered + (covered === 1 ? " email" : " emails") + " (" + cached + " were cached) in " + secs + " seconds";
   }
-  const PASS_SHORT = { exact: "Exact", forms: "Word forms", root: "Same root", typos: "Typo", any: "Any word", slice: "Older mail" };
+  const PASS_SHORT = { exact: "Exact", unquoted: "Exact (unquoted)", forms: "Word forms", root: "Same root", typos: "Typo", any: "Any word", slice: "Older mail" };
   const DF_TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const DF_DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
   const DF_FULL = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });

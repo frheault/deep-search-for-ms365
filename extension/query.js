@@ -554,9 +554,17 @@
       if (st.when === false) return;
       const q = buildQuery(raw, Object.assign({}, s, st.o));
       if (st.id === "any" && q.explain.filter((e) => e.kind === "optional").length < 2) return; // one word only
-      if (passes.length && passes[passes.length - 1].kql === q.kql) return; // adds nothing new
+      if (passes.some((p) => p.kql === q.kql)) return; // adds nothing new
       if (!q.kql) return;
       passes.push({ id: st.id, label: st.label, kql: q.kql });
+      // For single-word quoted terms like "bradipho", keep quotes in pass 1 so exact-token
+      // matches rank first, then add an unquoted pass so Outlook's compound/prefix matches are still found.
+      if (st.id === "exact") {
+        const unquoted = q.kql.replace(/(^|[\s(:])"([^\s":()]+)"(?=$|[\s)])/g, "$1$2");
+        if (unquoted !== q.kql) {
+          passes.push({ id: "unquoted", label: "Exact words (unquoted)", kql: unquoted });
+        }
+      }
     });
     // If Outlook ignores the syntax and finds nothing, retry as plain words.
     const plain = plainQuery(raw);
