@@ -26,7 +26,7 @@ Upload `packages/deep-search-for-ms365-{{VERSION}}.zip` (manifest.json at the zi
 | Category | Productivity |
 | Language | English |
 | Icon | `assets/icon128.png` |
-| Screenshots (1280x800) | the five files in `assets/screenshots/`, in numeric order |
+| Screenshots (1280x800) | the five files in `assets/screenshots/`, in numeric order. If the dashboard has a caption or notes field, say how they were made, using the paragraph "About the screenshots" at the end of `listing/description.txt` |
 | Single purpose | Runs expanded searches in the user's Outlook on the web tab and displays combined, scored results in a results panel, window or tab. |
 | Host permissions justification | Inject the search buttons, find the user's open Outlook tab, show the results panel inside it, and run user-initiated searches there. Limited to the four Outlook web addresses; no broad browsing-history (`tabs`) access is requested. |
 | `storage` justification | Save settings, the encrypted search history and saved searches, the hashed repeat-search index, and in-memory results. |

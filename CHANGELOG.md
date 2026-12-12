@@ -4,6 +4,7 @@
 - Firefox: the results page no longer waits forever when the browser's storage does not answer or does not send change events: it shows an error after 5 s, or falls back to asking the background page for the job (polling every 0.4 s). The Firefox build is still untested in Firefox itself.
 - Debug builds: the logger also works in Firefox (whose background is a page, not a service worker), saves the latest log a few seconds after the last entry so a stuck search still leaves a file, and logs what the results page sees. Every build now leaves unpacked folders under `dist/unpacked/` (`chrome`, `firefox`, and `-debug` variants) at fixed paths.
 - Tests: the end-to-end suite has a timing hook (`timeScale`) and `E2E_TIMES` / `FULL_SPEED` switches; new `test:dock` and `test:all` scripts; mock rows now include avatar initials and "Externe" tags.
+- Store listing: new 1280x800 screenshots with no real mail or account details (invented names and mail, or real captures edited to remove personal details); the listing text and `docs/STORE-LISTING.md` state exactly how each was made.
 - Repository: the old multi-browser plan and the review prompts were removed from `docs/`.
 
 ## 3.7.0 (internal build, never published)
