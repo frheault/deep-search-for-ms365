@@ -1,6 +1,12 @@
 # Changelog
 
-## 3.7.0
+## 3.8.0
+- Firefox: the results page no longer waits forever when the browser's storage does not answer or does not send change events: it shows an error after 5 s, or falls back to asking the background page for the job (polling every 0.4 s). The Firefox build is still untested in Firefox itself.
+- Debug builds: the logger also works in Firefox (whose background is a page, not a service worker), saves the latest log a few seconds after the last entry so a stuck search still leaves a file, and logs what the results page sees. Every build now leaves unpacked folders under `dist/unpacked/` (`chrome`, `firefox`, and `-debug` variants) at fixed paths.
+- Tests: the end-to-end suite has a timing hook (`timeScale`) and `E2E_TIMES` / `FULL_SPEED` switches; new `test:dock` and `test:all` scripts; mock rows now include avatar initials and "Externe" tags.
+- Repository: the old multi-browser plan and the review prompts were removed from `docs/`.
+
+## 3.7.0 (internal build, never published)
 - Security hardening: the broad `tabs` permission is replaced by Outlook-only host permissions, an explicit extension-page CSP is set, the results page can only be framed by the Outlook sites, and the release build contains no debug logger and no `downloads` permission.
 - Starting a new search cancels the one still running (its finished passes stay remembered; the pass it was in the middle of is not). Late results from a cancelled search are ignored.
 - Emails can only be opened from the results once the search has finished (opening one drives the Outlook tab and would break a running search); rows are not clickable while searching, and only one email opens at a time.
@@ -11,7 +17,7 @@
 - Removed the per-row "open in a new tab / new window" buttons, which did not work reliably.
 - Tip documented: set Outlook's own message preview to 2 lines (Settings > Mail > Layout) so Deep Search has more text to match.
 - Release name: the package is now `deep-search-for-ms365`.
-- 3.5.0 and 3.6.0 were internal builds that were never published: everything listed under them ships in this version.
+- 3.5.0 and 3.6.0 were internal builds that were never published: everything listed under them ships in 3.8.0.
 
 ## 3.6.0 and 3.5.0 (internal builds, never published)
 - Scoring: new formula. Each term scores by match kind (exact, did-you-mean, other form, same root, part of word, typo) x where it appears (subject, sender, preview), plus bonuses for repeated words, matches in several fields and a subject that starts with the word. Words Outlook found only in the body are credited by how strict the pass was. Far fewer identical scores; ties are broken on the unrounded value.

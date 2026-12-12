@@ -1,6 +1,6 @@
 # Store Listing (Chrome Web Store / Edge Add-ons)
 
-**Version:** 3.7.0 (`dist/deep-search-for-ms365-3.7.0.zip`; Firefox: `dist/deep-search-for-ms365-3.7.0-firefox.zip`)
+**Version:** 3.8.0 (`dist/deep-search-for-ms365-3.8.0.zip`; Firefox: `dist/deep-search-for-ms365-3.8.0-firefox.zip`)
 
 **Name:** Deep Search for Outlook
 **Category:** Productivity
@@ -40,7 +40,8 @@ Works with Microsoft 365 work/school accounts, shared mailboxes, and Outlook.com
 
 Not affiliated with or endorsed by Microsoft. Outlook and Microsoft 365 are trademarks of Microsoft Corporation.
 
-## What's new in 3.7.0 (release notes field)
+## What's new in 3.8.0 (release notes field)
+- Firefox build: the results panel shows an error, or recovers, instead of hanging when the browser's storage does not answer.
 - Results open in a resizable panel at the bottom of the Outlook tab (or a window or tab, your choice in Settings), so Outlook stays visible while it searches.
 - One search at a time: a new search, or closing the panel, cancels the running one. Stop now really stops. Emails open from the results once the search has finished.
 - Repeat searches only look at mail received since the last search; passes most likely to find results run first.
