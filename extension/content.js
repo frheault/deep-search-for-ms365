@@ -227,6 +227,7 @@
   function openPanel() {
     loadPanelWidth(); // picks up a changed option for the next time the window opens
     if (!panel) panel = buildPanel();
+    if (dock && dock.setMin) dock.setMin(true); // the results panel must not cover the form
     const anchor = document.getElementById(MENU_ID) || document.getElementById(BTN_ID);
     const r = anchor ? anchor.getBoundingClientRect() : { left: 20, bottom: 60, right: 400 };
     panel.host.hidden = false;
@@ -329,8 +330,9 @@
     const lines = (r.innerText || r.textContent || "").split(/\n+/).map((x) => x.trim())
       .filter((x) => x && x.length > 1 && !/^(\[.*\]|•)$/.test(x));
     let date = "";
-    const rest = [];
-    lines.forEach((l) => { if (!date && DATE_RE.test(l)) date = l; else rest.push(l); });
+    const restRaw = [];
+    lines.forEach((l) => { if (!date && DATE_RE.test(l)) date = l; else restRaw.push(l); });
+    const rest = self.DeepSearch.cleanRowLines(restRaw); // without avatar initials and "Externe" / "Non lu" tags
     const from = rest[0] || "";
     const subject = rest[1] || "";
     const tail = rest.slice(2);
@@ -633,7 +635,7 @@
     let step = 0;
     const pct = (_i, frac) => Math.round(8 + 88 * (step + Math.min(1, frac)) / total);
     const stopSearch = () => {
-      if (activeRun !== runId) return;
+      if (activeRun !== runId) { hideBanner(); return; } // stale banner: just remove it
       dlog("stoppedByUser", { jobId });
       activeRun++;
       activeJob = null;
@@ -662,7 +664,7 @@
       await waitWhileHidden(cancelled, onHidden);
       if (cancelled()) return;
       const pass = passes[i];
-      showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") · " + found.size + " found — keep this tab visible.", stopSearch);
+      if (!cancelled()) showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found \u2014 keep this tab visible.", stopSearch);
       const meta = { phase: "pass", passIndex: i, passCount: total, passLabel: pass.label, passStart: Date.now() };
       report(jobId, Object.assign({ progress: pct(i, 0), outlookHidden: false }, meta));
       const before = new Set(findRows().map(rowKey));
@@ -797,7 +799,7 @@
             grab();
             if (found.size > nBefore || findRows().length > rowsBefore || scroller.scrollHeight > heightBefore) idleAtBottom = 0;
           }
-          showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") · " + found.size + " found — keep this tab visible.", stopSearch);
+          if (!cancelled()) showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found \u2014 keep this tab visible.", stopSearch);
           const frac = 0.25 + 0.75 * Math.min(1, scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight));
           flush(frac);
         }
@@ -841,6 +843,9 @@
       if (activeRun === runId) {
         activeJob = null;
         hideBanner();
+        setActiveFavicon(false);
+      } else if (!activeJob) {
+        hideBanner(); // stopped or cancelled and nothing newer running: never leave the banner behind
         setActiveFavicon(false);
       }
     }

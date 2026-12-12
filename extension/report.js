@@ -240,6 +240,9 @@
         "</tr>";
     }).join("");
     $("empty").hidden = list.length > 0;
+    // A search made only of filters (no words) should not tell people to remove words.
+    const filterOnly = job.raw && String(job.raw).trim().split(/\s+/).every((t) => /^[-+]?\w+:/.test(t));
+    $("empty").textContent = filterOnly ? "No emails match these filters." : "No emails match. Try fewer must-have words, or check the From and date filters.";
     const secs = job.finished && job.started ? ((job.finished - job.started) / 1000).toFixed(1) : null;
     const hiddenLocal = scored.length - keptLocal.length;
     const hiddenFolder = keptLocal.length - kept.length;

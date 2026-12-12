@@ -61,6 +61,11 @@ async function test(name, fn) {
   let r = await run("budget");
   await test("finds results and shows the table within ~6 s", () => { assert.ok(n(r.summary) >= 40, r.summary); assert.ok(r.first < 7000, r.first); });
   await test("collects past the first page of results", () => assert.ok(Object.entries(r.foundBy).filter(([k]) => /^Exact/.test(k)).reduce((a, [, v]) => a + v, 0) >= 40, JSON.stringify(r.foundBy)));
+  await test("avatar initials and tags such as Externe never become the sender or subject", async () => {
+    const cells = await r.rp.$$eval("#tbody tr", (t) => t.map((x) => [(x.querySelector("td.from") || {}).textContent, (x.querySelector(".subj") || {}).textContent]));
+    const bad = cells.filter(([f, s]) => /^(BM|Externe|Non lu)$/.test((f || "").trim()) || /^(BM|Externe|Non lu)$/.test((s || "").trim()));
+    assert.ok(cells.length > 20 && !bad.length, cells.length + " rows, bad: " + JSON.stringify(bad.slice(0, 3)));
+  });
   await test("low-contrast bottom quality-control footer is populated", () => {
     assert.ok(/^\d+ results? found over \d+ search(es)? covering \d+ emails? \(\d+ were cached\) in \d+\.\d+ seconds$/.test(r.qc), r.qc);
   });
