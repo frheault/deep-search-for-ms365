@@ -34,6 +34,8 @@ Privacy and local storage:
 
 Previews are the short excerpt Outlook shows in its own result list (about 200 characters), not the full email; click a result to open the whole message in Outlook.
 
+Tip: in Outlook's own layout settings (Settings > Mail > Layout), set the message preview to 2 lines instead of 1. Deep Search reads the preview Outlook shows, so a longer preview gives it more text to match and can surface more results.
+
 Works with Microsoft 365 work/school accounts, shared mailboxes, and Outlook.com. Light and dark themes.
 
 Not affiliated with or endorsed by Microsoft. Outlook and Microsoft 365 are trademarks of Microsoft Corporation.

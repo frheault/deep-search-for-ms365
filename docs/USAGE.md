@@ -35,6 +35,8 @@ As you type in the form, the **Recent searches** strip live-filters your encrypt
 
 ## Results page
 
+Tip: Outlook's own layout setting (Settings > Mail > Layout) can show the preview on 2 lines instead of 1. Deep Search reads the preview Outlook shows, so 2 lines gives it more text to match and score.
+
 By default the results open as a panel at the bottom of the Outlook tab: drag its top edge to resize, use the buttons for collapse, taller/shorter, open in a window, and close. It collapses by itself when you open an email. Settings > Appearance > "Results open in" switches to a window or a tab.
 
 - **Folders** and **Sort by** dropdowns filter and sort without re-running the search.

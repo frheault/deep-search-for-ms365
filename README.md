@@ -43,6 +43,7 @@ No build step is needed for development. Edit files in `extension/`, reload the 
 ## Known limits
 
 - Reads Outlook's visible result list DOM. If Microsoft changes that markup, selectors in `extension/content.js` may need updating (see [docs/TESTING.md](docs/TESTING.md#diagnostics)).
+- **Tip: show more of each email.** Outlook has its own layout setting for the message preview (Settings → Mail → Layout; wording varies by version): set it to 2 lines instead of 1. Deep Search reads the preview text Outlook shows in its list, so a longer preview gives it more text to match and score, which can surface more results.
 - Previews show only the excerpt (about 200 characters) Outlook provides in its result list, never the full email body; open the email in Outlook to read it all.
 - Scores use sender, subject, and preview text. Outlook also matches full message bodies and attachments, which the extension does not open or read; a word found only there is credited by how strict the pass that found it was, so body-only matches score lower than visible ones.
 - Search boxes and buttons are found by English and French labels; other Outlook languages may need selector updates.
