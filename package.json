@@ -1,6 +1,6 @@
 {
   "name": "deep-search-for-ms365",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "private": true,
   "description": "Chrome/Edge extension: typo-tolerant, thorough search for Outlook on the web with a ranked results page.",
   "license": "MIT",

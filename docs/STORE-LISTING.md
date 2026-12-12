@@ -1,6 +1,6 @@
 # Store Listing (Chrome Web Store / Edge Add-ons)
 
-**Version:** 3.5.0 (`dist/deep-search-for-ms365-3.5.0.zip`; Firefox: `-firefox.zip`)
+**Version:** 3.6.0 (`dist/deep-search-for-ms365-3.6.0.zip`; Firefox: `-firefox.zip`)
 
 **Name:** Deep Search for Outlook
 **Category:** Productivity
@@ -40,7 +40,10 @@ Works with Microsoft 365 work/school accounts, shared mailboxes, and Outlook.com
 
 Not affiliated with or endorsed by Microsoft. Outlook and Microsoft 365 are trademarks of Microsoft Corporation.
 
-## What's new in 3.5.0 (release notes field)
+## What's new in 3.6.0 (release notes field)
+- Results open in a resizable panel at the bottom of the Outlook tab (or a window or tab, your choice in Settings), so Outlook stays visible while it searches.
+- Starting a new search cancels the one still running; emails open from the results once the search has finished.
+- Repeat searches only look at mail received since the last search; passes most likely to find results run first.
 - New scoring: ranks by match kind, where the word appears, and how often, so far fewer results share the same score.
 - Refresh, Retry and saved searches now keep the Fuzzy matching setting.
 - A search whose results never open in Outlook now shows an error instead of "No results".
@@ -48,7 +51,7 @@ Not affiliated with or endorsed by Microsoft. Outlook and Microsoft 365 are trad
 - Fewer double searches and more reliable opening of emails in slow Outlook tabs.
 
 ## Single purpose
-Runs expanded searches in the user's Outlook on the web tab and displays combined, scored results in a dedicated results tab.
+Runs expanded searches in the user's Outlook on the web tab and displays combined, scored results in a results panel, window or tab.
 
 ## Permission justifications
 - **Host permissions (`outlook.office.com`, `outlook.office365.com`, `outlook.cloud.microsoft`, `outlook.live.com`)**: inject search controls and run user-initiated searches in the user's Outlook tab.
