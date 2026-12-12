@@ -1,0 +1,337 @@
+// Repeat-search cache. Loaded by the background service worker.
+//
+// What is stored where:
+//   Disk (chrome.storage.local), hashes only: for every pass query and for every part of a query
+//   ("budget", "from:marie", "received>=2026-01-01"...), the keyed hashes of the IDs of emails that
+//   matched, the newest date seen and whether Outlook's list was read to the end. Query text and
+//   email text are never written. Hashes are HMAC-SHA-256 with a random key made on this computer,
+//   so they can't be reversed by hashing dictionary words without that key.
+//   Memory (chrome.storage.session, never written to disk, cleared when Chrome closes): the
+//   sender, subject, preview and date of emails seen in this browser session, so earlier results
+//   can be shown again instantly.
+(function (root) {
+  "use strict";
+
+  const SECRET_KEY = "dc.secret";
+  const ENC_KEY = "dc.enc";
+  const HX_KEY = "hx.blob"; // AES-GCM encrypted past search history
+  const SV_KEY = "sv.blob"; // AES-GCM encrypted saved searches
+  const IX = "ix:";        // per mailbox + pass query
+  const CX = "cx:";        // per mailbox + query part
+  const ROW = "r:";        // memory: row text by hashed id
+  const ROW_LRU = "r:lru";
+  const MAX_IDS = 800;     // per entry
+  const MAX_IX = 300, MAX_CX = 400;
+  const MAX_ROWS = 3000;   // in memory
+  const MAX_HISTORY = 50;
+  const DISK_BUDGET = 8 * 1024 * 1024;
+
+  let keyPromise = null;
+  let encKeyPromise = null;
+  function b64url(buf) {
+    let s = "";
+    new Uint8Array(buf).forEach((b) => (s += String.fromCharCode(b)));
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function fromB64url(str) {
+    const pad = str.length % 4 ? "=".repeat(4 - (str.length % 4)) : "";
+    return Uint8Array.from(atob(str.replace(/-/g, "+").replace(/_/g, "/") + pad), (c) => c.charCodeAt(0));
+  }
+  async function hmacKey() {
+    if (!keyPromise) {
+      keyPromise = (async () => {
+        let { [SECRET_KEY]: raw } = await chrome.storage.local.get(SECRET_KEY);
+        if (!raw) {
+          raw = b64url(crypto.getRandomValues(new Uint8Array(32)));
+          await chrome.storage.local.set({ [SECRET_KEY]: raw });
+        }
+        return crypto.subtle.importKey("raw", fromB64url(raw), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+      })();
+    }
+    return keyPromise;
+  }
+  async function aesKey() {
+    if (!encKeyPromise) {
+      encKeyPromise = (async () => {
+        let { [ENC_KEY]: raw } = await chrome.storage.local.get(ENC_KEY);
+        if (!raw) {
+          raw = b64url(crypto.getRandomValues(new Uint8Array(32)));
+          await chrome.storage.local.set({ [ENC_KEY]: raw });
+        }
+        return crypto.subtle.importKey("raw", fromB64url(raw), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+      })();
+    }
+    return encKeyPromise;
+  }
+  async function encryptJson(obj) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const pt = new TextEncoder().encode(JSON.stringify(obj));
+    const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await aesKey(), pt);
+    return b64url(iv) + "." + b64url(ct);
+  }
+  async function decryptJson(blob, fallback) {
+    if (!blob || typeof blob !== "string" || !blob.includes(".")) return fallback;
+    try {
+      const [ivStr, ctStr] = blob.split(".");
+      const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64url(ivStr) }, await aesKey(), fromB64url(ctStr));
+      return JSON.parse(new TextDecoder().decode(pt));
+    } catch (e) {
+      return fallback;
+    }
+  }
+  // 72-bit tags: collisions are vanishingly unlikely at mailbox scale, and they keep the index small.
+  async function h(text) {
+    const sig = await crypto.subtle.sign("HMAC", await hmacKey(), new TextEncoder().encode(String(text)));
+    return b64url(sig).slice(0, 12);
+  }
+
+  // The mailbox a tab shows: personal, or a shared mailbox opened by address.
+  function mailboxId(url) {
+    try {
+      const u = new URL(url);
+      const m = u.pathname.match(/\/mail\/([^/@]+@[^/]+)\//);
+      return u.host.replace(/^outlook\.(office365|cloud)\./, "outlook.office.") + (m ? "/" + decodeURIComponent(m[1]).toLowerCase() : "/me");
+    } catch (e) { return "unknown"; }
+  }
+
+  // Top-level AND parts of a query: "(a OR b) AND from:x AND received>=..." -> 3 parts.
+  function splitAnd(kql) {
+    const parts = [];
+    let depth = 0, quote = false, cur = "";
+    const s = String(kql || "");
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === '"') quote = !quote;
+      if (!quote && c === "(") depth++;
+      if (!quote && c === ")") depth--;
+      if (!quote && depth === 0 && s.startsWith(" AND ", i)) { parts.push(cur.trim()); cur = ""; i += 4; continue; }
+      cur += c;
+    }
+    if (cur.trim()) parts.push(cur.trim());
+    // Unwrap one level of redundant parentheses around the whole query.
+    if (parts.length === 1 && /^\(.*\)$/.test(parts[0])) {
+      const inner = parts[0].slice(1, -1);
+      let d = 0, ok = true;
+      for (const c of inner) { if (c === "(") d++; if (c === ")") d--; if (d < 0) { ok = false; break; } }
+      if (ok && d === 0 && / AND /.test(inner)) return splitAnd(inner);
+    }
+    return parts;
+  }
+
+  async function getMany(area, keys) { return keys.length ? chrome.storage[area].get(keys) : {}; }
+
+  // ---------- memory row store ----------
+  async function rememberRows(rows) {
+    if (!rows.length) return;
+    const put = {};
+    rows.forEach((r) => {
+      if (!r.hk) return;
+      put[ROW + r.hk] = { key: r.key, hk: r.hk, from: r.from, subject: r.subject, preview: r.preview, date: r.date,
+        ts: r.ts || null, text: r.text, folder: r.folder || "", unread: r.unread, attachment: r.attachment, flagged: r.flagged };
+    });
+    const { [ROW_LRU]: lru = [] } = await chrome.storage.session.get(ROW_LRU);
+    const added = Object.keys(put).map((k) => k.slice(ROW.length));
+    const next = lru.filter((x) => !put[ROW + x]).concat(added);
+    const drop = next.length > MAX_ROWS ? next.splice(0, next.length - MAX_ROWS) : [];
+    put[ROW_LRU] = next;
+    await chrome.storage.session.set(put);
+    if (drop.length) await chrome.storage.session.remove(drop.map((x) => ROW + x));
+  }
+  async function rowsFor(hks) {
+    const got = await getMany("session", hks.map((x) => ROW + x));
+    return hks.map((x) => got[ROW + x]).filter(Boolean);
+  }
+
+  // ---------- before a search ----------
+  // Returns, per pass: what was seen last time, which of those rows we can show from memory,
+  // and whether Outlook may stop scrolling once it reaches emails already known.
+  async function prepare(mailbox, passes) {
+    const ixKeys = await Promise.all(passes.map((p) => h("pass|" + mailbox + "|" + p.kql)));
+    const entries = await getMany("local", ixKeys.map((k) => IX + k));
+    const out = [];
+    const seenHk = new Map(); // hk -> { pass, at }
+    for (let i = 0; i < passes.length; i++) {
+      const e = entries[IX + ixKeys[i]];
+      const info = { ixKey: ixKeys[i], prior: e || null, knownKeys: [], canStop: false, prevNewest: e ? e.n : null };
+      if (e) {
+        const mem = await rowsFor(e.k);
+        info.knownKeys = mem.map((r) => r.key);
+        // Safe to stop early only if last time's list was read to the end and every email
+        // from it is still in memory to show.
+        info.canStop = !!e.c && mem.length === e.k.length;
+        e.k.forEach((x) => { if (!seenHk.has(x)) seenHk.set(x, { pass: i, at: e.t }); });
+      }
+      out.push(info);
+    }
+    // Emails known to match every part of a pass from other searches ("from:marie", "budget"...).
+    const related = new Map();
+    for (let i = 0; i < passes.length; i++) {
+      if (passes[i].id === "slice" && i > 0 && passes[i - 1].id === "slice") continue; // keep it cheap
+      const parts = splitAnd(passes[i].kql);
+      if (parts.length < 2) continue;
+      const cxKeys = await Promise.all(parts.map((p) => h("part|" + mailbox + "|" + p)));
+      const got = await getMany("local", cxKeys.map((k) => CX + k));
+      const sets = cxKeys.map((k) => got[CX + k]);
+      if (sets.some((x) => !x)) continue;
+      let inter = new Set(sets[0].k);
+      sets.slice(1).forEach((x) => { const s = new Set(x.k); inter = new Set([...inter].filter((y) => s.has(y))); });
+      inter.forEach((x) => { if (!seenHk.has(x) && !related.has(x)) related.set(x, { pass: i, at: Math.max(...sets.map((y) => y.t)) }); });
+    }
+    const cachedRows = (await rowsFor([...seenHk.keys()])).map((r) => Object.assign({}, r, {
+      pass: seenHk.get(r.hk).pass, cached: "earlier", cachedAt: seenHk.get(r.hk).at }));
+    const relatedRows = (await rowsFor([...related.keys()])).map((r) => Object.assign({}, r, {
+      pass: related.get(r.hk).pass, cached: "related", cachedAt: related.get(r.hk).at }));
+    const priorAll = new Set(seenHk.keys());
+    const anyPrior = out.some((x) => x.prior);
+    const priorAt = anyPrior ? Math.max(...out.filter((x) => x.prior).map((x) => x.prior.t)) : null;
+    return { passes: out, cachedRows, relatedRows, priorAll, anyPrior, priorAt };
+  }
+
+  // ---------- after each pass ----------
+  async function recordPass(mailbox, pass, keys, complete, newest, mergeHks) {
+    const hks = (await Promise.all(keys.map((k) => h(k)))).concat(mergeHks || []);
+    const now = Date.now();
+    const ixKey = IX + (await h("pass|" + mailbox + "|" + pass.kql));
+    const put = { [ixKey]: { k: Array.from(new Set(hks)).slice(0, MAX_IDS), n: newest || null, c: !!complete && hks.length <= MAX_IDS, t: now } };
+    // Every email that matched the whole query matched each of its parts.
+    const parts = splitAnd(pass.kql);
+    if (parts.length >= 2) {
+      const cxKeys = await Promise.all(parts.map((p) => h("part|" + mailbox + "|" + p)));
+      const got = await getMany("local", cxKeys.map((k) => CX + k));
+      cxKeys.forEach((k) => {
+        const prev = got[CX + k];
+        const merged = Array.from(new Set(hks.concat(prev ? prev.k : []))).slice(0, MAX_IDS);
+        put[CX + k] = { k: merged, t: now };
+      });
+    }
+    await chrome.storage.local.set(put);
+  }
+
+  // ---------- housekeeping ----------
+  async function prune(days) {
+    const all = await chrome.storage.local.get(null);
+    const cutoff = Date.now() - (days || 30) * 864e5;
+    const ix = [], cx = [], remove = [];
+    Object.entries(all).forEach(([k, v]) => {
+      if (!k.startsWith(IX) && !k.startsWith(CX)) return;
+      if (!v || v.t < cutoff) { remove.push(k); return; }
+      (k.startsWith(IX) ? ix : cx).push([k, v.t]);
+    });
+    ix.sort((a, b) => b[1] - a[1]).slice(MAX_IX).forEach(([k]) => remove.push(k));
+    cx.sort((a, b) => b[1] - a[1]).slice(MAX_CX).forEach(([k]) => remove.push(k));
+    if (remove.length) await chrome.storage.local.remove(remove);
+    // Stay well inside browser local storage quota (Firefox lacks getBytesInUse).
+    const estimateBytes = async () => {
+      if (chrome.storage.local.getBytesInUse) return chrome.storage.local.getBytesInUse(null);
+      return JSON.stringify(await chrome.storage.local.get(null)).length;
+    };
+    let used = await estimateBytes();
+    const rest = ix.concat(cx).filter(([k]) => !remove.includes(k)).sort((a, b) => a[1] - b[1]);
+    while (used > DISK_BUDGET && rest.length) {
+      const batch = rest.splice(0, 20).map(([k]) => k);
+      await chrome.storage.local.remove(batch);
+      used = await estimateBytes();
+    }
+  }
+  // ---------- encrypted search history & saved searches ----------
+  let migrated = false;
+  async function migrateLegacy() {
+    if (migrated) return;
+    migrated = true;
+    const got = await chrome.storage.local.get(["saved", "lastQuery", SV_KEY]);
+    const remove = [];
+    if (got.lastQuery !== undefined) remove.push("lastQuery");
+    if (Array.isArray(got.saved) && got.saved.length) {
+      const existing = await decryptJson(got[SV_KEY], []);
+      const seen = new Set(existing.map((x) => x.q));
+      const merged = existing.concat(got.saved.filter((x) => x && x.q && !seen.has(x.q)));
+      await chrome.storage.local.set({ [SV_KEY]: await encryptJson(merged) });
+      remove.push("saved");
+    } else if (got.saved !== undefined) {
+      remove.push("saved");
+    }
+    if (remove.length) await chrome.storage.local.remove(remove);
+  }
+
+  async function getHistory(days) {
+    await migrateLegacy();
+    const { [HX_KEY]: blob } = await chrome.storage.local.get(HX_KEY);
+    const list = await decryptJson(blob, []);
+    const cutoff = Date.now() - (days || 30) * 864e5;
+    return (Array.isArray(list) ? list : [])
+      .filter((x) => x && x.q && (x.lastUsed || x.at || 0) >= cutoff)
+      .sort((a, b) => (b.lastUsed || b.at || 0) - (a.lastUsed || a.at || 0));
+  }
+
+  async function recordHistory(entry, days) {
+    if (!entry || !entry.q) return;
+    const list = await getHistory(days);
+    const now = Date.now();
+    const folder = entry.folder || "all";
+    const keyOf = (e) => e.q + "|" + (e.history ? 1 : 0) + "|" + (e.folder || "all");
+    const targetKey = keyOf({ q: entry.q, history: !!entry.history, folder });
+    const prev = list.find((e) => keyOf(e) === targetKey);
+    const item = {
+      q: entry.q,
+      form: entry.form || (prev && prev.form) || null,
+      history: !!entry.history,
+      folder,
+      at: prev ? prev.at : now,
+      lastUsed: now,
+      uses: (prev ? prev.uses || 1 : 0) + 1
+    };
+    const next = [item, ...list.filter((e) => keyOf(e) !== targetKey)].slice(0, MAX_HISTORY);
+    await chrome.storage.local.set({ [HX_KEY]: await encryptJson(next) });
+  }
+
+  async function getSaved() {
+    await migrateLegacy();
+    const { [SV_KEY]: blob } = await chrome.storage.local.get(SV_KEY);
+    const list = await decryptJson(blob, []);
+    return Array.isArray(list) ? list : [];
+  }
+
+  async function toggleSaved(entry) {
+    if (!entry || !entry.q) return { saved: false, list: await getSaved() };
+    const list = await getSaved();
+    const exists = list.some((s) => s.q === entry.q);
+    const next = exists
+      ? list.filter((s) => s.q !== entry.q)
+      : [{ q: entry.q, form: entry.form || null, history: !!entry.history, folder: entry.folder || "all", at: Date.now() }, ...list];
+    await chrome.storage.local.set({ [SV_KEY]: await encryptJson(next) });
+    return { saved: !exists, list: next };
+  }
+
+  async function clear() {
+    const saved = await getSaved();
+    const all = await chrome.storage.local.get(null);
+    const keys = Object.keys(all).filter((k) =>
+      k.startsWith(IX) || k.startsWith(CX) || k === SECRET_KEY || k === ENC_KEY ||
+      k === HX_KEY || k === SV_KEY || k === "lastQuery" || k === "saved"
+    );
+    if (keys.length) await chrome.storage.local.remove(keys);
+    keyPromise = null; // a new secret next time: old hashes become meaningless
+    encKeyPromise = null;
+    if (saved.length) {
+      // Re-encrypt explicitly pinned searches under a fresh key.
+      await chrome.storage.local.set({ [SV_KEY]: await encryptJson(saved) });
+    }
+    const mem = await chrome.storage.session.get(null);
+    const mkeys = Object.keys(mem).filter((k) => k.startsWith(ROW));
+    if (mkeys.length) await chrome.storage.session.remove(mkeys);
+    await chrome.storage.session.remove("recent");
+  }
+  async function stats() {
+    const all = await chrome.storage.local.get(null);
+    const ix = Object.keys(all).filter((k) => k.startsWith(IX)).length;
+    const cx = Object.keys(all).filter((k) => k.startsWith(CX)).length;
+    const bytes = chrome.storage.local.getBytesInUse
+      ? await chrome.storage.local.getBytesInUse(null)
+      : JSON.stringify(all).length;
+    const { [ROW_LRU]: lru = [] } = await chrome.storage.session.get(ROW_LRU);
+    const hist = await getHistory(90);
+    return { searches: ix, parts: cx, history: hist.length, bytes, rowsInMemory: lru.length };
+  }
+
+  root.DSCache = { h, mailboxId, splitAnd, prepare, recordPass, rememberRows, prune, clear, stats, getHistory, recordHistory, getSaved, toggleSaved };
+})(typeof self !== "undefined" ? self : globalThis);

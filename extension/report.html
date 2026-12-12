@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deep Search</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230f6cbd'/%3E%3Ccircle cx='14' cy='14' r='6.5' fill='none' stroke='%23fff' stroke-width='2.8'/%3E%3Cline x1='19' y1='19' x2='25.5' y2='25.5' stroke='%23fff' stroke-width='2.8' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header class="appbar">
+  <div class="brand"><img src="icons/icon32.png" alt="" width="20" height="20"><span>Deep Search</span></div>
+  <div class="tags" id="chips" aria-label="Search terms"></div>
+  <span id="helpSlot" class="on-brand"></span>
+  <button type="button" class="appbar-btn" id="newSearch" aria-expanded="false" aria-controls="newForm"></button>
+  <button type="button" class="appbar-icon" id="settings" title="Settings" aria-label="Settings"></button>
+</header>
+<section class="newform" id="newForm" hidden></section>
+
+<!-- Loading -->
+<main id="loading" class="loading">
+  <section class="status-card" aria-live="polite">
+    <h1>Searching your mailbox</h1>
+    <p class="query" id="queryText"></p>
+    <div class="progress" role="progressbar" aria-label="Search progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="bar">
+      <div class="progress-fill" id="fill"></div>
+    </div>
+    <ol class="steps" id="steps"></ol>
+    <p class="message" id="tip"></p>
+  </section>
+  <div class="skeleton" aria-hidden="true">
+    <div class="sk-row"></div><div class="sk-row"></div><div class="sk-row"></div>
+    <div class="sk-row"></div><div class="sk-row"></div>
+  </div>
+</main>
+
+<!-- Error -->
+<main id="error" class="error" hidden>
+  <section class="status-card">
+    <h1>Search couldn't finish</h1>
+    <p id="errorText"></p>
+    <button type="button" class="ds-btn primary" id="retry">Try again</button>
+  </section>
+</main>
+
+<!-- Results -->
+<main id="results" class="results" hidden>
+  <div class="commandbar">
+    <p class="summary" id="summary"></p>
+    <label class="sortby">Folders
+      <select id="folderFilter" aria-label="Filter by folder">
+        <option value="all">All folders</option>
+        <option value="inbox">Inbox only</option>
+        <option value="deleted_archived">Deleted / Archived</option>
+        <option value="user">User-created folders</option>
+      </select>
+    </label>
+    <label class="sortby">Sort by
+      <select id="sortBy" aria-label="Sort results">
+        <option value="score:-1">Best match</option>
+        <option value="date:-1">Newest first</option>
+        <option value="date:1">Oldest first</option>
+        <option value="occ:-1">Most word hits</option>
+        <option value="occ:1">Fewest word hits</option>
+        <option value="from:1">Sender A to Z</option>
+        <option value="from:-1">Sender Z to A</option>
+        <option value="subject:1">Subject A to Z</option>
+        <option value="pass:1">Strictest search first</option>
+        <option value="custom" hidden>Custom</option>
+      </select>
+    </label>
+    <label class="search-box">
+      <span id="filterIcon"></span>
+      <input type="search" id="filter" placeholder="Filter results" aria-label="Filter results (typos allowed)">
+      <kbd title="Press / to filter">/</kbd>
+    </label>
+    <button type="button" class="ds-btn" id="refresh" title="Run this search again"></button>
+    <button type="button" class="ds-btn" id="save" aria-pressed="false"></button>
+    <button type="button" class="ds-btn" id="csv"></button>
+  </div>
+  <div class="messagebar" id="dym" hidden></div>
+  <div class="termbar" id="termbar" hidden>
+    <span class="termbar-label" title="Switch a term off to see which emails depend on it. Nothing is searched again.">Count matches for</span>
+    <span id="termChips" class="term-chips"></span>
+    <label class="hidegrey"><input type="checkbox" id="hideGrey"> Hide greyed emails</label>
+  </div>
+  <p class="legend">
+    <span><b>Bold</b> same word</span>
+    <span><mark class="k-fix">did you mean</mark></span>
+    <span><mark class="k-form">other form or synonym</mark></span>
+    <span><mark class="k-stem">same root</mark></span>
+    <span><mark class="k-fuzzy">typo</mark></span>
+    <span class="legend-hint">Select a row to open it in Outlook</span>
+  </p>
+  <div class="grid">
+    <table id="table">
+      <thead><tr>
+        <th data-sort="score" aria-sort="descending" class="num" scope="col"><button type="button">Score</button></th>
+        <th data-sort="date" scope="col"><button type="button">Date</button></th>
+        <th data-sort="from" scope="col"><button type="button">From</button></th>
+        <th data-sort="subject" scope="col"><button type="button">Subject</button></th>
+        <th scope="col">Matched</th>
+        <th data-sort="occ" class="num" scope="col" title="How many words in the sender, subject and preview match your search"><button type="button">Hits</button></th>
+        <th data-sort="pass" scope="col" title="Which search pass found it. Earlier passes are stricter."><button type="button">Found by</button></th>
+        <th scope="col" class="act-col" title="Open email in a new tab or new window">Open</th>
+      </tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <p class="empty" id="empty" hidden>No emails match. Try fewer must-have words, or check the From and date filters.</p>
+  </div>
+  <p class="note" id="note"></p>
+  <p class="qc-stats" id="qcStats" aria-live="polite"></p>
+</main>
+
+<button type="button" class="pill" id="pill" hidden></button>
+<footer class="dock" id="dock" hidden>
+  <div class="dock-progress" role="progressbar" aria-label="Search progress" aria-valuemin="0" aria-valuemax="100" id="dockBar"><div class="progress-fill" id="dockFill"></div></div>
+  <div class="dock-body" aria-live="polite">
+    <span class="spinner" aria-hidden="true"></span>
+    <span class="dock-status" id="dockSub"></span>
+    <span class="dock-tip" id="dockTip"></span>
+  </div>
+</footer>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="icons.js"></script>
+<script src="theme.js"></script>
+<script src="query.js"></script>
+<script src="score.js"></script>
+<script src="form.js"></script>
+<script src="report.js"></script>
+</body>
+</html>

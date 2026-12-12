@@ -1,0 +1,614 @@
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const jobId = new URLSearchParams(location.search).get("job");
+  const KEY = "job:" + jobId;
+  const openedAt = Date.now();
+  let settings = DeepSearch.DEFAULTS;
+  let job = null, info = null, scored = [], sort = { key: "score", dir: -1 }, shownDone = false, doneScheduled = false;
+  const off = new Set(); // search terms switched off in the report (by normalized text)
+
+  DSTheme.apply(document.documentElement, { inject: document, selector: ":root" });
+  const I = DSIcons;
+  $("newSearch").innerHTML = I.add + "<span>New search</span>";
+  $("settings").innerHTML = I.settings;
+  $("refresh").innerHTML = I.history + "<span>Refresh</span>";
+  $("csv").innerHTML = I.download + "<span>Export</span>";
+  $("save").innerHTML = I.star + "<span>Save search</span>";
+  $("filterIcon").outerHTML = I.filter;
+  $("helpSlot").appendChild(DeepSearchForm.helpButton());
+  $("settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
+
+  // ---------- messages under the progress bar ----------
+  // "tips": how to search better.  "playful": light, original jokes.  "off": status only.
+  const TIPS = [
+    "Put <code>+</code> before a word that must appear: <code>+invoice</code>",
+    "Leave a word out with a minus: <code>-newsletter</code>",
+    "Use <code>OR</code> in capitals for either word: <code>q3 OR q4</code>",
+    "Quotes find an exact phrase: <code>\"annual review\"</code>",
+    "<code>subject:budget</code> looks only in subject lines",
+    "<code>from:marie</code> and <code>to:bob</code> narrow by people",
+    "<code>received:\"last week\"</code> limits the date range",
+    "<code>hasattachments:yes</code> finds emails with files",
+    "Press <code>/</code> on the results page to filter them",
+    "Select any result to open the email in Outlook",
+    "Misspelled words are matched to the closest common word",
+    "Earlier passes are stricter, so their results score higher"
+  ];
+  const PLAYFUL = [
+    "Untangling reply-all chains\u2026", "Politely skipping out-of-office replies\u2026",
+    "Looking behind the newsletters\u2026", "Decoding \u201cper my last email\u201d\u2026",
+    "Counting attachments twice, to be sure\u2026", "Herding calendar invites\u2026",
+    "Sorting the important from the urgent\u2026", "Asking Outlook nicely\u2026",
+    "Checking the folder you never open\u2026", "Reading between the subject lines\u2026"
+  ];
+  const PLAYFUL_WORD = [
+    (w) => "Looking for \u201c" + w + "\u201d in all the usual places\u2026",
+    (w) => "Trying \u201c" + w + "\u201d with a few creative spellings\u2026",
+    (w) => "Asking around about \u201c" + w + "\u201d\u2026"
+  ];
+  let tipTimer = null, lastTip = "", tipIndex = Math.floor(Math.random() * TIPS.length);
+  function esc0(s) { return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+  function nextTip() {
+    const mode = settings.loadingMessages || "tips";
+    let html = "";
+    if (mode === "tips") { tipIndex = (tipIndex + 1) % TIPS.length; html = "<b>Tip</b> \u00a0" + TIPS[tipIndex]; }
+    else if (mode === "playful") {
+      const words = info ? info.terms.map((t) => t.text).filter((w) => w.length >= 4) : [];
+      do {
+        html = words.length && Math.random() < 0.35
+          ? esc0(PLAYFUL_WORD[Math.floor(Math.random() * PLAYFUL_WORD.length)](words[Math.floor(Math.random() * words.length)]))
+          : esc0(PLAYFUL[Math.floor(Math.random() * PLAYFUL.length)]);
+      } while (html === lastTip);
+    }
+    lastTip = html;
+    const el = $("tip");
+    el.classList.add("fade");
+    setTimeout(() => { el.innerHTML = html; el.classList.remove("fade"); }, 200);
+    $("dockTip").innerHTML = html;
+  }
+  let tipsRunning = false;
+  function startLoading() {
+    if (tipsRunning) return;
+    tipsRunning = true;
+    nextTip();
+    tipTimer = setInterval(nextTip, 4000);
+  }
+  function stopLoading() { clearInterval(tipTimer); tipsRunning = false; }
+
+  // One line per search pass: done (with count), running, or waiting. Older-mail
+  // quarters are grouped into a single line.
+  function renderSteps() {
+    const passes = job.passes || [];
+    const counts = passes.map(() => 0);
+    (job.rows || []).forEach((r) => { if (counts[r.pass] != null) counts[r.pass]++; });
+    const active = job.phase === "pass" ? job.passIndex || 0 : job.status === "done" ? passes.length : -1;
+    const ended = job.status === "done";
+    const lines = [];
+    passes.forEach((p, i) => {
+      if (p.id === "slice") {
+        let g = lines[lines.length - 1];
+        if (!g || !g.slice) { g = { slice: true, first: i, last: i, count: 0, label: "" }; lines.push(g); }
+        g.last = i; g.count += counts[i];
+      } else lines.push({ first: i, last: i, count: counts[i], label: p.label });
+    });
+    $("steps").innerHTML = lines.map((l) => {
+      const state = ended || active > l.last ? "done" : active >= l.first ? "active" : "todo";
+      const label = l.slice
+        ? "Older mail, quarter by quarter" + (state === "active" ? " (" + (active - l.first + 1) + " of " + (l.last - l.first + 1) + ")" : "")
+        : l.label;
+      const iconHtml = state === "done" ? I.checkCircle : state === "active" ? '<span class="spinner"></span>' : I.circle;
+      const count = state === "todo" ? "" : l.count + (l.count === 1 ? " new email" : " new emails");
+      return '<li class="' + state + '">' + iconHtml + "<span>" + esc(label) + '</span><span class="count">' + count + "</span></li>";
+    }).join("");
+  }
+
+  const PHASE = {
+    start: () => "Getting ready",
+    opening: () => "Opening Outlook in a background tab",
+    connecting: () => "Connecting to Outlook",
+    searching: () => "Outlook is searching",
+    pass: (j) => "Pass " + ((j.passIndex || 0) + 1) + " of " + (j.passCount || 1) + " \u00b7 " + (j.passLabel || "") +
+      " \u00b7 " + (j.count || 0) + " found",
+    loading: (j) => "Collecting results: " + (j.count || 0) + " emails so far",
+    scoring: (j) => "Scoring " + (j.count || 0) + " emails",
+    done: (j) => "Done: " + (j.count || 0) + " emails"
+  };
+
+  // ---------- rendering ----------
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  function renderChips() {
+    const q = DeepSearch.buildQuery(job.raw, settings);
+    const chips = [];
+    info.terms.forEach((t) => chips.push('<span class="tag' + (t.must ? " must" : "") + '" title="' +
+      (t.must ? "Must have" : "Search word") + '">' + esc(t.phrase ? "“" + t.text + "”" : t.text) + "</span>"));
+    info.nots.forEach((t) => chips.push('<span class="tag not" title="Excluded">' + esc(t.text) + "</span>"));
+    q.explain.filter((e) => e.kind === "filter" && !/^(from|to):/.test(e.text))
+      .forEach((e) => chips.push('<span class="tag filter">' + esc(e.text) + "</span>"));
+    $("chips").innerHTML = chips.join("");
+    document.title = job.raw + " \u2013 Deep Search";
+    $("queryText").textContent = job.raw;
+  }
+  function updateLoading() {
+    const p = Math.max(2, Math.min(100, Math.round(job.progress || 0)));
+    $("fill").style.width = p + "%";
+    $("bar").setAttribute("aria-valuenow", String(p));
+    const text = (PHASE[job.phase] || PHASE.start)(job);
+    $("dockFill").style.width = p + "%";
+    $("dockBar").setAttribute("aria-valuenow", String(p));
+    $("dockSub").textContent = text;
+    if (!resultsShown) renderSteps();
+  }
+
+  function hitsHtml(hits) {
+    const seen = new Set();
+    const okGroups = new Set(hits.filter((h) => h.kind).map((h) => h.group));
+    return hits.filter((h) => (seen.has(h.term) ? false : seen.add(h.term)))
+      .filter((h) => h.kind || !okGroups.has(h.group)) // an OR already satisfied
+      .map((h) => h.kind
+      ? '<span class="hit ' + h.kind + (off.has(h.norm) ? " off" : "") + '" title="' + esc(DeepScore.KIND_LABEL[h.kind]) +
+        (h.count > 1 ? ", " + h.count + " times" : "") + (off.has(h.norm) ? " (switched off)" : "") + '">' + esc(h.term) + "</span>"
+      : '<span class="hit miss" title="Not in the subject or preview; Outlook matched it elsewhere (body or attachment)">' + esc(h.term) + "</span>"
+    ).join("");
+  }
+  function renderTable() {
+    const f = $("filter").value.trim();
+    const m = DeepSearch.makeMatcher(f, "fuzzy");
+    const ai = activeInfo();
+    const folderScope = $("folderFilter").value || "all";
+    const keptLocal = scored.filter((r) => DeepScore.passesLocal(r, ai));
+    const kept = keptLocal.filter((r) => DeepSearch.matchesFolderScope(r, folderScope));
+    let list = kept.filter((r) => m.test([r.from, r.subject, r.preview, r.text].join(" ")));
+    const greyCount = list.filter((r) => r.grey).length;
+    if ($("hideGrey").checked) list = list.filter((r) => !r.grey);
+    const k = sort.key, d = sort.dir;
+    list.sort((a, b) => {
+      if (k === "score") return d * (a.score - b.score) || a.index - b.index;
+      if (k === "date") {
+        // Real dates when known; otherwise Outlook's own order (newest first).
+        if (a.ts && b.ts && a.ts !== b.ts) return d * (a.ts - b.ts);
+        return -d * (a.index - b.index);
+      }
+      if (k === "pass") return d * ((a.pass || 0) - (b.pass || 0)) || b.score - a.score;
+      if (k === "occ") return d * ((a.occ || 0) - (b.occ || 0)) || b.score - a.score;
+      return d * String(a[k] || "").localeCompare(String(b[k] || ""), undefined, { sensitivity: "base" });
+    });
+    document.querySelectorAll("th[data-sort]").forEach((th) =>
+      th.setAttribute("aria-sort", th.dataset.sort === k ? (d > 0 ? "ascending" : "descending") : "none"));
+    syncSortMenu();
+    renderTermChips();
+    $("tbody").innerHTML = list.map((r) => {
+      const icons = (r.attachment ? I.attach.replace('class="ic"', 'class="ic" role="img" aria-label="Has attachment"') : "") +
+        (r.flagged ? I.flag.replace('class="ic"', 'class="ic flag" role="img" aria-label="Flagged"') : "");
+      const cls = [r.unread ? "unread" : "", fresh.has(r.key) ? "fresh" : "", r.grey ? "grey" : "", r.gone ? "gone" : ""].filter(Boolean).join(" ");
+      const when = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
+      const badge = r.isNew ? '<span class="badge new" title="Not in this search\u2019s results on ' + esc(when(r.newSince)) + '">New</span>' : "";
+      const p = (job.passes || [])[r.pass] || {};
+      return '<tr tabindex="0" data-key="' + esc(r.key) + '"' + (cls ? ' class="' + cls + '"' : "") + ">" +
+        '<td class="num"><div class="score"><span class="meter"><i style="width:' + r.score + '%"></i></span>' + r.score + "</div></td>" +
+        '<td class="date" data-ts="' + esc(r.ts || "") + '" title="' + esc(r.ts ? new Date(r.ts).toLocaleString() : r.date) + '">' + esc(fmtDate(r)) + "</td>" +
+        '<td class="from" title="' + esc(r.from) + '">' + DeepScore.highlight(r.from, ai) + "</td>" +
+        '<td><span class="subj">' + badge + (DeepScore.highlight(r.subject || "(no subject)", ai)) +
+        icons + "</span>" +
+        '<span class="prev">' + DeepScore.highlight(r.preview || (r.subject ? "" : r.text), ai) + "</span></td>" +
+        '<td><div class="hits">' + hitsHtml(r.hits) + "</div></td>" +
+        '<td class="num occ">' + (r.occ || 0) + "</td>" +
+        '<td class="pass-col">' + (r.gone
+          ? '<span class="pass gone" title="Matched on ' + esc(when(r.cachedAt)) + ', but Outlook did not return it this time: deleted, moved, or no longer matching.">Not found now</span>'
+          : r.cached === "related" && !r.confirmed
+          ? '<span class="pass cachedp" title="Known to match every part of this search from earlier searches. Waiting for Outlook to confirm.">Related search</span>'
+          : r.cached === "earlier" && !r.confirmed
+          ? '<span class="pass cachedp" title="From this search on ' + esc(when(r.cachedAt)) + '. Waiting for Outlook to confirm.">Earlier search</span>'
+          : r.fallback
+          ? '<span class="pass warn" title="Found by retrying as plain words: this search\u2019s filters (people, dates, categories\u2026) were not applied to this email. Check it.">' + I.warning + "Plain words</span>"
+          : '<span class="pass p' + (r.pass || 0) + '" title="' + esc(p.label || "") + '">' + esc(PASS_SHORT[p.id] || p.label || "") + "</span>") + "</td>" +
+        '<td class="row-acts">' +
+          '<button type="button" class="row-act" data-open="tab" title="Open in a new tab" aria-label="Open in a new tab">' + I.open + "</button>" +
+          '<button type="button" class="row-act" data-open="window" title="Open in a new window" aria-label="Open in a new window">' + I.openWindow + "</button>" +
+        "</td></tr>";
+    }).join("");
+    $("empty").hidden = list.length > 0;
+    const secs = job.finished && job.started ? ((job.finished - job.started) / 1000).toFixed(1) : null;
+    const hiddenLocal = scored.length - keptLocal.length;
+    const hiddenFolder = keptLocal.length - kept.length;
+    $("summary").innerHTML = esc(kept.filter((r) => !r.gone).length) + " emails" + (job.status === "running" ? " so far" : "") +
+      (f ? " <span>· " + list.length + " shown after filter</span>" : "") +
+      (hiddenFolder ? " <span>· " + hiddenFolder + " outside folder scope</span>" : "") +
+      (scored.some((r) => r.isNew) ? " <span>\u00b7 " + scored.filter((r) => r.isNew).length + " new</span>" : "") +
+      (scored.some((r) => r.gone) ? " <span>\u00b7 " + scored.filter((r) => r.gone).length + " no longer found</span>" : "") +
+      (greyCount ? " <span>\u00b7 " + greyCount + " greyed" + ($("hideGrey").checked ? " and hidden" : "") + "</span>" : "") +
+      (hiddenLocal ? " <span>· " + hiddenLocal + " without \u201c" + esc(info.locals.map((l) => l.text).join("\u201d, \u201c")) + "\u201d hidden</span>" : "") +
+      (secs ? " <span>· " + secs + " s</span>" : "");
+    renderQcStats(kept.filter((r) => !r.gone).length);
+  }
+  function renderQcStats(resultCount) {
+    if (!job || job.status !== "done") { $("qcStats").textContent = ""; return; }
+    const st = job.stats || {};
+    const searches = st.searchesRun || (job.passes ? job.passes.length : 0);
+    const covered = Math.max(st.emailsScanned || 0, scored.length);
+    const cached = st.cachedCount || 0;
+    const secs = job.finished && job.started ? ((job.finished - job.started) / 1000).toFixed(1) : "0.0";
+    $("qcStats").textContent =
+      resultCount + (resultCount === 1 ? " result" : " results") + " found over " +
+      searches + (searches === 1 ? " search" : " searches") + " covering " +
+      covered + (covered === 1 ? " email" : " emails") + " (" + cached + " were cached) in " + secs + " seconds";
+  }
+  const PASS_SHORT = { exact: "Exact", forms: "Word forms", root: "Same root", typos: "Typo", any: "Any word", slice: "Older mail" };
+  const DF_TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  const DF_DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+  const DF_FULL = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
+  function fmtDate(r) {
+    if (!r.ts) return r.date || "";
+    const d = new Date(r.ts), now = new Date();
+    if (d.toDateString() === now.toDateString()) return DF_TIME.format(d);
+    if (d.getFullYear() === now.getFullYear()) return DF_DAY.format(d);
+    return DF_FULL.format(d);
+  }
+  const byKey = new Map();
+  const fresh = new Set();
+  let pending = 0, resultsShown = false, lastFallbacks = 0;
+
+  // The query as currently counted: terms switched off are left out.
+  function activeInfo() {
+    if (!off.size) return info;
+    return { terms: info.terms.filter((t) => !off.has(t.norm)), nots: info.nots,
+      locals: (info.locals || []).filter((l) => !off.has(l.norm)) };
+  }
+  // Score a row with all terms (to know what it matched) and with the active terms (for the score).
+  // A row is greyed when, among the words we can see, it matched only terms that are switched off.
+  function computeRow(sr) {
+    const passId = ((job.passes || [])[sr.pass] || {}).id;
+    const full = DeepScore.scoreRow(sr, info, passId);
+    const act = off.size ? DeepScore.scoreRow(sr, activeInfo(), passId) : full;
+    sr.score = act.score;
+    sr.occ = act.occ;
+    sr.hits = full.hits;
+    sr.grey = !!off.size && full.hits.some((h) => h.kind && off.has(h.norm)) && !full.hits.some((h) => h.kind && !off.has(h.norm));
+    return sr;
+  }
+  function rescoreAll() { scored.forEach(computeRow); }
+
+  // Score rows we haven't seen yet; returns how many were new.
+  function absorbRows() {
+    let added = 0;
+    const live = new Set();
+    (job.rows || []).forEach((r, index) => {
+      live.add(r.key);
+      const ex = byKey.get(r.key);
+      if (ex) {
+        // Same email, new state (confirmed by this run, no longer found, marked new...).
+        if (ex.cached !== r.cached || ex.confirmed !== r.confirmed || ex.gone !== r.gone || ex.isNew !== r.isNew || ex.pass !== r.pass) {
+          Object.assign(ex, r);
+          computeRow(ex);
+          added++;
+        }
+        return;
+      }
+      const passId = ((job.passes || [])[r.pass] || {}).id;
+      void passId;
+      const sr = computeRow(Object.assign({ index }, r));
+      byKey.set(r.key, sr);
+      scored.push(sr);
+      if (resultsShown) fresh.add(r.key);
+      added++;
+    });
+    if (scored.length > live.size) {
+      for (let i = scored.length - 1; i >= 0; i--) {
+        if (!live.has(scored[i].key)) { byKey.delete(scored[i].key); scored.splice(i, 1); added++; }
+      }
+    }
+    return added;
+  }
+  let hoverUntil = 0;
+  document.addEventListener("mousemove", (e) => {
+    if (e.target.closest && e.target.closest("#tbody")) hoverUntil = Date.now() + 1500;
+  });
+  function userIsReading() {
+    return window.scrollY > 40 || Date.now() < hoverUntil || document.activeElement === $("filter") ||
+      (document.activeElement && document.activeElement.closest && document.activeElement.closest("#tbody"));
+  }
+  function refresh(force) {
+    const added = absorbRows();
+    if (!resultsShown || (!added && !force)) return;
+    if (!force && userIsReading()) {
+      // Don't move rows under the reader: offer the new ones instead.
+      pending += added;
+      $("pill").innerHTML = I.arrowUp + "<span>" + pending + " new result" + (pending > 1 ? "s" : "") + "</span>";
+      $("pill").hidden = false;
+      return;
+    }
+    renderTable();
+    setTimeout(() => { fresh.clear(); }, 2500);
+  }
+  $("pill").addEventListener("click", () => {
+    pending = 0;
+    $("pill").hidden = true;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    renderTable();
+    setTimeout(() => fresh.clear(), 2500);
+  });
+  function showResults() {
+    if (!resultsShown) {
+      absorbRows(); // first batch: not "new"
+      resultsShown = true;
+      $("loading").hidden = true;
+      $("results").hidden = false;
+    }
+    renderMessages();
+    absorbRows();
+    renderTable();
+    if (job.status === "done") finishDock();
+    else { $("dock").hidden = false; $("dock").classList.remove("out"); }
+  }
+  // Notes above the table: "did you mean", syntax fallback, Outlook's result limit.
+  function renderMessages() {
+    const msgs = [];
+    if (job.suggestions && job.suggestions.length) {
+      msgs.push(I.info + "<span>Did you mean " + job.suggestions.map((x) => "<b>" + esc(x.fix) + "</b> for \u201c" + esc(x.word) + "\u201d").join(", ") +
+        "? Emails with that spelling are included and ranked near the top.</span>");
+    }
+    if (job.cache && (job.cache.earlier || job.cache.related) && job.status !== "done") {
+      msgs.push(I.history + "<span>Showing " + (job.cache.earlier + job.cache.related) + " emails remembered from earlier searches" +
+        (job.cache.priorAt ? " (last run " + esc(new Date(job.cache.priorAt).toLocaleString()) + ")" : "") +
+        " while Outlook checks for new mail and confirms them.</span>");
+    }
+    if (job.status === "done" && job.cache && job.cache.prior) {
+      const nNew = scored.filter((r) => r.isNew).length, nGone = scored.filter((r) => r.gone).length;
+      msgs.push(I.history + "<span>Compared with this search on " + esc(new Date(job.cache.priorAt).toLocaleString()) + ": <b>" +
+        nNew + " new</b>" + (nGone ? ", " + nGone + " no longer found" : "") + ".</span>");
+    }
+    if (job.fallbacks && job.fallbacks.length) {
+      const names = job.fallbacks.map((i) => ((job.passes || [])[i] || {}).label).filter(Boolean);
+      msgs.push(I.warning + "<span>Outlook found nothing for <b>" + esc(names.join(", ")) +
+        "</b> with the full search syntax, so it was retried as plain words. Some filters may not have applied.</span>");
+    }
+    if (info.locals && info.locals.length) {
+      msgs.push(I.info + "<span>Outlook can't search inside words, so emails without <b>" + esc(info.locals.map((l) => l.text).join(", ")) +
+        "</b> in the sender, subject or preview are hidden here.</span>");
+    }
+    if (job.status === "done" && !job.history && (job.truncated || scored.length >= 250)) {
+      msgs.push(I.history + '<span>Outlook returns about 1,000 results per search at most, so older emails may be missing. ' +
+        '<button type="button" class="linkbtn" id="digOlder">Search again including older mail</button></span>');
+    }
+    $("dym").innerHTML = msgs.map((m) => '<div class="msg">' + m + "</div>").join("");
+    $("dym").hidden = !msgs.length;
+    const dig = $("digOlder");
+    if (dig) dig.addEventListener("click", () => newSearch(job.raw, { history: true }));
+  }
+  function finishDock() {
+    renderMessages();
+    stopLoading();
+    clearInterval(watchdogTimer);
+    shownDone = true;
+    $("note").textContent = (job.truncated ? "Stopped at " + job.max + " emails (change the limit in Settings). " : "") +
+      (job.stoppedByUser ? "Stopped early from the Outlook tab. " : "") +
+      "Scores use the subject, sender and preview, plus how strict the pass that found the email was. Outlook also matches full bodies and attachments.";
+    $("dockTip").textContent = "";
+    $("dockSub").textContent = "Search complete \u00b7 " + scored.length + " emails";
+    $("dock").classList.add("finished");
+    $("dockFill").style.width = "100%";
+    setTimeout(() => $("dock").classList.add("out"), 2500);
+    setTimeout(() => { $("dock").hidden = true; }, 3000);
+  }
+  function showError(text) {
+    stopLoading();
+    clearInterval(watchdogTimer);
+    $("loading").hidden = true;
+    $("results").hidden = true;
+    $("error").hidden = false;
+    $("errorText").textContent = text;
+  }
+  const SHOW_AFTER_MS = 5000;
+  let showTimer = null;
+  function onJob(j) {
+    if (!j) return;
+    job = j;
+    if (!info) {
+      info = DeepScore.extractTerms(job.raw, settings, job.suggestions);
+      if (job.folder) $("folderFilter").value = job.folder;
+      renderChips();
+      renderSave();
+    }
+    if (job.status === "error" && !resultsShown) return showError(job.error || "Something went wrong.");
+    updateLoading();
+    if (resultsShown) {
+      refresh(false);
+      const fb = (job.fallbacks || []).length;
+      if (fb !== lastFallbacks) { lastFallbacks = fb; renderMessages(); }
+      if (job.status === "done") renderMessages();
+      if (job.status === "done" && !doneScheduled) { doneScheduled = true; renderTable(); finishDock(); }
+      else if (job.status === "error") { toast(job.error || "The search stopped early."); finishDock(); }
+      return;
+    }
+    const hasRows = (job.rows || []).length > 0;
+    if (job.status === "done" && !doneScheduled) {
+      doneScheduled = true;
+      // Let the bar reach 100% before swapping in the table.
+      setTimeout(showResults, Math.max(500, 1400 - (Date.now() - openedAt)));
+      return;
+    }
+    // Remembered results: show them at once.
+    if (hasRows && job.cache && (job.cache.earlier || job.cache.related) && !showTimer) {
+      showTimer = setTimeout(showResults, 0);
+      return;
+    }
+    // Otherwise show what we have after 5 seconds; keep adding as more arrive.
+    if (hasRows && !showTimer) {
+      const wait = Math.max(0, SHOW_AFTER_MS - (Date.now() - Math.min(openedAt, job.started || openedAt)));
+      showTimer = setTimeout(showResults, wait);
+    }
+  }
+
+  // ---------- actions ----------
+  let toastTimer;
+  function toast(t) {
+    $("toast").textContent = t;
+    $("toast").hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => ($("toast").hidden = true), 3200);
+  }
+  function openRow(tr, target) {
+    if (!tr) return;
+    const mode = target || "same";
+    const msg = mode === "window" ? "Opening in a new window…"
+      : mode === "tab" ? "Opening in a new tab…"
+      : job && job.status === "running" ? "Search still running — opening in a new tab…"
+      : "Opening in Outlook…";
+    toast(msg);
+    chrome.runtime.sendMessage({ type: "openResult", jobId, key: tr.dataset.key, target: mode }, (r) => {
+      if (r && !r.ok) toast(r.error || "Couldn't open that email.");
+    });
+  }
+  $("tbody").addEventListener("click", (e) => {
+    const act = e.target.closest(".row-act");
+    const tr = e.target.closest("tr");
+    if (act) { e.stopPropagation(); openRow(tr, act.dataset.open); return; }
+    openRow(tr, "same");
+  });
+  $("tbody").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.target.closest(".row-act")) openRow(e.target.closest("tr"), "same");
+  });
+  function syncSortMenu() {
+    const v = sort.key + ":" + sort.dir;
+    const opt = Array.from($("sortBy").options).find((o) => o.value === v);
+    $("sortBy").value = opt ? v : "custom";
+  }
+  $("sortBy").addEventListener("change", () => {
+    const [k, d] = $("sortBy").value.split(":");
+    if (!d) return;
+    sort = { key: k, dir: Number(d) };
+    renderTable();
+  });
+  // Term chips: switch a term off or on. Only the scores and greying change; nothing is searched again.
+  function renderTermChips() {
+    const terms = info.terms.concat([]);
+    if (!terms.length) { $("termbar").hidden = true; return; }
+    const counts = new Map();
+    scored.forEach((r) => (r.hits || []).forEach((h) => { if (h.kind) counts.set(h.norm, (counts.get(h.norm) || 0) + 1); }));
+    $("termChips").innerHTML = terms.map((t) => {
+      const on = !off.has(t.norm);
+      const label = t.local ? "*" + t.text : t.phrase ? "\u201c" + t.text + "\u201d" : t.text;
+      return '<button type="button" class="term-chip" aria-pressed="' + on + '" data-norm="' + esc(t.norm) + '" title="' +
+        (on ? "Click to switch off: emails that only matched this are greyed and scores ignore it" : "Click to switch back on") + '">' +
+        (on ? I.check : "") + "<span>" + esc(label) + '</span><span class="n">' + (counts.get(t.norm) || 0) + "</span></button>";
+    }).join("");
+    $("termbar").hidden = false;
+  }
+  $("termChips").addEventListener("click", (e) => {
+    const b = e.target.closest(".term-chip");
+    if (!b) return;
+    const n = b.dataset.norm;
+    if (off.has(n)) off.delete(n); else off.add(n);
+    rescoreAll();
+    renderTermChips();
+    renderTable();
+    const again = $("termChips").querySelector('[data-norm="' + CSS.escape(n) + '"]');
+    if (again) again.focus();
+  });
+  $("hideGrey").addEventListener("change", renderTable);
+
+  document.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {
+    const k = th.dataset.sort;
+    sort = { key: k, dir: sort.key === k ? -sort.dir : (k === "score" || k === "date" || k === "occ" ? -1 : 1) };
+    renderTable();
+  }));
+  $("folderFilter").addEventListener("change", renderTable);
+  $("refresh").addEventListener("click", () => {
+    if (!job) return;
+    newSearch(job.raw, { history: !!job.history, folder: $("folderFilter").value || "all", form: job.form || null, force: true });
+  });
+  $("filter").addEventListener("input", renderTable);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && document.activeElement !== $("filter") && !e.target.closest("input, textarea, select")) {
+      e.preventDefault(); $("filter").focus();
+    }
+  });
+  $("csv").addEventListener("click", () => {
+    // Prefix cells that a spreadsheet would treat as a formula (email text comes from senders).
+    const cell = (v) => {
+      let t = String(v == null ? "" : v);
+      if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+      return '"' + t.replace(/"/g, '""') + '"';
+    };
+    const lines = [["Score", "Hits", "Date", "From", "Subject", "Preview", "Matched", "Found by", "New", "Unread", "Attachment"].map(cell).join(",")];
+    scored.slice().sort((a, b) => b.score - a.score).forEach((r) => lines.push([
+      r.score, r.occ || 0, r.ts ? new Date(r.ts).toISOString().slice(0, 16).replace("T", " ") : r.date, r.from, r.subject, r.preview,
+      r.hits.filter((h) => h.kind).map((h) => h.term + " (" + DeepScore.KIND_LABEL[h.kind] + ")").join("; "),
+      (r.gone ? "Not found now" : r.cached && !r.confirmed ? "Earlier search (not confirmed)" : r.fallback ? "Plain words (filters not applied)" : ((job.passes || [])[r.pass] || {}).label || ""),
+      r.isNew ? "yes" : "",
+      r.unread ? "yes" : "", r.attachment ? "yes" : ""].map(cell).join(",")));
+    const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "deep-search-" + (job.raw || "results").replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 40) + ".csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  });
+  function newSearch(q, opts) {
+    chrome.runtime.sendMessage({
+      type: "startJob",
+      query: q,
+      reuseTab: true,
+      history: !!(opts && opts.history),
+      folder: (opts && opts.folder) || "all",
+      form: (opts && opts.form) || null,
+      force: !!(opts && opts.force),
+      sourceTabId: job && job.outlookTabId
+    });
+  }
+  let formMounted = false;
+  $("newSearch").addEventListener("click", () => {
+    const sec = $("newForm");
+    if (!formMounted) { DeepSearchForm.mount(sec, { onSubmit: newSearch }); formMounted = true; }
+    sec.hidden = !sec.hidden;
+    $("newSearch").setAttribute("aria-expanded", String(!sec.hidden));
+    if (!sec.hidden) sec.querySelector("input").focus();
+  });
+  $("retry").addEventListener("click", () => job && newSearch(job.raw, { history: !!job.history, folder: job.folder || "all", form: job.form || null, force: true }));
+
+  // ---------- save this search (encrypted in local storage via background) ----------
+  function renderSave() {
+    chrome.runtime.sendMessage({ type: "getHistory" }, (res) => {
+      if (chrome.runtime.lastError || !res) return;
+      const saved = res.saved || [];
+      const on = !!job && saved.some((x) => x.q === job.raw);
+      $("save").innerHTML = (on ? I.starFilled : I.star) + "<span>" + (on ? "Saved" : "Save search") + "</span>";
+      $("save").setAttribute("aria-pressed", String(on));
+    });
+  }
+  $("save").addEventListener("click", () => {
+    if (!job) return;
+    chrome.runtime.sendMessage({
+      type: "toggleSaved",
+      entry: { q: job.raw, form: job.form || null, history: !!job.history, folder: $("folderFilter").value || "all" }
+    }, (res) => {
+      if (chrome.runtime.lastError || !res) return;
+      renderSave();
+      toast(res.saved ? "Saved. Find it in the toolbar popup under Saved." : "Removed from saved searches");
+    });
+  });
+
+  // If Outlook stops reporting progress (tab closed or reloaded), say so instead of spinning forever.
+  const watchdogTimer = setInterval(() => {
+    if (job && job.status === "running" && job.updated && Date.now() - job.updated > 60000) {
+      const msg = "Outlook stopped responding. Make sure the Outlook tab is still open and signed in, then try again.";
+      job.status = "error";
+      if (resultsShown) { toast(msg); finishDock(); } else showError(msg);
+    }
+  }, 5000);
+
+  // ---------- start ----------
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "session" && changes[KEY]) onJob(changes[KEY].newValue);
+  });
+  chrome.storage.sync.get(null, (stored) => {
+    settings = Object.assign({}, DeepSearch.DEFAULTS, stored);
+    chrome.storage.session.get(KEY, (r) => {
+      if (!r[KEY]) return showError("This search has expired. Start a new one from the toolbar icon.");
+      startLoading();
+      onJob(r[KEY]);
+    });
+  });
+})();

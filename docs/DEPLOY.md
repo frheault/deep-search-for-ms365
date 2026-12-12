@@ -1,0 +1,46 @@
+# Deployment
+
+## 1. Local testing (unpacked)
+
+1. Unzip the release folder (or clone this repo).
+2. Open `chrome://extensions` (Edge: `edge://extensions`) and enable **Developer mode**.
+3. Click **Load unpacked** and select the `extension` folder (or the unpacked test package folder containing `manifest.json`).
+4. After edits, click **Reload** on the extension card and reload open Outlook tabs.
+
+Managed corporate browsers may restrict Developer mode; use a Private Chrome Web Store listing or admin policy below.
+
+## 2. Chrome Web Store
+
+1. Run `npm run build`. This verifies `manifest.json`, syntax-checks all JS files, runs `npm test`, and outputs `dist/deep-search-for-outlook-<version>.zip` with `manifest.json` at the zip root.
+2. Open the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole) and create or update the item by uploading the zip.
+3. Fill in the listing using [STORE-LISTING.md](STORE-LISTING.md), upload `extension/icons/icon128.png`, and upload 1280x800 screenshots from `docs/screenshots/`.
+4. Host [PRIVACY.md](PRIVACY.md) at a public HTTPS URL (e.g. GitHub Pages) and enter it in the Privacy tab along with the single-purpose statement, permission justifications, and data-use disclosures from [STORE-LISTING.md](STORE-LISTING.md).
+5. Choose visibility: **Private** (domain or named testers), **Unlisted**, or **Public**. Submit for review.
+6. For future releases: bump `version` in `extension/manifest.json` and `package.json`, update `CHANGELOG.md`, run `npm test`, `npm run test:e2e`, and `npm run build`, then upload the new zip.
+
+## 3. Microsoft Edge Add-ons
+
+Upload the same `dist/deep-search-for-outlook-<version>.zip` to [Microsoft Partner Center](https://partner.microsoft.com/dashboard/microsoftedge/overview) and reuse the store listing text, screenshots, and privacy policy URL.
+
+## 4. Firefox (local testing and AMO)
+
+`npm run build` also produces `dist/deep-search-for-outlook-<version>-firefox.zip` with `browser_specific_settings.gecko` (`strict_min_version: 121.0`) and `background.scripts`.
+
+- **Local temporary load**: unzip the Firefox package, open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...**, and select `manifest.json`.
+- **Firefox Add-ons (AMO)**: upload `dist/deep-search-for-outlook-<version>-firefox.zip` at [addons.mozilla.org/developers](https://addons.mozilla.org/developers/). Because all extension JS is unminified, no separate source bundle is required.
+
+## 5. Enterprise distribution
+
+Once published (Public or Private):
+- **Intune / Group Policy**: add the extension ID to `ExtensionInstallForcelist` or `ExtensionInstallAllowlist`:
+  - Chrome: `<id>;https://clients2.google.com/service/update2/crx`
+  - Edge: `<id>;https://edge.microsoft.com/extensionwebstorebase/v1/crx`
+- **Google Admin Console**: Devices -> Chrome -> Apps & extensions -> Add by Chrome Web Store ID -> Force install.
+
+## Pre-release checklist
+
+- [ ] `npm test` and `npm run test:e2e` pass with zero console/page errors
+- [ ] Manual checklist in [TESTING.md](TESTING.md) verified against a real Outlook mailbox
+- [ ] Contact email filled in `docs/PRIVACY.md` and hosted publicly
+- [ ] `extension/manifest.json`, `package.json`, and `CHANGELOG.md` versions match
+- [ ] Screenshots contain sample data only

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deep Search settings</title>
+<link rel="icon" href="icons/icon32.png">
+<link rel="stylesheet" href="ui.css">
+</head>
+<body class="options">
+<header class="opt-head"><img src="icons/icon32.png" alt=""> Deep Search settings</header>
+<main class="opt-main">
+
+  <section class="card" aria-labelledby="h-look">
+    <h2 id="h-look">Appearance</h2>
+    <p class="sub">Applies to the popup, the results page and the panel inside Outlook.</p>
+    <div class="field">
+      <span id="l-theme">Theme</span>
+      <div class="seg" role="radiogroup" aria-labelledby="l-theme">
+        <label><input type="radio" name="theme" value="system"><span>System</span></label>
+        <label><input type="radio" name="theme" value="light"><span>Light</span></label>
+        <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
+      </div>
+    </div>
+    <div class="field">
+      <span id="l-msg">While searching, show<small>Messages under the progress bar</small></span>
+      <div class="seg" role="radiogroup" aria-labelledby="l-msg">
+        <label><input type="radio" name="loadingMessages" value="tips"><span>Search tips</span></label>
+        <label><input type="radio" name="loadingMessages" value="playful"><span>Playful</span></label>
+        <label><input type="radio" name="loadingMessages" value="off"><span>Status only</span></label>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="h-cache">
+    <h2 id="h-cache">Speed and privacy</h2>
+    <p class="sub">Repeat searches show earlier results immediately and check Outlook for new mail. On disk, the
+      repeat-search index stores HMAC-SHA-256 hashes only, and past/saved search history is encrypted with AES-GCM.
+      Email text stays in memory and clears when Chrome closes. Note: Chrome's "Clear browsing data" does not clear
+      extension storage; use "Forget everything now" below to erase local data.</p>
+    <label class="check"><input type="checkbox" id="cache"><span>Remember searches to speed up repeats
+      <small>After restarting Chrome, repeats still flag what's new since last time, but run in full</small></span></label>
+    <div class="field">
+      <span>Forget remembered searches after</span>
+      <select id="cacheDays">
+        <option value="7">7 days</option>
+        <option value="30">30 days</option>
+        <option value="90">90 days</option>
+      </select>
+    </div>
+    <div class="field">
+      <span>Remembered now<small id="cacheStats">&hellip;</small></span>
+      <span><button type="button" class="ds-btn" id="cacheClear">Forget everything now</button></span>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="h-search">
+    <h2 id="h-search">How to search</h2>
+    <p class="sub">Searches run in passes, most likely first: exact words, plural/singular and synonyms, same root,
+      likely typos, then any of your words. Earlier passes appear first and score higher. Turning an option off skips its pass.</p>
+    <label class="check"><input type="checkbox" id="wordForms"><span>Plural and singular forms
+      <small>report / reports, policy / policies, journal / journaux</small></span></label>
+    <label class="check"><input type="checkbox" id="stemming"><span>Same root
+      <small>meetings also finds meet, meeting, meets</small></span></label>
+    <div class="field">
+      <span>Likely typos per word<small>Includes "did you mean" from common English and French words</small></span>
+      <select id="typos">
+        <option value="0">Off</option>
+        <option value="4">4</option>
+        <option value="8">8 (recommended)</option>
+        <option value="12">12</option>
+      </select>
+    </div>
+    <label class="check"><input type="checkbox" id="relax"><span>Finish with "any of your words"
+      <small>A last, wider pass when you search for two or more words</small></span></label>
+    <label class="check"><input type="checkbox" id="includeSynonyms"><span>Use synonyms
+      <small>One group per line, words separated by commas</small></span></label>
+    <textarea id="synonyms" rows="6" aria-label="Synonyms"></textarea>
+  </section>
+
+  <section class="card" aria-labelledby="h-results">
+    <h2 id="h-results">Results</h2>
+    <div class="field">
+      <span>Collect up to</span>
+      <select id="maxResults">
+        <option value="50">50 emails (fastest)</option>
+        <option value="150">150 emails</option>
+        <option value="300">300 emails</option>
+        <option value="600">600 emails (slowest)</option>
+      </select>
+    </div>
+    <div class="field">
+      <span>"Include older mail" goes back<small>Searched one quarter at a time, to get past Outlook's limit of about 1,000 results per search</small></span>
+      <select id="historyYears">
+        <option value="1">1 year (4 searches)</option>
+        <option value="3">3 years (12 searches)</option>
+        <option value="5">5 years (20 searches)</option>
+        <option value="10">10 years (40 searches, slow)</option>
+      </select>
+    </div>
+    <div class="field">
+      <span>Outlook address</span>
+      <select id="outlookHost">
+        <option value="outlook.office.com">outlook.office.com (work or school)</option>
+        <option value="outlook.cloud.microsoft">outlook.cloud.microsoft (work or school, new address)</option>
+        <option value="outlook.live.com">outlook.live.com (personal Outlook.com)</option>
+      </select>
+    </div>
+    <label class="check"><input type="checkbox" id="t_m365"><span>Also open Microsoft 365 search in a tab
+      <small>Files, sites and people</small></span></label>
+    <label class="check"><input type="checkbox" id="t_sharepoint"><span>Also open your SharePoint search in a tab</span></label>
+    <div class="field">
+      <span>SharePoint address</span>
+      <input id="sharepointHost" placeholder="contoso.sharepoint.com">
+    </div>
+  </section>
+
+  <div class="actions">
+    <button type="button" class="ds-btn primary" id="save">Save</button>
+    <span id="status" role="status"></span>
+  </div>
+
+  <p class="fine">Deep Search runs entirely in your browser. It reads only the Outlook results shown in
+    your own tab, keeps them in memory for the report, and sends nothing anywhere.
+    Not affiliated with or endorsed by Microsoft. Outlook and Microsoft 365 are trademarks of Microsoft.</p>
+</main>
+<script src="theme.js"></script>
+<script src="query.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

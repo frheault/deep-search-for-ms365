@@ -1,0 +1,75 @@
+/* Button group in Outlook's header. Outlook's header is brand blue in light mode and dark grey in
+   dark mode, so the buttons use translucent white, like Outlook's own header buttons. */
+.m365ds-group {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 8px;
+  gap: 1px;
+}
+.m365ds-btn, .m365ds-menu {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  background: rgba(255, 255, 255, .14);
+  color: #fff;
+  font: 600 14px/20px "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .1s;
+}
+.m365ds-btn { gap: 6px; padding: 0 12px 0 10px; border-radius: 4px 0 0 4px; }
+.m365ds-menu { width: 28px; border-radius: 0 4px 4px 0; }
+.m365ds-btn svg { width: 20px; height: 20px; fill: currentColor; }
+.m365ds-menu svg { width: 12px; height: 12px; fill: currentColor; }
+.m365ds-btn:hover, .m365ds-menu:hover { background: rgba(255, 255, 255, .24); }
+.m365ds-btn:active, .m365ds-menu:active { background: rgba(255, 255, 255, .32); }
+.m365ds-btn:focus-visible, .m365ds-menu:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+/* A refine filter is on */
+.m365ds-menu.m365ds-active { background: #fff; color: #0f6cbd; }
+
+/* Refine results: Outlook's own list rows */
+.m365ds-dim { opacity: .35 !important; }
+.m365ds-dim:hover { opacity: .75 !important; }
+.m365ds-hide { display: none !important; }
+.m365ds-hit { box-shadow: inset 3px 0 0 #0f6cbd !important; }
+.m365ds-opened { box-shadow: inset 0 0 0 2px #0f6cbd !important; }
+
+/* Active-search warning banner in Outlook tab */
+#m365-deep-search-banner {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483002;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: #0f6cbd;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, .28);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .28);
+  font: 500 13px/18px "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+}
+#m365-deep-search-banner svg { width: 16px; height: 16px; fill: currentColor; flex: none; }
+#m365-deep-search-banner .m365ds-stop {
+  all: unset;
+  cursor: pointer;
+  padding: 2px 10px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, .2);
+  color: #fff;
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+#m365-deep-search-banner .m365ds-stop:hover { background: rgba(255, 255, 255, .32); }
+#m365-deep-search-banner .m365ds-stop:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }

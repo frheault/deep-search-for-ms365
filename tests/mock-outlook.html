@@ -1,0 +1,34 @@
+<!-- A stand-in for Outlook on the web used by the end-to-end tests: 300 emails over three years,
+     at most 40 results per search (to mimic Outlook's result limit), full dates in tooltips,
+     rows that load as you scroll, and no support for category: (to exercise the plain-word retry). -->
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Mail - Jane Doe - Outlook</title></head><body style="font-family:Segoe UI,sans-serif;margin:0">
+<div style="display:flex;gap:8px;background:#0f6cbd;padding:8px 16px;color:#fff;align-items:center"><b style="width:160px">Outlook</b>
+<div role="search" style="flex:0 1 420px"><input id="topSearchInput" aria-label="Search" style="width:100%;padding:6px"></div></div>
+<div style="display:flex"><div id="list" style="width:460px;height:420px;overflow-y:auto"><div role="listbox" id="lb"></div><div id="none" hidden>We didn't find anything</div></div>
+<div id="reading" style="padding:16px"></div></div>
+<script>
+const subj=["Q3 budget forecast","Budgets for Q4","Invoice INV-2024-0457","Part ABCW65XYZ order","Lunch Friday?","Budget review","Team offsite","Finance update"];
+const prev=["Attached is the budget","Please review the budgets","Payment due on receipt","Order for part ABCW65XYZ, ref 45210","Free for lunch?","Notes from the budget review","Agenda inside","Monthly finance numbers"];
+const folders=["Inbox","Inbox","Archive","Deleted Items","Project Alpha","Finance Folder","Sent Items","Inbox"];
+const now=new Date(2026,11,12,10,0); const mail=[];
+for(let k=0;k<300;k++){const d=new Date(now.getTime()-k*3.6*864e5); mail.push({id:k,f:["Marie Tremblay","Bob Martin","Finance","ACME Billing"][k%4],s:subj[k%8]+' #'+k,p:prev[k%8],folder:folders[k%folders.length],d});}
+const fmt=d=>(d.getMonth()+1)+'/'+d.getDate()+'/'+d.getFullYear();
+let all=[],shown=0;
+function row(i){const m=all[i];const el=document.createElement('div');el.setAttribute('role','option');el.setAttribute('data-convid','C'+m.id);el.setAttribute('data-folder',m.folder||'Inbox');el.style.cssText='padding:8px 12px;border-bottom:1px solid #eee';
+ el.innerHTML='<div>'+m.f+'</div><div>'+m.s+'</div><div><span title="'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][m.d.getDay()]+' '+fmt(m.d)+' 9:30 AM">'+fmt(m.d)+'</span></div><div>'+m.p+'</div>';
+ el.onclick=()=>{reading.textContent='OPENED: '+m.s};return el;}
+function more(){const n=Math.min(all.length,shown+20);for(let i=shown;i<n;i++)lb.appendChild(row(i));shown=n;}
+const inp=document.getElementById('topSearchInput');window.queries=[];
+inp.addEventListener('keydown',e=>{if(e.key!=='Enter')return;let q=inp.value;window.queries.push(q);lb.innerHTML='';shown=0;none.hidden=true;
+ setTimeout(()=>{
+  let from=null,to=null;
+  q=q.replace(/received>=(\d{4}-\d{2}-\d{2})/g,(m,a)=>{from=new Date(a);return ''}).replace(/received<(\d{4}-\d{2}-\d{2})/g,(m,a)=>{to=new Date(a);return ''});
+  if(/category:/.test(q)){all=[];none.hidden=false;return;}   // this mock ignores category: and finds nothing
+  const toks=(q.toLowerCase().match(/[a-z0-9]+/g)||[]).filter(t=>!['and','or','not','received','subject','from','to'].includes(t));
+  const any=/ OR /.test(q);
+  all=mail.filter(m=>{if(from&&m.d<from)return false;if(to&&m.d>=to)return false;const w=(m.s+' '+m.p+' '+m.f).toLowerCase().split(/[^a-z0-9]+/);
+    const hit=t=>w.some(x=>x.startsWith(t));return any?toks.some(hit):toks.every(hit);}).slice(0,40);   // 40 = this mock's result limit
+  if(!all.length){none.hidden=false;return;} more();},800);});
+window.addMail=(subject)=>{mail.unshift({id:1000+mail.length,f:'New Sender',s:subject,p:'Fresh budget numbers',d:new Date(now.getTime()+36e5*(mail.length-299))});};
+document.getElementById('list').addEventListener('scroll',e=>{const l=e.target;if(l.scrollTop+l.clientHeight>=l.scrollHeight-50)setTimeout(more,300);});
+</script></body></html>

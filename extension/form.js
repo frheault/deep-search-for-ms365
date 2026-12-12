@@ -1,0 +1,373 @@
+// Advanced search form and the search-syntax help popover, shared by the toolbar popup,
+// the report page and the panel inside Outlook. Styled with the Fluent tokens from theme.js.
+//   DeepSearchForm.mount(container, { onSubmit(queryText), submitLabel })
+//   DeepSearchForm.helpButton()  -> element with a "?" button and a hover/focus popover
+(function (root) {
+  "use strict";
+
+  const CSS = `
+  .dsf, .dsh { font-family: var(--ds-font); font-size: 14px; line-height: 20px; color: var(--ds-fg1); }
+  .dsf-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; }
+  .dsf-head h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+  .dsf-grid { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 8px 10px; align-items: center; }
+  .dsf-grid > label { color: var(--ds-fg2); font-size: 12px; line-height: 16px; white-space: nowrap; }
+  .dsf-op { color: var(--ds-fg3); font-size: 11px; font-weight: 400; }
+  @media (max-width: 380px) {
+    .dsf-grid { grid-template-columns: 1fr; gap: 4px 0; }
+    .dsf-grid > label { white-space: normal; }
+    .dsf-checks { grid-column: 1; }
+  }
+  .dsf input[type=text], .dsf input[type=date], .dsf select {
+    font: inherit; font-size: 14px; height: 32px; padding: 0 10px; box-sizing: border-box; width: 100%; min-width: 0;
+    background: var(--ds-bg1); color: var(--ds-fg1); border: 1px solid var(--ds-stroke1);
+    border-bottom-color: var(--ds-stroke-accessible); border-radius: var(--ds-radius); }
+  .dsf input::placeholder { color: var(--ds-fg3); }
+  .dsf input:hover, .dsf select:hover { border-color: var(--ds-stroke1); border-bottom-color: var(--ds-fg2); }
+  .dsf input:focus, .dsf select:focus { outline: none; border-bottom: 2px solid var(--ds-brand-fg); padding-bottom: 0; }
+  .dsf-dates { display: flex; gap: 8px; }
+  .dsf-checks { display: flex; flex-wrap: wrap; gap: 4px 16px; grid-column: 2; }
+  .dsf-checks label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; color: var(--ds-fg1); cursor: pointer; }
+  .dsf input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--ds-brand); }
+  .dsf-more { margin-top: 10px; }
+  .dsf-more summary { cursor: pointer; font-size: 12px; line-height: 16px; color: var(--ds-brand-fg); width: max-content; }
+  .dsf-more summary:hover { text-decoration: underline; }
+  .dsf-more .dsf-grid { margin-top: 8px; }
+  .dsf-history { display: flex; gap: 8px; align-items: center; margin-top: 10px; cursor: pointer; font-size: 14px; }
+  .dsf-history small { color: var(--ds-fg3); font-size: 12px; }
+  .dsf-recent { margin-top: 10px; border: 1px solid var(--ds-stroke2); border-radius: var(--ds-radius); background: var(--ds-bg2); padding: 6px 8px; }
+  .dsf-recent[hidden] { display: none; }
+  .dsf-recent-title { font-size: 11px; line-height: 16px; color: var(--ds-fg3); font-weight: 600; margin: 0 0 4px; display: flex; justify-content: space-between; }
+  .dsf-recent ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 128px; overflow-y: auto; }
+  .dsf-recent li { display: flex; align-items: center; gap: 4px; border-radius: var(--ds-radius); }
+  .dsf-recent li:hover { background: var(--ds-bg-hover); }
+  .dsf-recent-fill { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 0;
+    background: transparent; color: var(--ds-fg1); font: 12px/16px var(--ds-mono); text-align: left; cursor: pointer; border-radius: var(--ds-radius); }
+  .dsf-recent-fill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dsf-recent-run { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: var(--ds-radius); background: transparent; color: var(--ds-brand-fg); cursor: pointer; }
+  .dsf-recent-run:hover { background: var(--ds-brand-tint); }
+  .dsf-recent-run .ic { width: 14px; height: 14px; }
+  .dsf-recent-meta { color: var(--ds-fg3); font: 11px/14px var(--ds-font); flex: none; }
+  .dsf-date-note { grid-column: 2; font-size: 11px; color: var(--ds-fg3); margin-top: -4px; }
+  .dsf-preview { margin-top: 12px; padding: 8px 10px; border-radius: var(--ds-radius); background: var(--ds-bg3);
+    color: var(--ds-fg2); font: 12px/16px var(--ds-mono); word-break: break-word; min-height: 16px;
+    border: 1px solid var(--ds-stroke2); }
+  .dsf-preview:empty::before { content: "Your search will appear here"; color: var(--ds-fg3); font-family: var(--ds-font); }
+  .dsf-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  .ds-btn { font: 600 14px/20px var(--ds-font); height: 32px; padding: 0 12px; min-width: 64px; border-radius: var(--ds-radius);
+    cursor: pointer; border: 1px solid var(--ds-stroke1); background: var(--ds-bg1); color: var(--ds-fg1);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .ds-btn:hover { background: var(--ds-bg-hover); }
+  .ds-btn:active { background: var(--ds-bg-pressed); }
+  .ds-btn.primary { background: var(--ds-brand); border-color: transparent; color: var(--ds-on-brand); }
+  .ds-btn.primary:hover { background: var(--ds-brand-hover); }
+  .ds-btn.primary:active { background: var(--ds-brand-pressed); }
+  .ds-btn:focus-visible, .dsh-btn:focus-visible { outline: 2px solid var(--ds-fg1); outline-offset: 1px; }
+  .ic { width: 20px; height: 20px; flex: none; }
+  /* help */
+  .dsh { position: relative; display: inline-flex; }
+  .dsh-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px; border: 0;
+    background: transparent; color: var(--ds-brand-fg); font: 400 12px/16px var(--ds-font); border-radius: var(--ds-radius);
+    cursor: help; }
+  .dsh-btn:hover { background: var(--ds-bg-hover); }
+  .dsh-btn .ic { width: 16px; height: 16px; }
+  .dsh-pop { position: fixed; z-index: 2147483001; width: 340px; max-width: calc(100vw - 16px); overflow: auto; box-sizing: border-box;
+    background: var(--ds-bg1); color: var(--ds-fg1); border-radius: var(--ds-radius-l); box-shadow: var(--ds-shadow16);
+    border: 1px solid var(--ds-stroke2); padding: 12px 14px; font-size: 12px; line-height: 16px; text-align: left; }
+  .dsh-pop[hidden] { display: none; }
+  .dsh-pop h3 { margin: 0 0 8px; font-size: 14px; line-height: 20px; font-weight: 600; }
+  .dsh-pop h4 { margin: 10px 0 4px; font-size: 12px; font-weight: 600; color: var(--ds-fg2); }
+  .dsh-pop table { border-collapse: collapse; width: 100%; }
+  .dsh-pop td { padding: 3px 0; vertical-align: top; color: var(--ds-fg2); }
+  .dsh-pop td:first-child { width: 46%; padding-right: 8px; white-space: nowrap; }
+  .dsh-pop code { font: 12px/16px var(--ds-mono); background: var(--ds-bg3); color: var(--ds-fg1);
+    padding: 1px 4px; border-radius: 2px; border: 1px solid var(--ds-stroke2); }
+  .dsh-pop p { margin: 8px 0 0; color: var(--ds-fg3); }`;
+
+  const HELP_HTML = `
+    <h3>Search tips</h3>
+    <table>
+      <tr><td><code>budget report</code></td><td>Both words, in any form (reports, reporting)</td></tr>
+      <tr><td><code>+budget</code></td><td>Must appear</td></tr>
+      <tr><td><code>-draft</code></td><td>Leave out emails with this word</td></tr>
+      <tr><td><code>q3 OR q4</code></td><td>Either word (capitals; <code>AND</code> works too)</td></tr>
+      <tr><td><code>(q3 OR q4) budget</code></td><td>Group with parentheses</td></tr>
+      <tr><td><code>"annual review"</code></td><td>Exact phrase, no variants</td></tr>
+      <tr><td><code>budg*</code></td><td>Starts with</td></tr>
+    </table>
+    <h4>Where and when</h4>
+    <table>
+      <tr><td><code>subject:invoice</code></td><td>Only in the subject (also <code>body:</code>)</td></tr>
+      <tr><td><code>from:marie</code> <code>to:bob</code></td><td>Sender or recipient</td></tr>
+      <tr><td><code>received:"last week"</code></td><td>today, yesterday, this/last week, month, year</td></tr>
+      <tr><td><code>received&gt;=2026-01-01</code></td><td>On or after a date (<code>&lt;=</code> before)</td></tr>
+      <tr><td><code>hasattachments:yes</code></td><td>Also <code>isread:no</code>, <code>isflagged:yes</code></td></tr>
+    </table>
+    <h4>From and To fields</h4>
+    <table>
+      <tr><td><code>alice, bob</code></td><td>Either person</td></tr>
+      <tr><td><code>alice AND bob</code></td><td>Both (for To: sent to both)</td></tr>
+      <tr><td><code>-noreply</code></td><td>Not this person</td></tr>
+    </table>
+    <h4>Codes, numbers and parts of words</h4>
+    <table>
+      <tr><td><code>INV-2024-0457</code></td><td>Codes are also searched as their pieces</td></tr>
+      <tr><td><code>*w65</code></td><td>Text inside a word: kept only if it appears (filtered on the results page)</td></tr>
+      <tr><td><code>cc:alice</code> <code>category:Finance</code></td><td>Also <code>importance:high</code>, <code>attachment:report.xlsx</code></td></tr>
+    </table>
+    <p>Typos are forgiven: misspelled words are matched to the closest common word.
+      Tick <b>Include older mail</b> when results seem to stop at recent months.</p>`;
+
+  function el(tag, attrs, kids) {
+    const e = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => {
+      if (k === "text") e.textContent = v; else if (k === "html") e.innerHTML = v; else e.setAttribute(k, v);
+    });
+    (kids || []).forEach((k) => e.appendChild(k));
+    return e;
+  }
+  function ensureStyle(node) {
+    const rootNode = node.getRootNode();
+    const host = rootNode instanceof ShadowRoot ? rootNode : document.head;
+    if (!host.querySelector("style[data-dsf]")) {
+      const st = el("style", { "data-dsf": "1" });
+      st.textContent = CSS;
+      host.appendChild(st);
+    }
+  }
+  const icon = (name) => (root.DSIcons && root.DSIcons[name]) || "";
+  let uid = 0;
+
+  // "?" button; the popover opens on hover or keyboard focus, and stays open on click.
+  function helpButton(label) {
+    const id = "dsh-pop-" + ++uid;
+    const wrap = el("span", { class: "dsh" });
+    const btn = el("button", { type: "button", class: "dsh-btn", "aria-expanded": "false", "aria-controls": id,
+      html: icon("help16") + "<span>" + (label || "Search tips") + "</span>" });
+    const pop = el("div", { class: "dsh-pop", id, role: "dialog", "aria-label": "Search tips", hidden: "", html: HELP_HTML });
+    wrap.append(btn, pop);
+    let pinned = false, hideTimer = null;
+    // Fixed to the viewport so it is never clipped by a small popup or a scrolling panel.
+    const place = () => {
+      const r = btn.getBoundingClientRect();
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const w = Math.min(340, vw - 16);
+      pop.style.position = "fixed";
+      pop.style.width = w + "px";
+      pop.style.left = Math.round(Math.max(8, Math.min(r.right - w, vw - w - 8))) + "px";
+      pop.style.right = "auto";
+      const below = vh - r.bottom - 12;
+      if (below >= 240 || below >= r.top) {
+        pop.style.top = Math.round(r.bottom + 4) + "px"; pop.style.bottom = "auto"; pop.style.maxHeight = below + "px";
+      } else {
+        pop.style.top = "auto"; pop.style.bottom = Math.round(vh - r.top + 4) + "px"; pop.style.maxHeight = (r.top - 12) + "px";
+      }
+    };
+    const show = () => { clearTimeout(hideTimer); place(); pop.hidden = false; btn.setAttribute("aria-expanded", "true"); };
+    const hide = () => { if (pinned) return; hideTimer = setTimeout(() => { pop.hidden = true; btn.setAttribute("aria-expanded", "false"); }, 150); };
+    btn.addEventListener("mouseenter", show);
+    btn.addEventListener("mouseleave", hide);
+    pop.addEventListener("mouseenter", show);
+    pop.addEventListener("mouseleave", hide);
+    btn.addEventListener("focus", show);
+    btn.addEventListener("blur", hide);
+    btn.addEventListener("click", (e) => { e.preventDefault(); pinned = !pinned; pinned ? show() : (pop.hidden = true, btn.setAttribute("aria-expanded", "false")); });
+    wrap.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !pop.hidden) { e.stopPropagation(); pinned = false; pop.hidden = true; btn.setAttribute("aria-expanded", "false"); btn.focus(); }
+    });
+    queueMicrotask(() => ensureStyle(wrap));
+    return wrap;
+  }
+
+  const FIELDS = [
+    ["must", "Must have", "(AND)", "budget contract"],
+    ["any", "Any of", "(OR)", "q3 q4"],
+    ["phrase", "Exact phrase", '("")', "annual review"],
+    ["exclude", "Exclude", "", "draft newsletter"],
+    ["from", "From", "", "alice, bob = either · -name = not"],
+    ["to", "To", "", "alice AND bob = both"]
+  ];
+
+  function mount(container, opts) {
+    opts = opts || {};
+    const form = el("form", { class: "dsf", autocomplete: "off" });
+    const head = el("div", { class: "dsf-head" },
+      [opts.title === false ? el("span") : el("h2", { text: opts.title || "Advanced search" }), helpButton()]);
+    const grid = el("div", { class: "dsf-grid" });
+    const inputs = {};
+    FIELDS.forEach(([name, label, op, ph]) => {
+      const id = "dsf-" + name + "-" + ++uid;
+      inputs[name] = el("input", { type: "text", id, placeholder: ph });
+      const lbl = el("label", { for: id });
+      lbl.append(document.createTextNode(label + (op ? " " : "")));
+      if (op) lbl.append(el("span", { class: "dsf-op", text: op }));
+      grid.append(lbl, inputs[name]);
+    });
+    const selectRow = (targetGrid, name, label, options) => {
+      const id = "dsf-" + name + "-" + ++uid;
+      inputs[name] = el("select", { id });
+      options.forEach(([v, t]) => inputs[name].appendChild(el("option", { value: v, text: t })));
+      targetGrid.append(el("label", { for: id, text: label }), inputs[name]);
+    };
+    selectRow(grid, "folder", "Folders", root.DeepSearch.FOLDER_SCOPES || [
+      ["all", "All folders"], ["inbox", "Inbox only"], ["deleted_archived", "Deleted / Archived"], ["user", "User-created folders"]
+    ]);
+    selectRow(grid, "date", "Date", [["", "Any time"], ["today", "Today"], ["yesterday", "Yesterday"], ["this week", "This week"],
+      ["last week", "Last week"], ["this month", "This month"], ["last month", "Last month"], ["this year", "This year"],
+      ["custom", "Between dates…"]]);
+    inputs.after = el("input", { type: "date", "aria-label": "From date" });
+    inputs.before = el("input", { type: "date", "aria-label": "To date" });
+    const dates = el("div", { class: "dsf-dates" }, [inputs.after, inputs.before]);
+    const datesLabel = el("label", { text: "Between" });
+    const dateNote = el("div", { class: "dsf-date-note", text: "Start date is after end date; dates will be swapped automatically." });
+    dateNote.hidden = true;
+    grid.append(datesLabel, dates, dateNote);
+    const checks = el("div", { class: "dsf-checks" });
+    [["attachments", "Has attachment"], ["unread", "Unread"], ["flagged", "Flagged"], ["important", "Important"]].forEach(([n, t]) => {
+      inputs[n] = el("input", { type: "checkbox" });
+      checks.appendChild(el("label", {}, [inputs[n], document.createTextNode(t)]));
+    });
+    grid.append(el("span"), checks);
+
+    // Include older mail toggle sits above More options.
+    inputs.history = el("input", { type: "checkbox" });
+    const historyRow = el("label", { class: "dsf-history", title: "Searches one quarter at a time to get past Outlook's limit of about 1,000 results. Slower." },
+      [inputs.history, el("span", { html: "Include older mail <small>(searches each quarter separately, slower)</small>" })]);
+
+    // Less common fields, folded away (Look in is now inside More options).
+    const more = el("details", { class: "dsf-more" });
+    more.appendChild(el("summary", { text: "More options" }));
+    const moreGrid = el("div", { class: "dsf-grid" });
+    selectRow(moreGrid, "where", "Look in", [["all", "Anywhere"], ["subject", "Subject only"], ["body", "Body only"]]);
+    [["cc", "CC", "alice, bob"], ["category", "Category", "Finance, Red category"],
+     ["attachName", "Attachment name", "report.xlsx"]].forEach(([name, label, ph]) => {
+      const id = "dsf-" + name + "-" + ++uid;
+      inputs[name] = el("input", { type: "text", id, placeholder: ph });
+      moreGrid.append(el("label", { for: id, text: label }), inputs[name]);
+    });
+    more.appendChild(moreGrid);
+
+    // Live-filtered past search history strip.
+    const recentBox = el("div", { class: "dsf-recent", hidden: "" });
+    const recentTitle = el("div", { class: "dsf-recent-title" });
+    const recentList = el("ul");
+    recentBox.append(recentTitle, recentList);
+
+    const preview = el("div", { class: "dsf-preview", "aria-live": "polite", title: "The search that will run" });
+    const clear = el("button", { type: "button", class: "ds-btn", text: "Clear" });
+    const go = el("button", { type: "submit", class: "ds-btn primary", html: icon("search") + "<span>" + (opts.submitLabel || "Deep search") + "</span>" });
+    form.append(head, grid, historyRow, more, recentBox, preview, el("div", { class: "dsf-actions" }, [clear, go]));
+    container.appendChild(form);
+    ensureStyle(form);
+
+    let historyItems = [];
+    function loadHistory() {
+      if (typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.sendMessage) return;
+      try {
+        chrome.runtime.sendMessage({ type: "getHistory" }, (res) => {
+          if (chrome.runtime.lastError || !res) return;
+          historyItems = Array.isArray(res.history) ? res.history : [];
+          renderRecent();
+        });
+      } catch (e) { /* ignore */ }
+    }
+
+    function values() {
+      const v = {};
+      Object.entries(inputs).forEach(([k, e]) => (v[k] = e.type === "checkbox" ? e.checked : e.value));
+      return v;
+    }
+    function applyValues(entry) {
+      Object.values(inputs).forEach((e) => (e.type === "checkbox" ? (e.checked = false) : (e.value = "")));
+      inputs.where.value = "all";
+      inputs.folder.value = entry.folder || "all";
+      inputs.history.checked = !!entry.history;
+      if (entry.form && typeof entry.form === "object") {
+        Object.entries(entry.form).forEach(([k, val]) => {
+          if (!inputs[k]) return;
+          if (inputs[k].type === "checkbox") inputs[k].checked = !!val;
+          else inputs[k].value = val == null ? "" : String(val);
+        });
+        if (entry.form.where && entry.form.where !== "all" || entry.form.cc || entry.form.category || entry.form.attachName) {
+          more.open = true;
+        }
+      } else if (entry.q) {
+        inputs.must.value = entry.q;
+      }
+      update();
+      inputs.must.focus();
+    }
+    function filterTokens() {
+      const v = values();
+      const raw = [v.must, v.any, v.phrase, v.exclude, v.from, v.to, v.cc, v.category, v.attachName].join(" ").trim().toLowerCase();
+      return raw ? raw.split(/\s+/).filter(Boolean) : [];
+    }
+    function renderRecent() {
+      if (!historyItems.length) { recentBox.hidden = true; return; }
+      const toks = filterTokens();
+      const v = values();
+      const matches = historyItems.filter((item) => {
+        const hay = [item.q, item.folder, item.form ? Object.values(item.form).join(" ") : ""].join(" ").toLowerCase();
+        if (v.folder && v.folder !== "all" && item.folder && item.folder !== v.folder) return false;
+        return toks.every((t) => hay.includes(t));
+      }).slice(0, 5);
+      if (!matches.length) { recentBox.hidden = true; return; }
+      recentTitle.textContent = toks.length ? "Matching past searches" : "Recent searches (click to fill)";
+      recentList.innerHTML = "";
+      matches.forEach((item) => {
+        const li = el("li");
+        const fillBtn = el("button", { type: "button", class: "dsf-recent-fill", title: "Fill form with this search" });
+        fillBtn.append(el("span", { text: item.q }));
+        if (item.folder && item.folder !== "all") {
+          const fl = (root.DeepSearch.FOLDER_SCOPES || []).find(([k]) => k === item.folder);
+          if (fl) fillBtn.append(el("span", { class: "dsf-recent-meta", text: fl[1] }));
+        }
+        fillBtn.addEventListener("click", () => applyValues(item));
+        const runBtn = el("button", { type: "button", class: "dsf-recent-run", title: "Run this search now", "aria-label": "Run " + item.q, html: icon("search") });
+        runBtn.addEventListener("click", () => {
+          if (opts.onSubmit) opts.onSubmit(item.q, { history: !!item.history, folder: item.folder || "all", form: item.form || null });
+        });
+        li.append(fillBtn, runBtn);
+        recentList.append(li);
+      });
+      recentBox.hidden = false;
+    }
+
+    function update() {
+      const custom = inputs.date.value === "custom";
+      datesLabel.style.display = dates.style.display = custom ? "" : "none";
+      dateNote.hidden = !(custom && inputs.after.value && inputs.before.value && inputs.after.value > inputs.before.value);
+      preview.textContent = root.DeepSearch.formToQuery(values());
+      renderRecent();
+    }
+    form.addEventListener("input", update);
+    form.addEventListener("change", update);
+    clear.addEventListener("click", () => {
+      Object.values(inputs).forEach((e) => (e.type === "checkbox" ? (e.checked = false) : (e.value = "")));
+      more.open = false;
+      inputs.where.value = "all";
+      inputs.folder.value = "all";
+      update();
+      inputs.must.focus();
+    });
+    let submitting = false;
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (submitting) return;
+      const v = values();
+      const q = root.DeepSearch.formToQuery(v);
+      if (q && opts.onSubmit) {
+        submitting = true;
+        go.disabled = true;
+        setTimeout(() => { submitting = false; go.disabled = false; }, 600);
+        opts.onSubmit(q, { history: inputs.history.checked, folder: inputs.folder.value || "all", form: v });
+      }
+    });
+    form.addEventListener("keydown", (e) => e.stopPropagation()); // keep Outlook's shortcuts out
+    update();
+    loadHistory();
+    return { focus: () => inputs.must.focus(), values, reloadHistory: loadHistory };
+  }
+
+  root.DeepSearchForm = { mount, helpButton, CSS };
+})(typeof self !== "undefined" ? self : globalThis);

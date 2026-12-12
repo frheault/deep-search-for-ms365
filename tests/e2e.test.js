@@ -1,0 +1,207 @@
+// End-to-end tests: loads the extension in Chromium and runs it against tests/mock-outlook.html,
+// served in place of outlook.office.com. Run: npm run test:e2e   (needs Playwright's Chromium)
+// Takes about 8 minutes, because it waits for searches the way a person would.
+"use strict";
+const path = require("path");
+const fs = require("fs");
+const os = require("os");
+const assert = require("assert");
+const { chromium } = require("playwright");
+
+const EXT = path.resolve(process.env.EXT_DIR || path.join(__dirname, "..", "extension"));
+const MOCK = fs.readFileSync(path.join(__dirname, "mock-outlook.html"), "utf8");
+const SHOTS = process.env.SHOTS_DIR || path.join(os.tmpdir(), "deep-search-shots");
+fs.mkdirSync(SHOTS, { recursive: true });
+
+let passed = 0, failed = 0;
+async function test(name, fn) {
+  try { await fn(); passed++; console.log("  ok   " + name); }
+  catch (e) { failed++; console.log("  FAIL " + name + "\n       " + (e && e.message)); }
+}
+
+(async () => {
+  const chromeBin = process.env.CHROME_BIN || undefined;
+  const ctx = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(os.tmpdir(), "ds-profile-")), {
+    headless: false, viewport: { width: 1280, height: 800 },
+    executablePath: chromeBin,
+    args: ["--headless=new", `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`]
+  });
+  await ctx.route("https://outlook.office.com/**", (r) => r.fulfill({ contentType: "text/html", body: MOCK }));
+  const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent("serviceworker");
+  const extId = sw.url().split("/")[2];
+  await sw.evaluate(() => chrome.storage.sync.set({ historyYears: 3, maxResults: 150 }));
+  const errors = [];
+  const watch = (p, n) => { p.on("pageerror", (e) => errors.push(n + ": " + e.message)); p.on("console", (m) => { if (m.type() === "error") errors.push(n + ": " + m.text()); }); };
+
+  const ol = await ctx.newPage(); watch(ol, "outlook");
+  await ol.goto("https://outlook.office.com/mail/");
+  await ol.waitForSelector("#m365-deep-search-btn");
+  const olId = await sw.evaluate(async () => (await chrome.tabs.query({ url: "https://outlook.office.com/*" }))[0].id);
+
+  async function run(raw, history, opts) {
+    opts = opts || {};
+    const existing = ctx.pages().find((x) => x.url().includes("report.html"));
+    const p = opts.reusePage ? Promise.resolve(opts.reusePage) : ctx.waitForEvent("page", { predicate: (x) => x.url().includes("report.html"), timeout: 15000 });
+    const t0 = Date.now();
+    await sw.evaluate(([r, h, x, f, fo]) => startJob({ raw: r, sourceTabId: x, history: h, force: f, folder: fo }), [raw, !!history, olId, !!opts.force, opts.folder || "all"]);
+    const rp = await p;
+    if (!opts.reusePage) watch(rp, "report");
+    await rp.setViewportSize({ width: 1280, height: 800 });
+    const first = await rp.waitForSelector("#results:not([hidden]), #error:not([hidden])", { timeout: 60000 }).then(() => Date.now() - t0);
+    if (await rp.isVisible("#results")) {
+      await rp.waitForFunction(() => document.getElementById("dock").classList.contains("finished"), null, { timeout: 400000 });
+      await rp.waitForTimeout(300);
+    }
+    const foundBy = await rp.$$eval("#tbody tr td.pass-col", (t) => t.reduce((m, x) => { m[x.textContent] = (m[x.textContent] || 0) + 1; return m; }, {}));
+    return { rp, first, total: Date.now() - t0, foundBy, summary: (await rp.textContent("#summary")) || "", qc: (await rp.textContent("#qcStats")) || "" };
+  }
+  const n = (summary) => Number((summary.match(/^(\d+)/) || [])[1] || 0);
+
+  console.log("search");
+  let r = await run("budget");
+  await test("finds results and shows the table within ~6 s", () => { assert.ok(n(r.summary) >= 40, r.summary); assert.ok(r.first < 7000, r.first); });
+  await test("collects past the first page of results", () => assert.ok(r.foundBy.Exact >= 40, JSON.stringify(r.foundBy)));
+  await test("low-contrast bottom quality-control footer is populated", () => {
+    assert.ok(/^\d+ results? found over \d+ search(es)? covering \d+ emails? \(\d+ were cached\) in \d+\.\d+ seconds$/.test(r.qc), r.qc);
+  });
+  await r.rp.screenshot({ path: path.join(SHOTS, "1-results-light.png") });
+
+  // Deduplication: submitting identical search focuses existing tab without opening a duplicate.
+  const pagesBefore = ctx.pages().length;
+  await sw.evaluate(([r, x]) => startJob({ raw: r, sourceTabId: x, history: false }), ["budget", olId]);
+  await ol.waitForTimeout(400);
+  await test("identical search reuses existing results tab instead of opening duplicate", () => {
+    assert.strictEqual(ctx.pages().length, pagesBefore);
+  });
+
+  // Folder filter client-side on results page
+  await r.rp.selectOption("#folderFilter", "inbox");
+  const inboxCount = await r.rp.$$eval("#tbody tr", (t) => t.length);
+  await r.rp.selectOption("#folderFilter", "user");
+  const userCount = await r.rp.$$eval("#tbody tr", (t) => t.length);
+  await r.rp.selectOption("#folderFilter", "all");
+  const allCount = await r.rp.$$eval("#tbody tr", (t) => t.length);
+  await test("folder filter scopes results to inbox and user-created folders", () => {
+    assert.ok(inboxCount > 0 && inboxCount < allCount, `inbox=${inboxCount} all=${allCount}`);
+    assert.ok(userCount > 0 && userCount < allCount, `user=${userCount} all=${allCount}`);
+  });
+
+  // Dark theme screenshot
+  await sw.evaluate(() => chrome.storage.sync.set({ theme: "dark" }));
+  await r.rp.waitForTimeout(300);
+  await r.rp.screenshot({ path: path.join(SHOTS, "4-results-dark.png") });
+  await sw.evaluate(() => chrome.storage.sync.set({ theme: "light" }));
+  await r.rp.waitForTimeout(200);
+  await r.rp.close();
+
+  r = await run("budget", true);
+  await test("older mail gets past the per-search limit", () => { assert.ok(r.foundBy["Older mail"] > 0, JSON.stringify(r.foundBy)); assert.ok(n(r.summary) > 80, r.summary); });
+  await r.rp.click("th[data-sort=date] button");
+  const ts = await r.rp.$$eval("#tbody td.date", (t) => t.map((x) => Number(x.dataset.ts) || Date.parse(x.title)));
+  await test("sorting by date uses real dates", () => assert.ok(ts.length > 0 && ts.every((v, i) => !Number.isNaN(v) && (i === 0 || v <= ts[i - 1]))));
+
+  r = await run("+budget category:Finance");
+  await test("syntax Outlook ignores is retried as plain words, and flagged", async () => {
+    assert.ok(/retried as plain words/.test(await r.rp.textContent("#dym")));
+    assert.ok(r.foundBy["Plain words"] > 0, JSON.stringify(r.foundBy));
+  });
+
+  r = await run("INV-2024-0457");
+  await test("codes are found", async () => assert.ok(/<b>INV-2024-0457<\/b>/.test(await r.rp.$eval("#tbody tr .subj", (e) => e.innerHTML))));
+  r = await run("*w65 order");
+  await test("text inside words filters the results", async () => {
+    assert.ok(/without .w65. hidden/.test(r.summary), r.summary);
+    assert.ok(/k-part/.test(await r.rp.$eval("#tbody tr .subj", (e) => e.innerHTML)));
+  });
+  r = await run("*w65");
+  await test("inside-word text alone explains itself", async () => assert.ok(/inside words/.test(await r.rp.textContent("#errorText"))));
+
+  console.log("repeat-search cache");
+  r = await run("budget review");
+  const baseline = n(r.summary);
+  await r.rp.close();
+  r = await run("budget review");
+  await test("a repeat shows earlier results at once", () => assert.ok(r.first < 1500, r.first));
+  await test("a repeat finds the same emails, none new or gone", () => {
+    assert.strictEqual(n(r.summary), baseline, r.summary);
+    assert.ok(!/new|no longer/.test(r.summary), r.summary);
+  });
+  await r.rp.close();
+  await ol.evaluate(() => window.addMail("Budget review: new arrival"));
+  r = await run("budget review");
+  await test("a new email is marked New", async () => {
+    const news = await r.rp.$$eval("tr:has(.badge.new) .subj", (e) => e.map((x) => x.textContent));
+    assert.strictEqual(news.length, 1, JSON.stringify(news));
+    assert.ok(/new arrival/.test(news[0]));
+  });
+  await r.rp.close();
+  await sw.evaluate(async () => { const all = await chrome.storage.session.get(null); await chrome.storage.session.remove(Object.keys(all).filter((k) => k.startsWith("r:"))); });
+  await ol.evaluate(() => window.addMail("Budget review: second arrival"));
+  r = await run("budget review");
+  await test("after a restart, new mail is still detected from hashes", async () => {
+    const news = await r.rp.$$eval("tr:has(.badge.new) .subj", (e) => e.map((x) => x.textContent));
+    assert.deepStrictEqual(news.map((x) => /second arrival/.test(x)), [true]);
+  });
+  const disk = await sw.evaluate(async () => JSON.stringify(await chrome.storage.local.get(null)));
+  await test("no email or search text on disk", () => {
+    for (const w of ["budget", "review", "Marie", "Finance", "arrival", "\"C1"]) assert.ok(!disk.toLowerCase().includes(w.toLowerCase()), "found " + w);
+  });
+
+  console.log("results page");
+  await r.rp.click("#termChips .term-chip:nth-child(1)");
+  await test("switching a term off greys emails that only matched it", async () => assert.ok((await r.rp.$$eval("tr.grey", (t) => t.length)) > 0));
+  await r.rp.selectOption("#sortBy", "occ:-1");
+  const occ = await r.rp.$$eval("#tbody td.occ", (t) => t.map((x) => +x.textContent));
+  await test("sort by most word hits", () => assert.ok(occ.every((v, i) => i === 0 || v <= occ[i - 1])));
+  const key = await r.rp.$$eval("#tbody tr", (t) => t[t.length - 1].dataset.key);
+  await r.rp.click(`#tbody tr[data-key="${key}"]`);
+  await test("selecting a row opens it in Outlook", async () =>
+    assert.ok(await ol.waitForFunction(() => document.getElementById("reading").textContent.startsWith("OPENED"), null, { timeout: 30000 })));
+
+  console.log("popup");
+  await r.rp.click("#save");
+  await r.rp.waitForTimeout(300);
+  const diskAfterSave = await sw.evaluate(async () => JSON.stringify(await chrome.storage.local.get(null)));
+  await test("no plaintext email, history, or saved search text on disk", () => {
+    for (const w of ["budget", "review", "Marie", "Finance", "arrival", "\"C1"]) {
+      assert.ok(!diskAfterSave.toLowerCase().includes(w.toLowerCase()), "found " + w);
+    }
+  });
+  const ol2 = await ctx.newPage(); await ol2.goto("https://outlook.office.com/mail/shared.finance@acme.com/inbox");
+  const pop = await ctx.newPage(); watch(pop, "popup"); await pop.setViewportSize({ width: 440, height: 700 });
+  await pop.goto(`chrome-extension://${extId}/popup.html`); await pop.waitForTimeout(500);
+  await test("mailbox picker lists the shared mailbox", async () =>
+    assert.ok((await pop.$$eval("#mailbox option", (o) => o.map((x) => x.textContent))).some((t) => /shared\.finance@acme\.com/.test(t))));
+  await test("form has (AND), (OR), (\"\") labels and live-filtered history", async () => {
+    const html = await pop.innerHTML("#adv");
+    assert.ok(html.includes("(AND)") && html.includes("(OR)") && html.includes('("")'), "missing operator hints");
+    await pop.fill('#adv input[placeholder="budget contract"]', "review");
+    await pop.waitForTimeout(200);
+    const items = await pop.$$eval("#adv .dsf-recent-fill", (els) => els.map((e) => e.textContent));
+    assert.ok(items.some((t) => /budget review/i.test(t)), JSON.stringify(items));
+  });
+  await pop.click("#tab-saved"); await pop.waitForTimeout(300);
+  await test("saved and recent searches", async () => {
+    assert.deepStrictEqual(await pop.$$eval("#savedList .q-text", (e) => e.map((x) => x.textContent)), ["budget review"]);
+    assert.ok((await pop.$$eval("#recentList .q-text", (e) => e.length)) > 0);
+  });
+
+  // Capture Outlook advanced-search panel and search tips screenshots
+  await ol.setViewportSize({ width: 1280, height: 800 });
+  await ol.bringToFront();
+  await ol.click("#m365-deep-search-menu");
+  await ol.waitForTimeout(300);
+  await ol.screenshot({ path: path.join(SHOTS, "3-advanced-search-in-outlook.png") });
+  await ol.evaluate(() => {
+    const sh = document.getElementById("m365-deep-search-panel").shadowRoot;
+    sh.querySelector(".dsh-btn").click();
+  });
+  await ol.waitForTimeout(250);
+  await ol.screenshot({ path: path.join(SHOTS, "5-search-tips.png") });
+
+  await test("no page errors", () => assert.deepStrictEqual(errors, []));
+
+  await ctx.close();
+  console.log("\n" + passed + " passed, " + failed + " failed   (screenshots in " + SHOTS + ")");
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="ui.css">
+</head>
+<body class="popup">
+  <header class="pop-head">
+    <img src="icons/icon32.png" alt="" width="20" height="20">
+    <span class="pop-title">Deep Search</span>
+    <button type="button" class="icon-btn" id="opts" title="Settings" aria-label="Settings"></button>
+  </header>
+
+  <div class="mailbox" id="mailboxRow" hidden>
+    <label for="mailbox">Mailbox</label>
+    <select id="mailbox" title="Which open Outlook tab to search. Open a shared mailbox in its own tab to search it."></select>
+  </div>
+
+  <div class="tabs" role="tablist" aria-label="Search mode">
+    <button type="button" role="tab" id="tab-adv" aria-selected="true" aria-controls="adv">Advanced</button>
+    <button type="button" role="tab" id="tab-quick" aria-selected="false" aria-controls="f">Quick</button>
+    <button type="button" role="tab" id="tab-saved" aria-selected="false" aria-controls="saved">Saved</button>
+  </div>
+
+  <div id="adv" role="tabpanel" aria-labelledby="tab-adv" class="panel"></div>
+
+  <form id="f" role="tabpanel" aria-labelledby="tab-quick" class="panel" hidden>
+    <div class="label-row">
+      <label for="q">Search</label>
+      <span id="helpSlot"></span>
+    </div>
+    <div class="row">
+      <input id="q" type="text" autocomplete="off" spellcheck="false"
+             placeholder='+budget (q3 OR q4) -draft from:marie'>
+      <button type="submit" class="ds-btn primary" id="go"></button>
+    </div>
+    <div class="quick-opts">
+      <label class="inline-check"><input type="checkbox" id="qHistory"> Include older mail <small>(slower)</small></label>
+      <select id="qFolder" aria-label="Folders">
+        <option value="all">All folders</option>
+        <option value="inbox">Inbox only</option>
+        <option value="deleted_archived">Deleted / Archived</option>
+        <option value="user">User-created folders</option>
+      </select>
+    </div>
+    <div id="qRecentWrap" class="q-recent" hidden>
+      <div class="list-title" id="qRecentTitle">Recent searches</div>
+      <ul class="qlist" id="qRecentList"></ul>
+    </div>
+    <pre id="explain" class="explain"></pre>
+    <details>
+      <summary>Search that will run</summary>
+      <code id="preview">&mdash;</code>
+    </details>
+  </form>
+
+  <section id="saved" role="tabpanel" aria-labelledby="tab-saved" class="panel" hidden>
+    <h3 class="list-title">Saved searches</h3>
+    <ul class="qlist" id="savedList"></ul>
+    <p class="empty-note" id="savedEmpty">Save a search from the results page with <b>Save search</b>, or pin a recent one below.</p>
+    <h3 class="list-title">Recent</h3>
+    <ul class="qlist" id="recentList"></ul>
+    <p class="empty-note" id="recentEmpty">Your recent searches will appear here.</p>
+  </section>
+
+  <footer class="pop-foot">
+    <span>Results open in a new tab. Click a row to open the email in Outlook.</span>
+    <span id="where"></span>
+  </footer>
+<script src="icons.js"></script>
+<script src="theme.js"></script>
+<script src="query.js"></script>
+<script src="form.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

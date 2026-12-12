@@ -1,0 +1,47 @@
+# Store Listing (Chrome Web Store / Edge Add-ons)
+
+**Name:** Deep Search for Outlook
+**Category:** Productivity
+**Language:** English (supports English and French search terms)
+
+## Short description (max 132 characters)
+Typo-tolerant, multi-pass search for Outlook on the web with folder filtering, ranked results, and local encrypted history.
+
+## Detailed description
+Outlook on the web requires exact word prefixes, prioritizes "Top results" over date order, and caps search results near 1,000 emails. Deep Search for Outlook runs paced, multi-pass searches in your open Outlook tab and compiles ranked results in a dedicated tab.
+
+Search features:
+- Advanced form with Must have (AND), Any of (OR), Exact phrase (""), Exclude, From, To, Folders, Date range, attachment/status filters, Include older mail (quarter-by-quarter), and More options (Look in, CC, Category, Attachment name).
+- Folder scope filtering: All folders, Inbox only, Deleted / Archived, or User-created folders.
+- Spelling suggestions (~50,000 English and French words), plural/singular forms, root prefixes, custom synonyms, code splitting (INV-2024-0457), and substring filtering (*w65).
+- Live-filtered past search history sorted by most recently used.
+- Tab deduplication: repeating an open search focuses the existing results tab.
+- Visual indicators: active-search banner with a Stop button and temporary magnifying glass favicon on the Outlook tab while collecting results.
+
+Results page:
+- Ranked table with highlighted matches, word hit counts, and pass labels.
+- Sort by score, date, hits, sender, subject, or pass; toggle search terms on/off; fuzzy filter; export to CSV; click any row to open the email in Outlook.
+- Bottom summary showing results count, searches run, emails covered, cached count, and elapsed time.
+
+Privacy and local storage:
+- Runs entirely in your browser with no external servers, accounts, or analytics.
+- Email text is kept in memory only (chrome.storage.session) and cleared when Chrome closes.
+- Disk storage holds only HMAC-SHA-256 repeat-search hashes and AES-GCM encrypted search history/saved queries, with configurable retention (7/30/90 days) and one-click erase in Settings.
+
+Works with Microsoft 365 work/school accounts, shared mailboxes, and Outlook.com. Light and dark themes.
+
+Not affiliated with or endorsed by Microsoft. Outlook and Microsoft 365 are trademarks of Microsoft Corporation.
+
+## Single purpose
+Runs expanded searches in the user's Outlook on the web tab and displays combined, scored results in a dedicated results tab.
+
+## Permission justifications
+- **Host permissions (`outlook.office.com`, `outlook.office365.com`, `outlook.cloud.microsoft`, `outlook.live.com`)**: inject search controls and run user-initiated searches in the user's Outlook tab.
+- **`tabs`**: locate the Outlook tab, open or focus the results tab, and focus Outlook when opening a selected email.
+- **`storage`**: store user settings, encrypted search history/saved queries, hashed repeat-search index, and in-memory session results.
+- **`contextMenus`**: provide "Deep search Outlook" on selected text.
+
+## Data usage
+- Collects: Website content (sender, subject, date, preview snippet, and folder label from Outlook's result list), processed locally only.
+- Not sold, not transferred to third parties, not used for advertising or creditworthiness.
+- No remote code.

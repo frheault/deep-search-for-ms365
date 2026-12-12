@@ -1,0 +1,843 @@
+// Shared query builder. Loaded by the background worker (importScripts),
+// the popup, the options page and the Outlook content script.
+//
+// Syntax (Omnisearch-like):
+//   budget report        both words (any form: report, reports, reporting...)
+//   +budget report       budget MUST be there, report is optional (ranks higher)
+//   budget OR forecast   either word;   AND is also accepted
+//   (a OR b) AND c       parentheses group
+//   -draft  NOT draft    exclude
+//   "annual review"      exact phrase (no variants)
+//   report*              prefix, typed by hand
+//   from:marie  subject:invoice  received:last week  hasattachments:yes
+(function (root) {
+  "use strict";
+
+  const DEFAULTS = {
+    targets: { outlook: true, m365: false, sharepoint: false },
+    maxResults: 150,
+    historyYears: 3,          // "Include older mail": how far back, searched one quarter at a time
+    cache: true,              // remember searches (hashes on disk, text in memory only)
+    cacheDays: 30,            // days to retain hashed cache and encrypted search history
+    theme: "system",          // system | light | dark
+    loadingMessages: "tips",  // tips | playful | off
+    sharepointHost: "",
+    outlookHost: "outlook.office.com",
+    m365Host: "m365.cloud.microsoft",
+    wordForms: true,       // plural / singular (English and French)
+    stemming: true,        // meeting -> meet* (prefix match on the stem)
+    includeSynonyms: true,
+    typos: 8,              // likely misspellings to try per word in the typo pass (0 = off)
+    relax: true,           // last pass: any of your words instead of all
+    synonyms: "invoice, bill, receipt\nmeeting, call, sync\ncontract, agreement\nreport, summary\nbudget, forecast"
+  };
+
+  const STOPWORDS = new Set(
+    ("a an and are as at be by for from has have i in is it of on or the to was " +
+     "were with this that le la les de des du un une et ou en pour dans sur au aux")
+      .split(" ")
+  );
+
+  const FIELDS = "from|to|cc|bcc|subject|body|attachment|attachments|hasattachments|received|sent|" +
+    "category|participants|kind|filename|filetype|author|title|path|importance|isread|isflagged|hasattachment";
+  const FIELD_RE = new RegExp("^(" + FIELDS + "):", "i");
+  // Fields whose value is text, so word forms make sense.
+  const TEXT_FIELD_RE = /^(subject|body|attachment|attachments|filename|title)$/i;
+
+  // ---------- word forms ----------
+
+  const IRREGULAR = {
+    person: "people", child: "children", man: "men", woman: "women", mouse: "mice",
+    analysis: "analyses", criterion: "criteria", datum: "data", index: "indices",
+    thesis: "theses", appendix: "appendices", oeil: "yeux", travail: "travaux"
+  };
+  const IRREGULAR_REV = Object.fromEntries(Object.entries(IRREGULAR).map(([a, b]) => [b, a]));
+
+  function wordForms(w) {
+    const lw = w.toLowerCase();
+    const out = new Set([lw]);
+    if (IRREGULAR[lw]) out.add(IRREGULAR[lw]);
+    if (IRREGULAR_REV[lw]) out.add(IRREGULAR_REV[lw]);
+    if (lw.length < 3 || /\d/.test(lw)) return [...out];
+
+    // plural -> singular
+    if (/[^aeiou]ies$/.test(lw)) out.add(lw.slice(0, -3) + "y");          // policies -> policy
+    else if (/(ss|x|z|ch|sh)es$/.test(lw)) out.add(lw.slice(0, -2));      // boxes -> box
+    else if (/eaux$/.test(lw)) out.add(lw.slice(0, -1));                  // bureaux -> bureau
+    else if (/aux$/.test(lw) && lw.length > 4) out.add(lw.slice(0, -3) + "al"); // journaux -> journal
+    else if (/s$/.test(lw) && !/(ss|is|us)$/.test(lw)) out.add(lw.slice(0, -1)); // reports -> report
+
+    // singular -> plural
+    if (!/s$|x$/.test(lw) && !IRREGULAR_REV[lw] && !/(ed|ing|ly|ée|é)$/.test(lw)) {
+      if (/[^aeiou]y$/.test(lw)) out.add(lw.slice(0, -1) + "ies");
+      else if (/(s|x|z|ch|sh)$/.test(lw)) out.add(lw + "es");
+      else if (/eau$/.test(lw)) out.add(lw + "x");
+      else if (/al$/.test(lw) && lw.length > 4) { out.add(lw.slice(0, -2) + "aux"); out.add(lw + "s"); }
+      else out.add(lw + "s");
+    }
+    return [...out];
+  }
+
+  // Light stemmer: strip common English and French endings, keep a stem of 4+ letters.
+  const SUFFIXES = [
+    "ational", "ization", "fulness", "ements", "ations", "ements", "ement", "ation", "ments",
+    "ment", "ings", "ing", "ers", "er", "ed", "es", "ly", "s",
+    "euses", "euse", "eurs", "eur", "ées", "ée", "és", "é", "ions", "ion"
+  ].sort((a, b) => b.length - a.length);
+
+  function stem(w) {
+    const lw = w.toLowerCase();
+    if (/\d/.test(lw)) return null;
+    for (const suf of SUFFIXES) {
+      if (suf === "s" && /(ss|is|us)$/.test(lw)) continue;
+      if (lw.endsWith(suf) && lw.length - suf.length >= 4) {
+        let s = lw.slice(0, -suf.length);
+        if (/([b-df-hj-np-tv-z])\1$/.test(s) && !/(ll|ss|zz)$/.test(s)) s = s.slice(0, -1); // planned -> plan
+        return s;
+      }
+    }
+    return lw.length >= 5 ? lw : null; // already a base word: prefix on itself
+  }
+
+  function parseSynonyms(text) {
+    const map = new Map();
+    String(text || "").split(/\n+/).forEach((line) => {
+      const group = line.split(",").map((w) => w.trim().toLowerCase()).filter(Boolean);
+      group.forEach((w) => {
+        const others = group.filter((o) => o !== w);
+        if (others.length) map.set(w, Array.from(new Set([...(map.get(w) || []), ...others])));
+      });
+    });
+    return map;
+  }
+
+  // ---------- likely misspellings ----------
+  // Most typing errors are a single slip: a missing, extra, swapped or wrong letter
+  // (Damerau, 1964). Generate the most likely ones first, so both a typo in your search
+  // and a typo in the email can be caught. The first letter is rarely wrong, so it is kept.
+  const KEY_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+  const NEAR = {};
+  KEY_ROWS.forEach((row, r) => [...row].forEach((ch, c) => {
+    const n = [row[c - 1], row[c + 1], (KEY_ROWS[r - 1] || "")[c], (KEY_ROWS[r - 1] || "")[c + 1],
+      (KEY_ROWS[r + 1] || "")[c], (KEY_ROWS[r + 1] || "")[c - 1]];
+    NEAR[ch] = n.filter(Boolean).join("");
+  }));
+  const CONFUSIONS = [
+    ["ie", "ei"], ["ph", "f"], ["ance", "ence"], ["ant", "ent"], ["able", "ible"], ["our", "or"],
+    ["ise", "ize"], ["yse", "yze"], ["tre", "ter"], ["ck", "k"], ["ou", "u"], ["ss", "s"],
+    ["ll", "l"], ["tt", "t"], ["mm", "m"], ["nn", "n"], ["pp", "p"], ["rr", "r"], ["cc", "c"],
+    ["sion", "tion"], ["tion", "sion"], ["eau", "o"], ["qu", "k"]
+  ];
+
+  function typoVariants(word, n) {
+    const w = String(word || "").toLowerCase();
+    n = n == null ? 8 : n;
+    if (!n || w.length < 4 || /[\d*]/.test(w)) return [];
+    // One list per kind of slip, most common kinds first; then take one from each in turn.
+    const kinds = { accent: [], confusion: [], vowel: [], double: [], swap: [], missing: [], key: [], addAccent: [] };
+    const plain = w.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (plain !== w) kinds.accent.push(plain);                         // résumé -> resume
+    const VOWEL_SWAP = { a: "e", e: "a", i: "e", o: "u", u: "o", y: "i" };
+    for (let i = 1; i < w.length - 1; i++) {                          // seperate -> separate
+      if (VOWEL_SWAP[w[i]]) kinds.vowel.push(w.slice(0, i) + VOWEL_SWAP[w[i]] + w.slice(i + 1));
+    }
+    CONFUSIONS.forEach(([a, b]) => {                                  // recieve -> receive
+      let at = w.indexOf(a, 1);
+      while (at > 0) { kinds.confusion.push(w.slice(0, at) + b + w.slice(at + a.length)); at = w.indexOf(a, at + 1); }
+      at = w.indexOf(b, 1);
+      while (at > 0) { kinds.confusion.push(w.slice(0, at) + a + w.slice(at + b.length)); at = w.indexOf(b, at + 1); }
+    });
+    for (let i = 1; i < w.length; i++) {                              // adress -> address, comittee
+      if (w[i] === w[i - 1]) kinds.double.push(w.slice(0, i) + w.slice(i + 1));
+      else if (/[bcdfglmnprst]/.test(w[i])) kinds.double.push(w.slice(0, i) + w[i] + w.slice(i));
+    }
+    for (let i = w.length - 2; i >= 1; i--) {                         // bugdet -> budget (later letters first)
+      if (w[i] !== w[i + 1]) kinds.swap.push(w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2));
+    }
+    for (let i = w.length - 1; i >= 1; i--) kinds.missing.push(w.slice(0, i) + w.slice(i + 1)); // budgett
+    for (let i = 1; i < w.length; i++) {
+      // é is by far the most common accent; only try it on e (resume -> résume).
+      if (w[i] === "e") kinds.addAccent.push(w.slice(0, i) + "\u00e9" + w.slice(i + 1));
+      [...(NEAR[w[i]] || "")].forEach((k) => kinds.key.push(w.slice(0, i) + k + w.slice(i + 1)));
+    }
+    const ok = (v) => v && v !== w && v.length >= 3 && v[0] === w[0];
+    // Slips happen most in the middle of a word: try middle positions first.
+    const mid = (w.length - 1) / 2;
+    const pos = (v) => { let i = 0; while (i < v.length && v[i] === w[i]) i++; return Math.abs(i - mid); };
+    ["vowel", "double", "swap", "missing", "key", "addAccent"].forEach((k) => kinds[k].sort((a, b) => pos(a) - pos(b)));
+    const lists = Object.values(kinds).map((l) => Array.from(new Set(l.filter(ok))));
+    const out = [];
+    for (let round = 0; out.length < n && lists.some((l) => l.length > round); round++) {
+      lists.forEach((l) => { if (out.length < n && l[round] && !out.includes(l[round])) out.push(l[round]); });
+    }
+    return out;
+  }
+
+  // ---------- "did you mean" from a dictionary of common words ----------
+  // Uses DeepDict (dict.js) when it is loaded: real, frequent words within one or two
+  // typos of what was typed, closest and most common first.
+  let dictIndex = null;
+  function deaccent(t) { return t.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+  function loadDict() {
+    if (dictIndex !== null) return dictIndex;
+    const D = root.DeepDict || (typeof require !== "undefined" ? (() => { try { return require("./dict.js"); } catch (e) { return null; } })() : null);
+    if (!D) return (dictIndex = false);
+    const known = new Set(), byFirst = new Map();
+    const addList = (list, base) => list.forEach((w, i) => {
+      if (known.has(w)) return;
+      known.add(w);
+      const f = deaccent(w[0]);
+      if (!byFirst.has(f)) byFirst.set(f, []);
+      byFirst.get(f).push({ w, plain: deaccent(w), rank: base + i });
+    });
+    addList(D.en, 0); addList(D.fr, 0); addList(D.extra, 10000);
+    return (dictIndex = { known, byFirst });
+  }
+  function isKnownWord(w) {
+    const d = loadDict();
+    if (!d) return true;
+    const lw = w.toLowerCase();
+    return d.known.has(lw) || wordForms(lw).some((f) => d.known.has(f)) || (stem(lw) && d.known.has(stem(lw)));
+  }
+  function suggest(word, n) {
+    const d = loadDict();
+    const w = String(word || "").toLowerCase();
+    // Short words are often names or acronyms (acme, crm): leave them alone.
+    if (!d || w.length < 5 || /[\d*@._]/.test(w) || isKnownWord(w)) return [];
+    const pw = deaccent(w);
+    const maxD = w.length < 5 ? 1 : 2;
+    const found = [];
+    (d.byFirst.get(pw[0]) || []).forEach((c) => {
+      if (Math.abs(c.plain.length - pw.length) > maxD) return;
+      const dist = c.plain === pw ? 0.5 : lev(c.plain, pw, maxD); // accents only: closest
+      if (dist <= maxD) found.push({ w: c.w, dist, rank: c.rank });
+    });
+    found.sort((a, b) => a.dist - b.dist || a.rank - b.rank);
+    // Only the closest corrections: "budget" for "bugdet", not "burden" two letters away.
+    const best = found.length ? found[0].dist : 0;
+    return found.filter((x) => x.dist <= Math.max(1, best)).slice(0, n || 3).map((x) => x.w);
+  }
+
+  // ---------- tokenizer ----------
+
+  // Pasted text often carries curly quotes and invisible characters that break search.
+  function cleanInput(raw) {
+    return String(raw || "")
+      .replace(/[\u201C\u201D\u201E\u201F\u00AB\u00BB\u2033]/g, '"')
+      .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u00AD]/g, "")
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ")
+      .replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ");
+  }
+
+  function lex(raw) {
+    let s = cleanInput(raw);
+    // received:this month -> received:"this month"
+    s = s.replace(/\b(received|sent):(this|last|next)\s+(week|month|year)\b/gi,
+      (_m, f, a, b) => f + ':"' + a + " " + b + '"');
+    const toks = [];
+    const re = /\s*([()]|[+-]?\w+(?:>=|<=|>|<)[^\s()]+|[+-]?\w+:"[^"]*"|[+-]?\w+:[^\s()]+|[+-]?"[^"]*"|[^\s()]+)/gy;
+    let m;
+    while ((m = re.exec(s))) {
+      let t = m[1];
+      if (t === "(" || t === ")") { toks.push({ type: t }); continue; }
+      if (/^(AND|&&)$/.test(t)) { toks.push({ type: "AND" }); continue; }
+      if (/^(OR|\|\|)$/.test(t)) { toks.push({ type: "OR" }); continue; }
+      if (t === "NOT") { toks.push({ type: "NOT" }); continue; }
+      let mod = null;
+      if ((t[0] === "+" || t[0] === "-") && t.length > 1) { mod = t[0]; t = t.slice(1); }
+      let node;
+      const cmp = t.match(/^(\w+)(>=|<=|>|<)(.+)$/);
+      if (cmp && /^(received|sent|size)$/i.test(cmp[1])) {
+        node = { type: "field", field: cmp[1].toLowerCase(), op: cmp[2], value: cmp[3], quoted: false };
+      } else if (FIELD_RE.test(t)) {
+        const i = t.indexOf(":");
+        let v = t.slice(i + 1);
+        const quoted = v.startsWith('"');
+        if (quoted) v = v.slice(1, -1);
+        node = { type: "field", field: t.slice(0, i).toLowerCase(), value: v, quoted };
+      } else if (t.startsWith('"')) {
+        const v = t.replace(/^"|"$/g, "").trim();
+        if (!v) continue;
+        node = { type: "phrase", value: v };
+      } else if (/^\*[^*\s]{2,}/.test(t)) {
+        // *w65 or *w65*: text inside a word. Outlook can't search that, so the
+        // results page filters for it instead.
+        const v = t.replace(/^\*+|\*+$/g, "");
+        if (!v) continue;
+        node = { type: "local", value: v };
+      } else {
+        const v = t.replace(/^[^\wÀ-ɏ]+|[^\wÀ-ɏ*]+$/g, "");
+        if (!v) continue;
+        node = { type: "word", value: v };
+        // Codes and names with inner punctuation: INV-2024-0457, rc-08.srv.local, PO#4471
+        if (/[\p{L}\p{N}][-._\/#:][\p{L}\p{N}]/u.test(v) && !/@/.test(v) && !/\*$/.test(v)) {
+          const parts = v.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+          if (parts.length > 1) { node.code = true; node.parts = parts; }
+        }
+      }
+      if (mod === "-") node = { type: "not", child: node };
+      else if (mod === "+") node.must = true;
+      toks.push({ type: "term", node });
+    }
+    return toks;
+  }
+
+  // ---------- parser ----------
+  // expr := and (OR and)*        and := unary ((AND)? unary)*        unary := NOT unary | atom
+  function parse(raw) {
+    const lexed = lex(raw);
+    // "-word" typed outside parentheses excludes it from the whole query,
+    // so "invoice OR receipt -draft" drops drafts from both sides.
+    const globalNots = [];
+    let depth = 0;
+    const toks = lexed.filter((t) => {
+      if (t.type === "(") depth++;
+      if (t.type === ")") depth = Math.max(0, depth - 1);
+      if (depth === 0 && t.type === "term" && t.node.type === "not") { globalNots.push(t.node); return false; }
+      return true;
+    });
+    let i = 0;
+    const peek = () => toks[i];
+    const hadExplicit = toks.some((t) => t.type === "OR" || t.type === "AND");
+
+    function parseOr() {
+      const items = [parseAnd()];
+      while (peek() && peek().type === "OR") { i++; items.push(parseAnd()); }
+      const f = items.filter(Boolean);
+      return f.length > 1 ? { type: "or", items: f } : f[0] || null;
+    }
+    function parseAnd() {
+      const items = [];
+      let andNext = false;
+      while (peek() && peek().type !== "OR" && peek().type !== ")") {
+        if (peek().type === "AND") {
+          i++;
+          if (items.length) items[items.length - 1].required = true; // a AND b: both required
+          andNext = true;
+          continue;
+        }
+        const u = parseUnary();
+        if (u) { if (andNext) u.required = true; andNext = false; items.push(u); }
+      }
+      if (!items.length) return null;
+      return items.length > 1 ? { type: "implicit", items } : items[0];
+    }
+    function parseUnary() {
+      const t = peek();
+      if (!t) return null;
+      if (t.type === "NOT") { i++; const c = parseUnary(); return c ? { type: "not", child: c } : null; }
+      if (t.type === "(") {
+        i++;
+        const e = parseOr();
+        if (peek() && peek().type === ")") i++;
+        return e ? { type: "group", child: e } : null;
+      }
+      if (t.type === ")") { i++; return null; }
+      i++;
+      return t.node;
+    }
+    let tree = parseOr();
+    if (globalNots.length) {
+      tree = tree
+        ? { type: "implicit", items: [tree.type === "or" ? { type: "group", child: tree } : tree, ...globalNots] }
+        : { type: "implicit", items: globalNots };
+    }
+    return { tree, hadExplicit };
+  }
+
+  // ---------- KQL output ----------
+
+  function quote(v) { return /[\s"():]/.test(v) ? '"' + v.replace(/"/g, "") + '"' : v; }
+  function orList(list) {
+    const u = Array.from(new Set(list));
+    return u.length > 1 ? "(" + u.join(" OR ") + ")" : u[0];
+  }
+
+  function variantsOf(word, s, syn) {
+    const w = word.toLowerCase();
+    if (w.endsWith("*") || /@/.test(w)) return { all: [word], forms: [], stem: null, syn: [] }; // prefixes, email addresses
+    const forms = s.wordForms ? wordForms(w) : [w];
+    const synonyms = s.includeSynonyms ? (syn.get(w) || forms.map((f) => syn.get(f)).find(Boolean) || []) : [];
+    const st = s.stemming ? stem(w) : null;
+    const all = [word, ...forms.filter((f) => f !== w)];
+    // Short numbers are often not matched on their own (4521 inside 45210): add a prefix form.
+    if (s.wordForms && /^\d{2,4}$/.test(w)) all.push(w + "*");
+    if (st) all.push(st + "*");
+    synonyms.forEach((x) => all.push(...(s.wordForms && !/\s/.test(x) ? wordForms(x) : [x]).map(quote)));
+    const fixes = s.typosOn ? suggest(w, 3) : [];
+    const typos = s.typosOn ? Array.from(new Set([...fixes, ...typoVariants(w, Math.max(0, s.typos - fixes.length))])) : [];
+    all.push(...typos);
+    return { all, forms: forms.filter((f) => f !== w), stem: st, syn: synonyms, typos };
+  }
+
+  function compile(tree, s, syn, explain) {
+    function leaf(n) {
+      if (n.type === "local") {
+        explain.push({ kind: "local", text: "*" + n.value + "*", forms: [], stem: null, syn: [] });
+        return null;
+      }
+      if (n.type === "word" && n.code) {
+        // Outlook splits codes at punctuation, so also search for all the pieces together.
+        explain.push({ kind: n.must ? "must" : "word", text: n.value, forms: ["pieces: " + n.parts.join(" + ")], stem: null, syn: [] });
+        return '("' + n.value.replace(/"/g, "") + '" OR (' + n.parts.join(" AND ") + "))";
+      }
+      if (n.type === "word") {
+        if (STOPWORDS.has(n.value.toLowerCase()) && !n.must) return null;
+        const v = variantsOf(n.value, s, syn);
+        explain.push({ kind: n.must ? "must" : "word", text: n.value, forms: v.forms, stem: v.stem, syn: v.syn, typos: v.typos });
+        return orList(v.all);
+      }
+      if (n.type === "phrase") {
+        explain.push({ kind: n.must ? "must" : "word", text: '"' + n.value + '"', forms: [], stem: null, syn: [] });
+        return '"' + n.value + '"';
+      }
+      if (n.type === "field" && n.op) {
+        explain.push({ kind: "filter", text: n.field + n.op + n.value });
+        return n.field + n.op + n.value;
+      }
+      if (n.type === "field") {
+        explain.push({ kind: TEXT_FIELD_RE.test(n.field) ? (n.must ? "must" : "word") : "filter", forms: [], stem: null, syn: [], text: n.field + ":" + (n.quoted ? '"' + n.value + '"' : n.value) });
+        if (n.quoted || !TEXT_FIELD_RE.test(n.field) || n.value.endsWith("*")) {
+          return n.field + ":" + (n.quoted ? '"' + n.value + '"' : n.value);
+        }
+        const v = variantsOf(n.value, s, syn);
+        return orList(v.all.map((x) => n.field + ":" + x));
+      }
+      return null;
+    }
+    function rec(n, top) {
+      if (!n) return null;
+      switch (n.type) {
+        case "word": case "phrase": case "field": case "local": return leaf(n);
+        case "not": {
+          const before = explain.length;
+          const c = rec(n.child);
+          explain.slice(before).forEach((e) => (e.kind = "not"));
+          return c ? "NOT " + c : null;
+        }
+        case "group": { const c = rec(n.child); return c ? "(" + c + ")" : null; }
+        case "or": {
+          const parts = n.items.map((x) => rec(x)).filter(Boolean);
+          return parts.length > 1 ? "(" + parts.join(" OR ") + ")" : parts[0] || null;
+        }
+        case "implicit": {
+          // Words next to each other. If any is marked +, the + ones are required
+          // and the rest are "nice to have" (they rank results higher).
+          const hasMust = n.items.some((x) => x.must);
+          const start = explain.length;
+          const musts = [], opts = [], nots = [];
+          n.items.forEach((x) => {
+            const c = rec(x);
+            if (!c) return;
+            const isFilter = x.type === "field" && !TEXT_FIELD_RE.test(x.field);
+            if (x.type === "not") nots.push(c);
+            else if (isFilter || x.must || x.required || (!hasMust && !s.relaxOn)) musts.push(c);
+            else opts.push(c);
+          });
+          if (!hasMust && s.relaxOn && opts.length) {
+            // Relaxed pass: any one of the words is enough.
+            explain.slice(start).forEach((e) => { if (e.kind === "word") e.kind = "optional"; });
+            musts.push(opts.length > 1 ? "(" + opts.join(" OR ") + ")" : opts[0]);
+            opts.length = 0;
+          }
+          if (hasMust && opts.length) {
+            explain.slice(start).forEach((e) => { if (e.kind === "word") e.kind = "optional"; });
+            // Every result has the + words; adding the optional words to the query
+            // lets Outlook's "Top results" favour messages that also contain them.
+            musts.push("(" + opts.join(" OR ") + " OR " + musts[0] + ")");
+          }
+          const all = [...musts, ...nots];
+          if (!musts.length && nots.length) all.unshift("*");
+          return all.length > 1 ? (top ? all.join(" AND ") : "(" + all.join(" AND ") + ")") : all[0] || null;
+        }
+      }
+      return null;
+    }
+    return rec(tree, true);
+  }
+
+  function buildQuery(raw, settings) {
+    const s = Object.assign({}, DEFAULTS, settings || {});
+    const syn = s.includeSynonyms ? parseSynonyms(s.synonyms) : new Map();
+    const { tree } = parse(raw);
+    const explain = [];
+    let kql = compile(tree, s, syn, explain);
+    const localOnly = !kql && explain.some((e) => e.kind === "local");
+    if (!kql) kql = localOnly ? "" : String(raw || "").trim();
+    // A simpler form for Microsoft 365 search, which handles AND / OR / NOT and quotes,
+    // but not nested groups reliably.
+    const simple = String(raw || "").replace(/(^|\s)\+/g, "$1").replace(/(^|\s)-(?=\S)/g, "$1NOT ").replace(/\s+/g, " ").trim();
+    return { kql, simple, explain, local: explain.filter((e) => e.kind === "local").map((e) => e.text.replace(/\*/g, "")) };
+  }
+
+  // Plain words only (no fields, groups or operators): used when Outlook ignores a search's syntax.
+  function plainQuery(raw) {
+    const words = [];
+    (function walk(n, neg) {
+      if (!n || neg) return;
+      if (n.type === "not") return;
+      if (n.type === "group") return walk(n.child, neg);
+      if (n.type === "or" || n.type === "implicit") return n.items.forEach((x) => walk(x, neg));
+      if (n.type === "word" && !STOPWORDS.has(n.value.toLowerCase())) words.push(n.code ? n.parts.join(" ") : n.value);
+      else if (n.type === "phrase") words.push('"' + n.value + '"');
+      else if (n.type === "field" && /^(subject|body|from|to|cc)$/.test(n.field)) words.push(n.quoted ? '"' + n.value + '"' : n.value);
+    })(parse(raw).tree, false);
+    return words.join(" ").trim();
+  }
+
+  function explainText(explain) {
+    const g = (k) => explain.filter((e) => e.kind === k);
+    const fmt = (e) => {
+      const extra = [...e.forms, ...(e.stem ? [e.stem + "*"] : []), ...e.syn, ...(e.typos || [])];
+      return e.text + (extra.length ? " (" + Array.from(new Set(extra)).join(", ") + ")" : "");
+    };
+    const lines = [];
+    if (g("must").length) lines.push("Must have: " + g("must").map(fmt).join("; "));
+    if (g("word").length) lines.push("Words: " + g("word").map(fmt).join("; "));
+    if (g("optional").length) lines.push("Nice to have: " + g("optional").map(fmt).join("; "));
+    if (g("not").length) lines.push("Excluded: " + g("not").map((e) => e.text).join(", "));
+    if (g("filter").length) lines.push("Filters: " + g("filter").map((e) => e.text).join(", "));
+    return lines.join("\n");
+  }
+
+  function buildTargets(raw, settings) {
+    const s = Object.assign({}, DEFAULTS, settings || {});
+    s.targets = Object.assign({}, DEFAULTS.targets, (settings || {}).targets || {});
+    const q = buildQuery(raw, s);
+    const enc = encodeURIComponent;
+    const list = [];
+    if (s.targets.outlook) {
+      list.push({ id: "outlook", label: "Outlook mail",
+        url: "https://" + s.outlookHost + "/mail/#m365deepsearch=" + enc(q.kql) });
+    }
+    if (s.targets.m365) {
+      list.push({ id: "m365", label: "Microsoft 365 (files, sites, people)",
+        url: "https://" + s.m365Host + "/search?q=" + enc(q.simple) });
+    }
+    if (s.targets.sharepoint && s.sharepointHost) {
+      const host = s.sharepointHost.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+      list.push({ id: "sharepoint", label: "SharePoint and OneDrive",
+        url: "https://" + host + "/_layouts/15/search.aspx/?q=" + enc(q.kql) });
+    }
+    return { query: q, targets: list };
+  }
+
+
+  // ---------- search passes, most likely first ----------
+  // Each pass widens the previous one. Results found by an earlier pass are more likely
+  // to be what you meant, so they are collected (and shown) first.
+  function ymd(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  // opts.history: years of older mail to search one quarter at a time, to get past
+  // Outlook's limit of about 1,000 results per search.
+  function buildPasses(raw, settings, opts) {
+    const s = Object.assign({}, DEFAULTS, settings || {});
+    opts = opts || {};
+    const steps = [
+      { id: "exact", label: "Exact words", o: { wordForms: false, stemming: false, includeSynonyms: false } },
+      { id: "forms", label: "Plural, singular and synonyms", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: false }, when: s.wordForms || s.includeSynonyms },
+      { id: "root", label: "Same root (meet, meeting\u2026)", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: true }, when: s.stemming },
+      { id: "typos", label: "Likely typos", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming, typosOn: true }, when: s.typos > 0 },
+      { id: "any", label: "Any of your words", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming, typosOn: s.typos > 0, relaxOn: true }, when: s.relax }
+    ];
+    const passes = [];
+    steps.forEach((st) => {
+      if (st.when === false) return;
+      const q = buildQuery(raw, Object.assign({}, s, st.o));
+      if (st.id === "any" && q.explain.filter((e) => e.kind === "optional").length < 2) return; // one word only
+      if (passes.length && passes[passes.length - 1].kql === q.kql) return; // adds nothing new
+      if (!q.kql) return;
+      passes.push({ id: st.id, label: st.label, kql: q.kql });
+    });
+    // If Outlook ignores the syntax and finds nothing, retry as plain words.
+    const plain = plainQuery(raw);
+    passes.forEach((p) => {
+      if (plain && p.id !== "any" && /[():"<>]|\bNOT\b/.test(p.kql) && plain !== p.kql) p.fallback = plain;
+    });
+
+    const years = Number(opts.history) || 0;
+    if (years > 0 && passes.length && !/\b(received|sent)\s*(:|>|<)/i.test(raw)) {
+      const base = (passes.find((p) => p.id === "forms") || passes[0]).kql;
+      const now = opts.now ? new Date(opts.now) : new Date();
+      // Quarters, newest first, starting with the current one.
+      let end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      let start = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1);
+      for (let i = 0; i < years * 4; i++) {
+        const last = new Date(end.getFullYear(), end.getMonth(), 0);
+        const label = "Older mail: " + MONTH_SHORT[start.getMonth()] + "\u2013" + MONTH_SHORT[last.getMonth()] + " " + start.getFullYear();
+        passes.push({ id: "slice", label, kql: "(" + base + ") AND received>=" + ymd(start) + " AND received<" + ymd(end) });
+        end = start;
+        start = new Date(start.getFullYear(), start.getMonth() - 3, 1);
+      }
+    }
+    return passes;
+  }
+
+  // ---------- advanced form -> query text ----------
+  // f: { must, any, exclude, phrase, from, to, where: "all"|"subject"|"body",
+  //      date: ""|"today"|"yesterday"|"this week"|"last week"|"this month"|"last month"|"this year"|"custom",
+  //      after, before, attachments: bool, unread: bool, flagged: bool }
+  function splitWords(v) {
+    return String(v || "").split(/[,\s]+/).map((w) => w.trim()).filter(Boolean);
+  }
+  function splitList(v) {
+    return String(v || "").split(/[,;]+/).map((w) => w.trim()).filter(Boolean);
+  }
+  function formToQuery(f) {
+    f = f || {};
+    const pre = f.where === "subject" ? "subject:" : f.where === "body" ? "body:" : "";
+    const parts = [];
+    splitWords(f.must).forEach((w) => parts.push("+" + pre + w));
+    if (String(f.phrase || "").trim()) parts.push("+" + pre + '"' + String(f.phrase).replace(/"/g, "").trim() + '"');
+    const any = splitWords(f.any).map((w) => pre + w);
+    if (any.length === 1) parts.push((parts.length ? "AND " : "") + any[0]);
+    else if (any.length > 1) parts.push((parts.length ? "AND " : "") + "(" + any.join(" OR ") + ")");
+    // People fields: "a, b" or "a OR b" = either; "a AND b" or "a + b" = both; "-c" = not c.
+    // Unquoted multi-word input like "maxime gmail" becomes (from:*maxime* AND from:*gmail*);
+    // quoted "Marie Tremblay" stays an exact phrase from:"Marie Tremblay".
+    const person = (field, rawName) => {
+      const trimmed = String(rawName || "").trim();
+      if (!trimmed) return "";
+      if (/^".*"$/.test(trimmed)) {
+        const inner = trimmed.slice(1, -1).trim();
+        return inner ? field + ':"' + inner + '"' : "";
+      }
+      const unquoted = trimmed.replace(/"/g, "").trim();
+      if (/\s/.test(unquoted)) {
+        const toks = unquoted.split(/\s+/).filter(Boolean).map((w) =>
+          field + ":" + (/[*@]/.test(w) ? w : "*" + w + "*")
+        );
+        return toks.length > 1 ? "(" + toks.join(" AND ") + ")" : (toks[0] || "");
+      }
+      return field + ":" + unquoted;
+    };
+    const people = (field, v) => {
+      const text = String(v || "").trim();
+      if (!text) return;
+      const nots = [];
+      const kept = text.replace(/(^|[,;]|\s)-\s*("[^"]+"|[^,;+&\s][^,;+&]*?)(?=\s*(?:[,;+&]|\s(?:AND|OR)\s|$))/g,
+        (_m, lead, name) => { nots.push(name.trim()); return lead; });
+      const alts = kept.split(/\s*[,;]\s*|\s+OR\s+/).map((x) => x.trim()).filter(Boolean).map((alt) => {
+        const names = alt.split(/\s*[+&]\s*|\s+AND\s+/).map((x) => x.trim()).filter(Boolean);
+        const terms = names.map((n) => person(field, n)).filter(Boolean);
+        return terms.length > 1 ? "(" + terms.join(" AND ") + ")" : terms[0];
+      }).filter(Boolean);
+      if (alts.length === 1) parts.push((parts.length && alts[0][0] === "(" ? "AND " : "") + alts[0]);
+      else if (alts.length > 1) parts.push((parts.length ? "AND " : "") + "(" + alts.join(" OR ") + ")");
+      nots.forEach((n) => {
+        const p = person(field, n);
+        if (p) parts.push("-" + p);
+      });
+    };
+    people("from", f.from);
+    people("to", f.to);
+    people("cc", f.cc);
+    splitList(f.category).forEach((c, i, all) => {
+      const t = "category:" + (/\s/.test(c) ? '"' + c + '"' : c);
+      if (all.length === 1) parts.push(t);
+      else if (i === 0) parts.push((parts.length ? "AND " : "") + "(" + all.map((x) => "category:" + (/\s/.test(x) ? '"' + x + '"' : x)).join(" OR ") + ")");
+    });
+    splitList(f.attachName).forEach((a) => parts.push("attachment:" + (/\s/.test(a) ? '"' + a + '"' : a)));
+    if (f.date === "custom") {
+      let after = f.after || "", before = f.before || "";
+      if (after && before && after > before) [after, before] = [before, after];
+      if (after) parts.push("received>=" + after);
+      if (before) parts.push("received<=" + before);
+    } else if (f.date) {
+      parts.push("received:" + (/\s/.test(f.date) ? '"' + f.date + '"' : f.date));
+    }
+    if (f.attachments) parts.push("hasattachments:yes");
+    if (f.unread) parts.push("isread:no");
+    if (f.flagged) parts.push("isflagged:yes");
+    if (f.important) parts.push("importance:high");
+    splitWords(f.exclude).forEach((w) => parts.push("-" + w));
+    return parts.join(" ").trim();
+  }
+
+  // ---------- refine: fuzzy / regex filter on visible results ----------
+  function norm(t) {
+    return String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  }
+  // Edit distance where swapping two neighbouring letters counts as one typo.
+  function lev(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let pp = null, prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      let best = i;
+      for (let j = 1; j <= b.length; j++) {
+        let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (pp && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, pp[j - 2] + 1);
+        cur[j] = v;
+        if (v < best) best = v;
+      }
+      if (best > max) return max + 1;
+      pp = prev;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  // Typo allowance by word length (1 from 5 letters, 2 from 9), as search engines commonly do.
+  function maxTypos(term) { return term.length < 5 ? (term.length === 4 ? 1 : 0) : term.length < 9 ? 1 : 2; }
+
+  // mode "fuzzy": words separated by spaces, all must match (typos, prefixes, plural/singular,
+  //   same root). "quoted text" must appear as is. -word excludes. a|b matches either.
+  // mode "regex": a JavaScript regular expression, case-insensitive unless it has capitals.
+  function makeMatcher(text, mode) {
+    text = String(text || "").trim();
+    if (!text) return { test: () => true, empty: true };
+    if (mode === "regex") {
+      let src = text, flags = /[A-Z]/.test(text) ? "" : "i";
+      const lit = text.match(/^\/(.+)\/([a-z]*)$/);
+      if (lit) { src = lit[1]; flags = lit[2]; }
+      if (src.length > 200) return { error: "Regex is too long (max 200 characters).", test: () => true };
+      if (/([+*?]|\{\d+,\d*\})\s*\)?\s*([+*?]|\{\d+,\d*\})/.test(src)) {
+        return { error: "Regex contains nested quantifiers that could freeze the page.", test: () => true };
+      }
+      try {
+        const re = new RegExp(src, flags.replace(/g/g, ""));
+        return { test: (t) => re.test(t) };
+      } catch (e) {
+        return { error: "Invalid regex: " + e.message, test: () => true };
+      }
+    }
+    const phrases = [], terms = [], nots = [];
+    text.replace(/(-?)"([^"]+)"|(-?)(\S+)/g, (_m, n1, ph, n2, w) => {
+      if (ph) (n1 ? nots : phrases).push(norm(ph));
+      else if (w) (n2 && w.length > 1 ? nots : terms).push(n2 && w.length > 1 ? norm(w) : norm(n2 + w).replace(/^\+/, ""));
+      return "";
+    });
+    const termMatchers = terms.map((t) => t.split("|").filter(Boolean).map((alt) => {
+      const forms = new Set(wordForms(alt));
+      const st = stem(alt);
+      const k = maxTypos(alt);
+      return (words, full) => (alt.length >= 3 && full.includes(alt)) || words.some((w) =>
+        w.startsWith(alt) || forms.has(w) || (st && w.startsWith(st)) ||
+        (k && lev(w.slice(0, alt.length + k), alt, k) <= k));
+    }));
+    return {
+      test(raw) {
+        const t = norm(raw);
+        const words = t.split(/[^a-z0-9@._-]+/).filter(Boolean);
+        if (nots.some((n) => (n.includes(" ") ? t.includes(n) : words.some((w) => w.startsWith(n))))) return false;
+        if (!phrases.every((p) => t.includes(p))) return false;
+        return termMatchers.every((alts) => alts.some((m) => m(words, t)));
+      }
+    };
+  }
+
+  // ---------- dates as Outlook shows them in the message list ----------
+  // "10:42 AM", "14:05", "Yesterday", "Tue", "Tue 11/12", "Mon 2025-11-03 3:14 PM", "11/12/2025",
+  // "Dec 3", "December 3, 2025", "3 déc.", "3 décembre 2025", "Hier"... Returns a timestamp or null.
+  const MONTHS_RE = [
+    "jan(uary|vier|v)?", "feb(ruary)?|f[eé]v(rier|r)?", "mar(ch|s)?", "apr(il)?|avr(il)?", "may|mai",
+    "june?|juin", "july?|juil(let)?", "aug(ust)?|ao[uû]t?", "sep(t(ember|embre)?)?", "oct(ober|obre)?",
+    "nov(ember|embre)?", "dec(ember)?|d[eé]c(embre)?"
+  ];
+  const DAYS_RE = ["sun(day)?|dim(anche)?", "mon(day)?|lun(di)?", "tue(s(day)?)?|mar(di)?", "wed(nesday)?|mer(credi)?",
+    "thu(r(s(day)?)?)?|jeu(di)?", "fri(day)?|ven(dredi)?", "sat(urday)?|sam(edi)?"];
+  function monthIndex(t) {
+    t = t.toLowerCase().replace(/\.$/, "");
+    for (let i = 0; i < 12; i++) if (new RegExp("^(" + MONTHS_RE[i] + ")$").test(t)) return i;
+    return -1;
+  }
+  function parseOutlookDate(text, nowMs, locale) {
+    let t = String(text || "").trim().replace(/\s+/g, " ").replace(/^(received|sent|reçu|envoyé)\s*:?\s*/i, "");
+    if (!t || t.length > 60) return null;
+    const now = new Date(nowMs || Date.now());
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const usOrder = /^en-us/i.test(locale || (typeof navigator !== "undefined" ? navigator.language : "en-US"));
+    let hours = 0, mins = 0, hasTime = false;
+    // time part
+    t = t.replace(/\b(\d{1,2})[:h](\d{2})(?::\d{2})?\s*([ap])?\.?\s*m?\.?(?=$|\s)/i, (_m, h, mi, ap) => {
+      hours = Number(h) % (ap ? 12 : 24); mins = Number(mi); hasTime = true;
+      if (ap && /p/i.test(ap)) hours += 12;
+      return "";
+    }).trim().replace(/[,\s]+$/, "");
+    const at = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), hours, mins).getTime();
+    if (!t) return hasTime ? at(today) : null;
+    if (/^(today|aujourd.hui)$/i.test(t)) return at(today);
+    if (/^(yesterday|hier)$/i.test(t)) return at(new Date(today.getTime() - 864e5));
+    // leading weekday
+    let weekday = -1;
+    t = t.replace(/^([a-zé]+)\.?,?\s*/i, (m, w) => {
+      for (let i = 0; i < 7; i++) if (new RegExp("^(" + DAYS_RE[i] + ")$", "i").test(w)) { weekday = i; return ""; }
+      return m;
+    }).trim();
+    if (!t && weekday >= 0) {
+      const back = (today.getDay() - weekday + 7) % 7;
+      return at(new Date(today.getTime() - back * 864e5));
+    }
+    const fixYear = (y, m, d) => {
+      if (y == null) {
+        let dt = new Date(today.getFullYear(), m, d);
+        if (dt.getTime() > today.getTime() + 864e5) dt = new Date(today.getFullYear() - 1, m, d);
+        return dt;
+      }
+      y = Number(y); if (y < 100) y += 2000;
+      return new Date(y, m, d);
+    };
+    let m;
+    if ((m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) return at(new Date(+m[1], +m[2] - 1, +m[3]));
+    if ((m = t.match(/^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?$/))) {
+      let a = +m[1], b = +m[2];
+      let mo, d;
+      if (a > 12) { d = a; mo = b; } else if (b > 12) { mo = a; d = b; } else if (usOrder) { mo = a; d = b; } else { d = a; mo = b; }
+      if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+      return at(fixYear(m[3], mo - 1, d));
+    }
+    if ((m = t.match(/^([a-zéû]+)\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?$/i)) && monthIndex(m[1]) >= 0) return at(fixYear(m[3], monthIndex(m[1]), +m[2]));
+    if ((m = t.match(/^(\d{1,2})(?:er)?\s+([a-zéû]+)\.?(?:\s+(\d{4}))?$/i)) && monthIndex(m[2]) >= 0) return at(fixYear(m[3], monthIndex(m[2]), +m[1]));
+    return null;
+  }
+
+  // ---------- folder scope classification (client-side) ----------
+  const FOLDER_SCOPES = [
+    ["all", "All folders"],
+    ["inbox", "Inbox only"],
+    ["deleted_archived", "Deleted / Archived"],
+    ["user", "User-created folders"]
+  ];
+  const INBOX_FOLDER_RE = /^(inbox|bo[îi]te de r[ée]ception)$/i;
+  const DELETED_ARCHIVED_RE = /^(deleted items|deleted|trash|corbeille|[ée]l[ée]ments supprim[ée]s|archive|archives|archived)$/i;
+  const SYSTEM_FOLDER_RE = /^(sent items|sent|[ée]l[ée]ments envoy[ée]s|drafts|brouillons|junk email|junk|spam|courrier ind[ée]sirable|outbox|bo[îi]te d['’]envoi|conversation history|historique des conversations|clutter|rss feeds|flux rss|notes|sync issues|probl[èe]mes de synchronisation|scheduled|snoozed)$/i;
+
+  function classifyFolder(name) {
+    const f = String(name || "").trim();
+    if (!f) return "unknown";
+    if (INBOX_FOLDER_RE.test(f)) return "inbox";
+    if (DELETED_ARCHIVED_RE.test(f)) return "deleted_archived";
+    if (SYSTEM_FOLDER_RE.test(f)) return "system";
+    return "user";
+  }
+  function matchesFolderScope(row, scope) {
+    if (!scope || scope === "all") return true;
+    const kind = classifyFolder(row && row.folder);
+    if (scope === "inbox") return kind === "inbox";
+    if (scope === "deleted_archived") return kind === "deleted_archived";
+    if (scope === "user") return kind === "user";
+    return true;
+  }
+
+  // Deterministic search ID from normalized query + options (used to avoid duplicate report tabs).
+  function searchId(opts) {
+    const o = opts || {};
+    const normQ = String(o.raw || "").trim().replace(/\s+/g, " ").toLowerCase();
+    const key = [normQ, o.history ? "1" : "0", o.folder || "all", o.mailbox || ""].join("|");
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (let i = 0; i < key.length; i++) {
+      const c = key.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193);
+      h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+    }
+    return "s" + (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
+  }
+
+  const api = { DEFAULTS, parse, buildQuery, buildTargets, parseSynonyms, wordForms, stem, explainText,
+    formToQuery, makeMatcher, lev, maxTypos, typoVariants, buildPasses, cleanInput, suggest, isKnownWord,
+    plainQuery, parseOutlookDate, FOLDER_SCOPES, classifyFolder, matchesFolderScope, searchId };
+  root.DeepSearch = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof self !== "undefined" ? self : globalThis);

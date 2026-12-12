@@ -1,0 +1,198 @@
+// Unit tests for the query engine and scorer. Run: node tests/unit.test.js  (Node 18+, no dependencies)
+"use strict";
+const path = require("path");
+const assert = require("assert");
+const EXT = path.resolve(process.env.EXT_DIR || path.join(__dirname, "..", "extension"));
+const D = require(path.join(EXT, "query.js"));
+globalThis.DeepSearch = D;
+const S = require(path.join(EXT, "score.js"));
+
+let passed = 0, failed = 0;
+function test(name, fn) {
+  try { fn(); passed++; console.log("  ok   " + name); }
+  catch (e) { failed++; console.log("  FAIL " + name + "\n       " + e.message); }
+}
+
+console.log("query syntax");
+test("plain words are ANDed with forms", () => {
+  assert.strictEqual(D.buildQuery("budget q3", { includeSynonyms: false, stemming: false }).kql, "(budget OR budgets) AND q3");
+});
+test("+must with optional word", () => {
+  const k = D.buildQuery("+budget report", { includeSynonyms: false, stemming: false, wordForms: false }).kql;
+  assert.strictEqual(k, "budget AND (report OR budget)");
+});
+test("OR groups and parentheses", () => {
+  const k = D.buildQuery("(contract OR agreement) signed", { includeSynonyms: false, stemming: false, wordForms: false }).kql;
+  assert.strictEqual(k, "((contract OR agreement)) AND signed");
+});
+test("top-level -exclusion applies to the whole query", () => {
+  const k = D.buildQuery("invoice OR receipt -draft", { includeSynonyms: false, stemming: false, wordForms: false }).kql;
+  assert.ok(/^\(\(invoice OR receipt\)\) AND NOT draft$/.test(k), k);
+});
+test("curly quotes and invisible characters are cleaned", () => {
+  const k = D.buildQuery("“annual review”​", {}).kql;
+  assert.strictEqual(k, '"annual review"');
+});
+test("codes are also searched as pieces", () => {
+  assert.strictEqual(D.buildQuery("INV-2024-0457").kql, '("INV-2024-0457" OR (INV AND 2024 AND 0457))');
+});
+test("*text is a results-page filter, not sent to Outlook", () => {
+  const q = D.buildQuery("*w65 order", { includeSynonyms: false, stemming: false, wordForms: false });
+  assert.strictEqual(q.kql, "order");
+  assert.deepStrictEqual(q.local, ["w65"]);
+});
+test("email addresses get no variants", () => {
+  assert.strictEqual(D.buildQuery("bob@acme.com q3").kql, "bob@acme.com AND q3");
+});
+test("short numbers get a prefix form", () => {
+  assert.ok(D.buildQuery("4521").kql.includes("4521*"));
+});
+test("date comparisons pass through", () => {
+  assert.ok(D.buildQuery("budget received>=2026-01-01").kql.endsWith("received>=2026-01-01"));
+});
+
+console.log("advanced form");
+test("people: either, both, not, wildcard multi-word, quoted exact", () => {
+  assert.strictEqual(D.formToQuery({ from: "alice, bob" }), "(from:alice OR from:bob)");
+  assert.strictEqual(D.formToQuery({ to: "alice AND bob" }), "(to:alice AND to:bob)");
+  assert.strictEqual(D.formToQuery({ from: "maxime gmail" }), "(from:*maxime* AND from:*gmail*)");
+  assert.strictEqual(D.formToQuery({ to: "maxime gmail" }), "(to:*maxime* AND to:*gmail*)");
+  assert.strictEqual(D.formToQuery({ from: '"Marie Tremblay" -newsletter' }), 'from:"Marie Tremblay" -from:newsletter');
+});
+test("cc, category, attachment name, importance", () => {
+  assert.strictEqual(D.formToQuery({ must: "budget", cc: "alice", category: "Finance", attachName: "report.xlsx", important: true }),
+    "+budget cc:alice category:Finance attachment:report.xlsx importance:high");
+});
+
+console.log("passes");
+test("passes go strict to loose and skip duplicates", () => {
+  assert.deepStrictEqual(D.buildPasses("budget q3").map((p) => p.id), ["exact", "forms", "root", "typos", "any"]);
+  assert.deepStrictEqual(D.buildPasses("invoice").map((p) => p.id), ["exact", "forms", "root", "typos"]);
+});
+test("older mail: one pass per quarter, newest first", () => {
+  const now = new Date(2026, 11, 12).getTime();
+  const sl = D.buildPasses("budget", {}, { history: 1, now }).filter((p) => p.id === "slice");
+  assert.strictEqual(sl.length, 4);
+  assert.ok(sl[0].kql.endsWith("received>=2026-10-01 AND received<2027-01-01"), sl[0].kql);
+  assert.ok(sl[3].kql.endsWith("received>=2026-01-01 AND received<2026-04-01"), sl[3].kql);
+});
+test("no older-mail passes when the query already has a date", () => {
+  assert.strictEqual(D.buildPasses("budget received:\"last week\"", {}, { history: 3 }).filter((p) => p.id === "slice").length, 0);
+});
+test("plain-word fallback only for queries with syntax", () => {
+  assert.strictEqual(D.buildPasses("budget q3")[0].fallback, undefined);
+  assert.strictEqual(D.buildPasses("+budget from:marie -draft")[0].fallback, "budget marie");
+});
+
+console.log("typos and did-you-mean");
+const pairs = { recieve: "receive", bugdet: "budget", adress: "address", seperate: "separate", definately: "definitely",
+  comittee: "committee", calender: "calendar", meetign: "meeting", buget: "budget", tommorow: "tomorrow",
+  acommodate: "accommodate", reunoin: "réunion" };
+for (const [typo, fix] of Object.entries(pairs)) test("suggest " + typo + " -> " + fix, () => assert.ok(D.suggest(typo).includes(fix), D.suggest(typo).join(",")));
+test("known words and short words are not corrected", () => {
+  assert.deepStrictEqual(D.suggest("budget"), []);
+  assert.deepStrictEqual(D.suggest("acme"), []);
+});
+test("swapped letters count as one typo", () => assert.strictEqual(D.lev("reveiw", "review", 1), 1));
+test("plural and singular, English and French", () => {
+  assert.ok(D.wordForms("policies").includes("policy"));
+  assert.ok(D.wordForms("journal").includes("journaux"));
+  assert.ok(D.wordForms("children").includes("child"));
+  assert.ok(!D.wordForms("analysis").includes("analysi"));
+});
+
+console.log("dates as Outlook shows them");
+const now = new Date(2026, 11, 12, 10, 0).getTime(); // Saturday
+const d = (t, loc) => { const v = D.parseOutlookDate(t, now, loc || "en-US"); return v ? new Date(v) : null; };
+test("time only = today", () => assert.strictEqual(d("10:42 AM").getDate(), 12));
+test("weekday = most recent", () => assert.strictEqual(d("Tue").getDate(), 8));
+test("US numeric", () => assert.strictEqual(d("11/12/2025").getMonth(), 10));
+test("non-US numeric", () => assert.strictEqual(d("05/11", "fr-CA").getMonth(), 10));
+test("month names, English and French", () => {
+  assert.strictEqual(d("December 3, 2025").getFullYear(), 2025);
+  assert.strictEqual(d("3 déc.").getMonth(), 11);
+  assert.strictEqual(d("1er janv. 2026").getMonth(), 0);
+});
+test("future day-month means last year", () => assert.strictEqual(d("Dec 20").getFullYear(), 2025));
+test("tooltip with weekday and time", () => assert.strictEqual(d("Fri 12/5/2025 3:14 PM").getHours(), 15));
+test("not dates", () => { assert.strictEqual(d("Room 12"), null); assert.strictEqual(d("Budget 2026"), null); });
+
+console.log("refine matcher");
+test("fuzzy, contains, exclude", () => {
+  const m = D.makeMatcher("budjet -draft", "fuzzy");
+  assert.ok(m.test("Q3 budget forecast"));
+  assert.ok(!m.test("budget draft v2"));
+  assert.ok(D.makeMatcher("w65", "fuzzy").test("part ABCW65XYZ"));
+});
+test("regex, and invalid regex reports an error", () => {
+  assert.ok(D.makeMatcher("#\\d{4}", "regex").test("Invoice #4521"));
+  assert.ok(D.makeMatcher("([", "regex").error);
+});
+
+console.log("scoring");
+test("OR alternatives count as one requirement", () => {
+  const info = S.extractTerms("+budget (q3 OR q4)");
+  const a = S.scoreRow({ from: "x", subject: "Q3 budget", preview: "" }, info).score;
+  const b = S.scoreRow({ from: "x", subject: "Q4 budget", preview: "" }, info).score;
+  assert.strictEqual(a, b);
+  assert.strictEqual(a, 100);
+});
+test("did-you-mean spelling scores near exact", () => {
+  const info = S.extractTerms("bugdet", {}, [{ word: "bugdet", fix: "budget" }]);
+  assert.ok(S.scoreRow({ from: "x", subject: "budget", preview: "" }, info).score >= 90);
+});
+test("codes written with spaces still match", () => {
+  const info = S.extractTerms("INV-2024-0457");
+  assert.ok(S.highlight("Invoice INV 2024 0457", info).includes("<b>INV</b> <b>2024</b> <b>0457</b>"));
+});
+test("highlight escapes HTML", () => {
+  const out = S.highlight('<img src=x onerror=alert(1)> budget', S.extractTerms("budget"));
+  assert.ok(!out.includes("<img"), out);
+});
+test("plain-word fallback rows are capped lower", () => {
+  const info = S.extractTerms("budget");
+  const r = { from: "x", subject: "budget", preview: "" };
+  assert.ok(S.scoreRow(Object.assign({ fallback: true }, r), info, "exact").score < S.scoreRow(r, info, "exact").score);
+});
+test("occurrence counts", () => {
+  assert.strictEqual(S.scoreRow({ from: "M", subject: "Q3 budget and budgets", preview: "budget for q3" }, S.extractTerms("budget q3")).occ, 5);
+});
+
+console.log("folders, search ID, and safety guards");
+test("folder classification covers EN/FR standard and user-created folders", () => {
+  assert.strictEqual(D.classifyFolder("Inbox"), "inbox");
+  assert.strictEqual(D.classifyFolder("Boîte de réception"), "inbox");
+  assert.strictEqual(D.classifyFolder("Deleted Items"), "deleted_archived");
+  assert.strictEqual(D.classifyFolder("Archive"), "deleted_archived");
+  assert.strictEqual(D.classifyFolder("Éléments supprimés"), "deleted_archived");
+  assert.strictEqual(D.classifyFolder("Sent Items"), "system");
+  assert.strictEqual(D.classifyFolder("Project Phoenix"), "user");
+  assert.ok(D.matchesFolderScope({ folder: "Inbox" }, "inbox"));
+  assert.ok(!D.matchesFolderScope({ folder: "Archive" }, "inbox"));
+  assert.ok(D.matchesFolderScope({ folder: "Archive" }, "deleted_archived"));
+  assert.ok(D.matchesFolderScope({ folder: "Project Phoenix" }, "user"));
+  assert.ok(!D.matchesFolderScope({ folder: "Inbox" }, "user"));
+  assert.ok(!D.matchesFolderScope({ folder: "Sent Items" }, "user"));
+});
+test("deterministic searchId deduplicates identical forms and separates options", () => {
+  const a = D.searchId({ raw: "Budget  Report", history: false, folder: "all", mailbox: "m" });
+  const b = D.searchId({ raw: "budget report", history: false, folder: "all", mailbox: "m" });
+  const c = D.searchId({ raw: "budget report", history: true, folder: "all", mailbox: "m" });
+  const d = D.searchId({ raw: "budget report", history: false, folder: "inbox", mailbox: "m" });
+  assert.strictEqual(a, b);
+  assert.notStrictEqual(a, c);
+  assert.notStrictEqual(a, d);
+});
+test("inverted custom date range swaps automatically", () => {
+  assert.strictEqual(
+    D.formToQuery({ must: "budget", date: "custom", after: "2026-06-01", before: "2026-01-01" }),
+    "+budget received>=2026-01-01 received<=2026-06-01"
+  );
+});
+test("regex matcher blocks catastrophic nested quantifiers and excessive length", () => {
+  assert.ok(D.makeMatcher("(a+)+$", "regex").error);
+  assert.ok(D.makeMatcher("a".repeat(205), "regex").error);
+});
+
+console.log("\n" + passed + " passed, " + failed + " failed");
+process.exit(failed ? 1 : 0);

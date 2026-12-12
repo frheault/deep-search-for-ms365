@@ -1,0 +1,416 @@
+if (typeof importScripts === "function") {
+  importScripts("dict.js", "query.js", "cache.js");
+}
+
+const OUTLOOK_PATTERNS = [
+  "https://outlook.office.com/*",
+  "https://outlook.office365.com/*",
+  "https://outlook.cloud.microsoft/*",
+  "https://outlook.live.com/*"
+];
+const OUTLOOK_RE = /^https:\/\/outlook\.(office|office365|cloud|live)\.(com|microsoft)\//;
+
+async function getSettings() {
+  const stored = await chrome.storage.sync.get(null);
+  return Object.assign({}, self.DeepSearch.DEFAULTS, stored, {
+    targets: Object.assign({}, self.DeepSearch.DEFAULTS.targets, stored.targets || {})
+  });
+}
+
+// ---------- job state (kept in session storage so the report page can watch it) ----------
+const jobKey = (id) => "job:" + id;
+async function getJob(id) { return (await chrome.storage.session.get(jobKey(id)))[jobKey(id)]; }
+const writeQueue = new Map();
+async function patchJob(id, patch) {
+  // Serialize writes per job so progress updates never overwrite each other.
+  const prev = writeQueue.get(id) || Promise.resolve();
+  const next = prev.then(async () => {
+    const job = (await getJob(id)) || { id };
+    const ctx = cacheCtx.get(id);
+    patch = Object.assign({}, patch);
+    if (patch.newRows) {
+      if (ctx) await annotateRows(ctx, patch.newRows);
+      // Results stream in batches; keep the first copy of each email. An email shown from an
+      // earlier search is replaced by the fresh copy, which confirms it still matches.
+      const rows = job.rows || [];
+      const at = new Map(rows.map((r, i) => [r.key, i]));
+      patch.newRows.forEach((r) => {
+        if (ctx) ctx.seenThisRun.add(r.key);
+        if (!at.has(r.key)) { at.set(r.key, rows.length); rows.push(r); return; }
+        const old = rows[at.get(r.key)];
+        // Keep the strictest pass that found it (earlier passes rank higher).
+        if (old.cached) rows[at.get(r.key)] = Object.assign(r, { confirmed: old.cached, isNew: false, pass: Math.min(old.pass, r.pass) });
+      });
+      patch.rows = rows;
+      patch.count = rows.filter((r) => !r.gone).length;
+      delete patch.newRows;
+    }
+    if (patch.passDone) {
+      const pd = patch.passDone;
+      delete patch.passDone;
+      const stats = Object.assign({ searchesRun: 0, emailsScanned: 0, cachedCount: (job.stats && job.stats.cachedCount) || 0 }, job.stats || {});
+      stats.searchesRun += pd.queriesRun || 1;
+      stats.emailsScanned += pd.scanned || (pd.keys ? pd.keys.length : 0);
+      patch.stats = stats;
+      if (ctx) {
+        const keys = pd.keys || [];
+        keys.forEach((k) => ctx.seenThisRun.add(k));
+        // Stopped early on known emails: the rest of last time's list is taken as still there.
+        if (pd.earlyStop) (ctx.prep.passes[pd.i].knownKeys || []).forEach((k) => ctx.seenThisRun.add(k));
+        delete pd.keys;
+        ctx.passState[pd.i] = pd;
+        const prior = ctx.prep.passes[pd.i] && ctx.prep.passes[pd.i].prior;
+        // Stopped early: the rest of the list is last time's, so keep last time's IDs too.
+        const merge = pd.earlyStop && prior ? prior.k : [];
+        if (!pd.fallback) {
+          await self.DSCache.recordPass(ctx.mailbox, job.passes[pd.i], keys, pd.complete, pd.newest, merge)
+            .catch((e) => console.warn("cache", e));
+        }
+      }
+    }
+    if ((patch.status === "done" || patch.status === "error") && ctx) {
+      if (patch.status === "done") {
+        // Emails shown from memory that this run didn't see again.
+        const allRead = (job.passes || []).every((_, i) => ctx.passState[i] && ctx.passState[i].complete);
+        // Only call an email gone if this run read every pass to the end and the email's date lies
+        // inside the range its pass actually covered this time.
+        const covered = (r) => {
+          const ps = ctx.passState[r.pass];
+          return allRead && ps && ps.complete && r.ts && (ps.oldest == null || r.ts >= ps.oldest);
+        };
+        const rows = patch.rows || job.rows || [];
+        patch.rows = rows.filter((r) => {
+          if (!r.cached || r.confirmed || ctx.seenThisRun.has(r.key)) {
+            if (r.cached && !r.confirmed && ctx.seenThisRun.has(r.key)) r.confirmed = "inferred";
+            return true;
+          }
+          if (r.cached === "related") return !covered(r); // unconfirmed guess: drop once we know
+          if (covered(r)) r.gone = true;                  // matched last time, not now
+          return true;
+        });
+        patch.count = patch.rows.filter((r) => !r.gone).length;
+        patch.newCount = patch.rows.filter((r) => r.isNew).length;
+        self.DSCache.prune(ctx.days).catch(() => {});
+      }
+      cacheCtx.delete(id);
+    }
+    Object.assign(job, patch, { updated: Date.now() });
+    await chrome.storage.session.set({ [jobKey(id)]: job });
+    if (job.status === "done" || job.status === "error") {
+      activeOutlookJobs.delete(job.outlookTabId);
+    }
+    return job;
+  });
+  const settled = next.catch(() => {});
+  writeQueue.set(id, settled);
+  settled.finally(() => {
+    if (writeQueue.get(id) === settled) writeQueue.delete(id);
+  });
+  return next;
+}
+async function pruneJobs() {
+  const all = await chrome.storage.session.get(null);
+  const jobs = Object.entries(all).filter(([k]) => k.startsWith("job:"))
+    .sort((a, b) => (b[1].started || 0) - (a[1].started || 0));
+  const old = jobs.slice(5).map(([k]) => k);
+  if (old.length) await chrome.storage.session.remove(old);
+}
+
+// ---------- Outlook tab ----------
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function ping(tabId) {
+  try {
+    const r = await chrome.tabs.sendMessage(tabId, { type: "ping" });
+    return r && r.ok ? r : null;
+  } catch (e) { return null; }
+}
+async function waitForContent(tabId, timeoutMs) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const r = await ping(tabId);
+    if (r && r.hasSearch) return true;
+    await sleep(800);
+  }
+  return false;
+}
+async function findOutlookTab(preferId, settings, onWait) {
+  if (preferId) {
+    try {
+      const t = await chrome.tabs.get(preferId);
+      if (t && OUTLOOK_RE.test(t.url || "")) return t.id;
+    } catch (e) { /* closed */ }
+  }
+  const tabs = await chrome.tabs.query({ url: OUTLOOK_PATTERNS });
+  const mail = tabs.find((t) => /\/mail\b/.test(t.url)) || tabs[0];
+  if (mail) return mail.id;
+  if (onWait) await onWait();
+  const created = await chrome.tabs.create({ url: "https://" + settings.outlookHost + "/mail/", active: false });
+  return created.id;
+}
+
+// ---------- starting a search ----------
+// Track which Outlook tab is currently running which job so tab-close can fail fast.
+const activeOutlookJobs = new Map(); // outlookTabId -> jobId
+
+async function resolveMailboxForId(sourceTabId, settings) {
+  if (sourceTabId) {
+    try {
+      const t = await chrome.tabs.get(sourceTabId);
+      if (t && OUTLOOK_RE.test(t.url || "")) return self.DSCache.mailboxId(t.url);
+    } catch (e) { /* ignore */ }
+  }
+  const tabs = await chrome.tabs.query({ url: OUTLOOK_PATTERNS });
+  const mail = tabs.find((t) => /\/mail\b/.test(t.url)) || tabs[0];
+  if (mail && mail.url) return self.DSCache.mailboxId(mail.url);
+  return (settings.outlookHost || "outlook.office.com").replace(/^outlook\.(office365|cloud)\./, "outlook.office.") + "/me";
+}
+
+// ---------- repeat-search cache ----------
+const cacheCtx = new Map(); // jobId -> { mailbox, prep, seenThisRun, passState, days }
+async function annotateRows(ctx, rows) {
+  await Promise.all(rows.map(async (r) => {
+    r.hk = await self.DSCache.h(r.key);
+    // New: this pass ran before in this mailbox, the email wasn't in any earlier result, and it is
+    // no older than the newest email seen then (same day counts). (Without the date test, a list that Outlook happened
+    // to load further this time would make old emails look new.)
+    const pp = ctx.prep.passes[r.pass];
+    if (pp && pp.prior && pp.prior.n && r.ts && r.ts >= pp.prior.n && !r.fallback && !ctx.prep.priorAll.has(r.hk)) {
+      r.isNew = true; r.newSince = pp.prior.t;
+    }
+  }));
+  await self.DSCache.rememberRows(rows);
+}
+
+async function startJob({ raw, sourceTabId, reportTabId, history, folder, form, force }) {
+  raw = String(raw || "").trim();
+  if (!raw) return null;
+  folder = folder || "all";
+  const settings = await getSettings();
+  const mailbox = await resolveMailboxForId(sourceTabId, settings);
+  const id = self.DeepSearch.searchId({ raw, history: !!history, folder, mailbox });
+  const reportUrl = chrome.runtime.getURL("report.html?job=" + id);
+
+  // Record in encrypted local search history (auto-pruned by cacheDays).
+  self.DSCache.recordHistory({ q: raw, form: form || null, history: !!history, folder }, settings.cacheDays)
+    .catch((e) => console.warn("history", e));
+
+  // Deduplicate: if a report tab for this exact search ID is already open and not forced to refresh, focus it.
+  if (!force && !reportTabId) {
+    const existingTabs = await chrome.tabs.query({ url: reportUrl });
+    const existingJob = await getJob(id);
+    if (existingTabs.length && existingJob && (existingJob.status === "running" || existingJob.status === "done")) {
+      const tab = existingTabs[0];
+      await chrome.tabs.update(tab.id, { active: true });
+      await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+      return id;
+    }
+  }
+
+  const { query, targets } = self.DeepSearch.buildTargets(raw, settings);
+  const years = history ? Number(settings.historyYears) || 3 : 0;
+  const passes = self.DeepSearch.buildPasses(raw, settings, { history: years });
+  // "Did you mean": words that aren't in the dictionary, with the closest common word.
+  const suggestions = [];
+  query.explain.filter((e) => /^(word|must|optional)$/.test(e.kind) && !/[\s:"*]/.test(e.text)).forEach((e) => {
+    const fix = self.DeepSearch.suggest(e.text, 1)[0];
+    if (fix && !suggestions.some((x) => x.word === e.text)) suggestions.push({ word: e.text, fix });
+  });
+  await patchJob(id, {
+    id, raw, kql: query.kql, passes, suggestions, folder, form: form || null,
+    status: "running", phase: "start", progress: 2,
+    count: 0, rows: [], started: Date.now(), finished: null, error: null,
+    truncated: false, fallbacks: [], cache: null, history: years,
+    stats: { searchesRun: 0, emailsScanned: 0, cachedCount: 0 },
+    // Searching older mail quarter by quarter needs room for more results.
+    max: years ? Math.max(600, Number(settings.maxResults) || 150) : Number(settings.maxResults) || 150
+  });
+  if (!passes.length) {
+    await patchJob(id, { status: "error", error: query.local && query.local.length
+      ? "Outlook can't search for text inside words on its own. Add at least one whole word, a person or a date, and the results page will then keep only emails containing \u201c" + query.local.join("\u201d, \u201c") + "\u201d."
+      : "Nothing to search for. Add a word, a person or a date." });
+  }
+  pruneJobs();
+
+  let reportTab;
+  if (reportTabId) {
+    reportTab = await chrome.tabs.update(reportTabId, { url: reportUrl, active: true });
+  } else {
+    const existingTabs = await chrome.tabs.query({ url: reportUrl });
+    if (existingTabs.length) {
+      reportTab = await chrome.tabs.update(existingTabs[0].id, { url: reportUrl, active: true });
+      await chrome.windows.update(reportTab.windowId, { focused: true }).catch(() => {});
+    } else {
+      let index;
+      try { if (sourceTabId) index = (await chrome.tabs.get(sourceTabId)).index + 1; } catch (e) { /* ignore */ }
+      reportTab = await chrome.tabs.create({ url: reportUrl, active: true, index });
+    }
+  }
+  await patchJob(id, { reportTabId: reportTab.id });
+
+  // Extra places, opened as background tabs when chosen in Settings.
+  targets.filter((t) => t.id !== "outlook").forEach((t) => chrome.tabs.create({ url: t.url, active: false }));
+
+  if (!passes.length) return id;
+  runCollect(id, sourceTabId, settings).catch((e) =>
+    patchJob(id, { status: "error", error: String(e && e.message || e) }));
+  return id;
+}
+
+async function runCollect(id, sourceTabId, settings) {
+  const job = await getJob(id);
+  const tabId = await findOutlookTab(sourceTabId, settings, () =>
+    patchJob(id, { phase: "opening", progress: 4 }));
+  await patchJob(id, { outlookTabId: tabId, phase: "connecting", progress: 6 });
+  activeOutlookJobs.set(tabId, id);
+  const ready = await waitForContent(tabId, 45000);
+  if (!ready) {
+    await patchJob(id, { status: "error", error: "Outlook didn't finish loading, or you're signed out. Open Outlook in a tab, sign in, then search again." });
+    return;
+  }
+  let passes = job.passes;
+  if (settings.cache !== false) {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      const mailbox = self.DSCache.mailboxId(tab.url || "");
+      const prep = await self.DSCache.prepare(mailbox, job.passes);
+      cacheCtx.set(id, { mailbox, prep, seenThisRun: new Set(), passState: {}, days: Number(settings.cacheDays) || 30 });
+      passes = job.passes.map((p, i) => Object.assign({}, p, {
+        known: prep.passes[i].knownKeys, canStop: prep.passes[i].canStop, prevNewest: prep.passes[i].prevNewest }));
+      const shown = prep.cachedRows.concat(prep.relatedRows.filter((r) => !prep.cachedRows.some((c) => c.hk === r.hk)));
+      // Show what we already know straight away; the search then confirms it and adds new mail.
+      await patchJob(id, { rows: shown, count: shown.length,
+        stats: { searchesRun: 0, emailsScanned: 0, cachedCount: shown.length },
+        cache: { prior: prep.anyPrior, priorAt: prep.priorAt, earlier: prep.cachedRows.length, related: prep.relatedRows.length } });
+    } catch (e) { console.warn("cache unavailable", e); }
+  }
+  // The content script reports progress and results with "jobProgress" messages.
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: "collect", jobId: id, passes, max: job.max });
+  } catch (e) {
+    await patchJob(id, { status: "error", error: "Lost contact with the Outlook tab. Reload Outlook and try again." });
+  }
+}
+
+async function openResult({ jobId, key, target }) {
+  const job = await getJob(jobId);
+  if (!job) return { ok: false, error: "This search has expired. Run it again." };
+  const settings = await getSettings();
+  const row = (job.rows || []).find((r) => r.key === key);
+  let mode = target || "same";
+  // Never disturb the Outlook tab while a search is actively running.
+  if (mode === "same" && job.status === "running") mode = "tab";
+
+  let outlookUrl = "https://" + settings.outlookHost + "/mail/";
+  if (job.outlookTabId) {
+    try {
+      const orig = await chrome.tabs.get(job.outlookTabId);
+      if (orig && OUTLOOK_RE.test(orig.url || "")) {
+        const u = new URL(orig.url);
+        const shared = u.pathname.match(/^(\/mail\/[^/@]+@[^/]+\/)/);
+        outlookUrl = u.origin + (shared ? shared[1] : "/mail/");
+      }
+    } catch (e) { /* closed */ }
+  }
+
+  let tabId;
+  if (mode === "window") {
+    const win = await chrome.windows.create({ url: outlookUrl, focused: true });
+    tabId = win && win.tabs && win.tabs[0] && win.tabs[0].id;
+    if (!tabId) return { ok: false, error: "Couldn't open a new Outlook window." };
+  } else if (mode === "tab") {
+    const created = await chrome.tabs.create({ url: outlookUrl, active: true });
+    tabId = created.id;
+  } else {
+    tabId = await findOutlookTab(job.outlookTabId, settings);
+    if (tabId !== job.outlookTabId) await patchJob(jobId, { outlookTabId: tabId });
+    const tab = await chrome.tabs.update(tabId, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+  }
+
+  if (!(await waitForContent(tabId, 45000))) return { ok: false, error: "Outlook isn't ready." };
+  try {
+    const pass = row && job.passes && job.passes[row.pass];
+    return await chrome.tabs.sendMessage(tabId, { type: "openRow", key, row, kql: pass ? pass.kql : job.kql });
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+// ---------- wiring ----------
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({
+    id: "m365-deep-search",
+    title: "Deep search Outlook for “%s”",
+    contexts: ["selection"]
+  });
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === "m365-deep-search" && info.selectionText) {
+    startJob({ raw: info.selectionText.trim(), sourceTabId: tab && tab.id });
+  }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  const jobId = activeOutlookJobs.get(tabId);
+  if (jobId) {
+    activeOutlookJobs.delete(tabId);
+    patchJob(jobId, { status: "error", error: "The Outlook tab was closed before the search finished." }).catch(() => {});
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || (sender && sender.id && sender.id !== chrome.runtime.id)) return;
+  if (msg.type === "startJob" || msg.type === "deepSearch") {
+    const sourceTabId = msg.sourceTabId || (sender.tab && sender.tab.id);
+    const reportTabId = msg.reuseTab && sender.tab ? sender.tab.id : undefined;
+    startJob({
+      raw: msg.query,
+      sourceTabId,
+      reportTabId,
+      history: !!msg.history,
+      folder: msg.folder || "all",
+      form: msg.form || null,
+      force: !!msg.force
+    })
+      .then((id) => sendResponse({ ok: !!id, jobId: id }))
+      .catch((e) => sendResponse({ ok: false, error: String(e) }));
+    return true;
+  }
+  if (msg.type === "jobProgress" && msg.jobId && msg.patch && typeof msg.patch === "object") {
+    patchJob(msg.jobId, msg.patch).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (msg.type === "openResult") {
+    openResult(msg).then(sendResponse).catch((e) => sendResponse({ ok: false, error: String(e) }));
+    return true;
+  }
+  if (msg.type === "getHistory") {
+    getSettings().then(async (s) => {
+      const [history, saved] = await Promise.all([
+        self.DSCache.getHistory(s.cacheDays),
+        self.DSCache.getSaved()
+      ]);
+      sendResponse({ history, saved });
+    }).catch(() => sendResponse({ history: [], saved: [] }));
+    return true;
+  }
+  if (msg.type === "toggleSaved") {
+    self.DSCache.toggleSaved(msg.entry)
+      .then(sendResponse)
+      .catch(() => sendResponse({ saved: false, list: [] }));
+    return true;
+  }
+  if (msg.type === "cacheStats") {
+    self.DSCache.stats().then(sendResponse);
+    return true;
+  }
+  if (msg.type === "cacheClear") {
+    self.DSCache.clear().then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (msg.type === "getSettings") {
+    getSettings().then(sendResponse);
+    return true;
+  }
+});
