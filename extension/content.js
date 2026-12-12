@@ -619,6 +619,12 @@
   // Runs each pass (most likely first) and streams new emails to the report as they appear.
   async function collect(jobId, passes, max, order) {
     max = max || 150;
+    // Test hook (storage.local.timeScale, 0.1..1): shortens the built-in pauses so the test suite runs faster.
+    let timeScale = 1;
+    try {
+      timeScale = await new Promise((res) => chrome.storage.local.get("timeScale", (v) => { const n = Number(v && v.timeScale); res(n > 0 && n < 1 ? Math.max(0.1, n) : 1); }));
+    } catch (e) { /* keep 1 */ }
+    const scaled = (ms) => Math.round(ms * timeScale);
     if (activeJob && activeJob !== jobId) report(activeJob, { status: "error", error: "Replaced by a newer search." });
     const runId = ++activeRun;
     activeJob = jobId;
@@ -658,7 +664,7 @@
       step = n;
       // Short cooldown between passes to avoid triggering Outlook rate limits.
       if (n > 0) {
-        await sleep(900 + Math.floor(Math.random() * 500));
+        await sleep(scaled(900 + Math.floor(Math.random() * 500)));
         if (cancelled()) return;
       }
       await waitWhileHidden(cancelled, onHidden);
@@ -776,7 +782,7 @@
           const rowsBefore = findRows().length, heightBefore = scroller.scrollHeight;
           scroller.scrollTop += Math.max(200, scroller.clientHeight * 0.85);
           const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
-          const waitEnd = Date.now() + (atBottom ? 2000 : 350);
+          const waitEnd = Date.now() + (atBottom ? scaled(2000) : 350);
           while (Date.now() < waitEnd && !document.hidden) {
             await sleep(150);
             grab();
@@ -793,7 +799,7 @@
             scroller.scrollTop -= 120;
             await sleep(200);
             scroller.scrollTop = scroller.scrollHeight;
-            const nudgeEnd = Date.now() + 1500;
+            const nudgeEnd = Date.now() + scaled(1500);
             while (Date.now() < nudgeEnd && !document.hidden && findRows().length <= rowsBefore && scroller.scrollHeight <= heightBefore) await sleep(150);
             if (document.hidden) { idleAtBottom = 0; continue; }
             grab();

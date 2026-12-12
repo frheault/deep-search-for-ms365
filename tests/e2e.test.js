@@ -30,6 +30,8 @@ async function test(name, fn) {
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent("serviceworker");
   const extId = sw.url().split("/")[2];
   await sw.evaluate(() => chrome.storage.sync.set({ historyYears: 3, maxResults: 150, reportMode: "window" }));
+  // Shorter built-in pauses make the run several times faster. FULL_SPEED=1 keeps the real timings (use before a release).
+  if (!process.env.FULL_SPEED) await sw.evaluate(() => chrome.storage.local.set({ timeScale: 0.25 }));
   const errors = [];
   const watch = (p, n) => { p.on("pageerror", (e) => errors.push(n + ": " + e.message)); p.on("console", (m) => { if (m.type() === "error") errors.push(n + ": " + m.text()); }); };
 
