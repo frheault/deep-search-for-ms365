@@ -8,6 +8,7 @@
     "test": "node tests/unit.test.js",
     "test:all": "npm test && npm run test:e2e && npm run test:dock",
     "test:e2e": "node tests/e2e.test.js",
+    "test:smoke": "node tests/smoke.test.js",
     "build": "bash scripts/build.sh",
     "build:debug": "bash scripts/build.sh all --debug",
     "test:dock": "node tests/dock.test.js"

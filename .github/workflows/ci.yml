@@ -13,10 +13,8 @@ jobs:
         run: for f in extension/*.js; do node --check "$f"; done
       - name: Unit tests
         run: npm test
-      - name: End-to-end tests (mock Outlook)
-        run: xvfb-run -a npm run test:e2e
-      - name: Bottom panel, cancel and Stop tests
-        run: xvfb-run -a npm run test:dock
+      - name: Smoke e2e tests (headless Chromium)
+        run: npm run test:smoke
       - name: Build store package
         run: npm run build
       - uses: actions/upload-artifact@v4
