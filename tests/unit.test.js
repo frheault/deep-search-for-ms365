@@ -122,6 +122,7 @@ for (const [typo, fix] of Object.entries(pairs)) test("suggest " + typo + " -> "
 test("known words and short words are not corrected", () => {
   assert.deepStrictEqual(D.suggest("budget"), []);
   assert.deepStrictEqual(D.suggest("acme"), []);
+  assert.deepStrictEqual(D.suggest("bizeau"), []);
 });
 test("swapped letters count as one typo", () => assert.strictEqual(D.lev("reveiw", "review", 1), 1));
 test("plural and singular, English and French", () => {

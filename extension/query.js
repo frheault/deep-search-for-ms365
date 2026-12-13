@@ -275,7 +275,7 @@
     // Short words are often names or acronyms (acme, crm): leave them alone.
     if (!d || w.length < 5 || /[\d*@._]/.test(w) || isKnownWord(w)) return [];
     const pw = deaccent(w);
-    const maxD = w.length < 5 ? 1 : 2;
+    const maxD = w.length < 8 ? 1 : 2;
     const found = [];
     (d.byFirst.get(pw[0]) || []).forEach((c) => {
       if (Math.abs(c.plain.length - pw.length) > maxD) return;
