@@ -106,12 +106,20 @@
       </select>
     </div>
     <div class="field">
-      <span>"Split by year" goes back<small>Rarely needed: splits wide searches (1,000+ hits) one year at a time to bypass Outlook's ~1,000-result limit</small></span>
+      <span>"Split by date" cuts the search into<small>Rarely needed, for wide searches. Outlook returns at most about 1,000 results per search, so a search that matches more than that silently misses mail. Splitting runs one search per period, newest first, each with its own ~1,000 limit, and merges the results. If one period still has 1,000+ hits (busy mailbox), pick a shorter period.</small></span>
+      <select id="sliceBy">
+        <option value="year">Years (default)</option>
+        <option value="quarter">Quarters</option>
+        <option value="month">Months (most thorough, slowest)</option>
+      </select>
+    </div>
+    <div class="field">
+      <span>"Split by date" goes back<small id="sliceCount"></small></span>
       <select id="historyYears">
-        <option value="1">1 year (4 searches)</option>
-        <option value="3">3 years (12 searches)</option>
-        <option value="5">5 years (20 searches)</option>
-        <option value="10">10 years (40 searches, slow)</option>
+        <option value="1">1 year</option>
+        <option value="3">3 years</option>
+        <option value="5">5 years</option>
+        <option value="10">10 years</option>
       </select>
     </div>
     <div class="field">

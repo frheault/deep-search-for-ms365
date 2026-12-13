@@ -9,6 +9,15 @@
   };
   const radioValue = (name) => (document.querySelector(`input[name="${name}"]:checked`) || {}).value;
 
+  // "3 years by quarter = 13 searches": how many searches a split makes.
+  function showSliceCount() {
+    const years = Number($("historyYears").value) || 3;
+    const per = DeepSearch.SLICE_UNITS[$("sliceBy").value] || 12;
+    $("sliceCount").textContent = "About " + (years * 12 / per + 1) + " searches, one after the other: more years or shorter periods is slower.";
+  }
+  $("historyYears").addEventListener("change", showSliceCount);
+  $("sliceBy").addEventListener("change", showSliceCount);
+
   chrome.storage.sync.get(null, (stored) => {
     const s = Object.assign({}, D, stored);
     const t = Object.assign({}, D.targets, stored.targets || {});
@@ -19,6 +28,8 @@
     if (!$("panelWidth").value) $("panelWidth").value = "540";
     $("maxResults").value = String(s.maxResults);
     $("historyYears").value = String(s.historyYears || 3);
+    $("sliceBy").value = DeepSearch.SLICE_UNITS[s.sliceBy] ? s.sliceBy : "year";
+    showSliceCount();
     $("t_m365").checked = !!t.m365;
     $("t_sharepoint").checked = !!t.sharepoint;
     $("sharepointHost").value = s.sharepointHost || "";
@@ -71,6 +82,7 @@
       panelWidth: Number($("panelWidth").value),
       maxResults: Number($("maxResults").value),
       historyYears: Number($("historyYears").value),
+      sliceBy: DeepSearch.SLICE_UNITS[$("sliceBy").value] ? $("sliceBy").value : "year",
       outlookHost: DeepSearch.sanitizeOutlookHost($("outlookHost").value),
       wordForms: $("wordForms").checked,
       stemming: $("stemming").checked,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.9.0
+- Advanced form: a short note under Has attachment / Unread / Flagged / Important: tick only if sure, they can also be filtered after the search.
+- Results page: new "Only show" toggles (Has attachment, Unread, Flagged, Important) that filter the results without searching again. When Outlook finds nothing with your filters and the search is retried as plain words (which ignores them), emails that don't match the filters in your search are now hidden, with a "Show N plain-word emails that aren't ..." toggle and a count in the summary. Importance is now read from Outlook's rows (best effort: English and French labels) and added, with Flagged, to the CSV export.
+- Split by date: new Settings option for the period (years by default, or quarters, or months), and the setting now goes back the number of years chosen (it used to cover only the current calendar year when set to 1 year). Settings explain how it works and the ~1,000-result limit per search. Custom date ranges are capped at 121 searches, and are only sliced when the dates are plain AND-ed terms (no parentheses, OR or NOT around them).
+- The 3-character minimum is now one rule for every way to start a search (popup, form, Outlook search box, right-click menu, Refresh/Retry): it counts the words you typed, not operators or field names, so `from:x` is refused and `from:bob` is fine; Chinese, Japanese and Korean words need 2.
+- Release build: the debug logger line is removed deterministically, and a failed check now prints the offending lines. CI also gets a scheduled/manual full end-to-end workflow.
+
 ## 3.8.0
 - Firefox: the results page no longer waits forever when the browser's storage does not answer or does not send change events: it shows an error after 5 s, or falls back to asking the background page for the job (polling every 0.4 s). The Firefox build is still untested in Firefox itself.
 - Debug builds: the logger also works in Firefox (whose background is a page, not a service worker), saves the latest log a few seconds after the last entry so a stuck search still leaves a file, and logs what the results page sees. Every build now leaves unpacked folders under `dist/unpacked/` (`chrome`, `firefox`, and `-debug` variants) at fixed paths.

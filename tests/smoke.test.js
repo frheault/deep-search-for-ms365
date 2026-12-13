@@ -41,7 +41,7 @@ async function test(name, fn) {
     const noop = () => {};
     const asyncEmpty = () => Promise.resolve({});
     window.chrome = {
-      runtime: { id: "smoke-test", getManifest: () => ({ version: "3.8.0" }), sendMessage: () => Promise.resolve({}), onMessage: { addListener: noop } },
+      runtime: { id: "smoke-test", getManifest: () => ({ version: "3.9.0" }), sendMessage: () => Promise.resolve({}), onMessage: { addListener: noop } },
       storage: {
         sync: { get: (_k, cb) => { if (cb) cb({}); return asyncEmpty(); }, set: (_v, cb) => { if (cb) cb(); return Promise.resolve(); } },
         local: { get: (_k, cb) => { if (cb) cb({}); return asyncEmpty(); }, set: (_v, cb) => { if (cb) cb(); return Promise.resolve(); } },
@@ -54,8 +54,9 @@ async function test(name, fn) {
 
   for (const [file, selector] of [
     ["popup.html", "#qHistory"],
-    ["options.html", "#historyYears"],
-    ["report.html", "#tbody"]
+    ["options.html", "#sliceBy"],
+    ["report.html", "#tbody"],
+    ["report.html", "#flag_important"]
   ]) {
     await test(`extension/${file} loads and renders ${selector} without page errors`, async () => {
       const p = await ctx.newPage();

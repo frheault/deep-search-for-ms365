@@ -88,6 +88,14 @@
     <span id="termChips" class="term-chips"></span>
     <label class="hidegrey"><input type="checkbox" id="hideGrey"> Hide greyed emails</label>
   </div>
+  <div class="flagbar" id="flagbar" hidden>
+    <span class="termbar-label" title="Show only emails with these. Nothing is searched again; it uses what Outlook's list showed for each email.">Only show</span>
+    <label class="flagopt"><input type="checkbox" id="flag_attachment"> Has attachment</label>
+    <label class="flagopt"><input type="checkbox" id="flag_unread"> Unread</label>
+    <label class="flagopt"><input type="checkbox" id="flag_flagged"> Flagged</label>
+    <label class="flagopt" title="Read from the importance icon in Outlook's list (English and French labels)."><input type="checkbox" id="flag_important"> Important</label>
+    <label class="flagopt mismatch" id="mismatchWrap" hidden title="When Outlook found nothing with your filters, the search was retried as plain words, which ignores them."><input type="checkbox" id="showMismatch"> <span id="mismatchText"></span></label>
+  </div>
   <p class="legend">
     <span><b>Bold</b> same word</span>
     <span><mark class="k-fix">did you mean</mark></span>

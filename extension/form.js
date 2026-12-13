@@ -33,6 +33,7 @@
   .dsf-more summary:hover { text-decoration: underline; }
   .dsf-more .dsf-grid { margin-top: 8px; }
   .dsf-history { display: flex; gap: 8px; align-items: center; margin-top: 10px; cursor: pointer; font-size: 14px; }
+  .dsf-checks-note { grid-column: 2; color: var(--ds-fg3); font-size: 12px; line-height: 16px; margin-top: -4px; }
   .dsf-history small { color: var(--ds-fg3); font-size: 12px; }
   .dsf-recent { margin-top: 10px; border: 1px solid var(--ds-stroke2); border-radius: var(--ds-radius); background: var(--ds-bg2); padding: 6px 8px; }
   .dsf-recent[hidden] { display: none; }
@@ -118,7 +119,7 @@
       <tr><td><code>cc:alice</code> <code>category:Finance</code></td><td>Also <code>importance:high</code>, <code>attachment:report.xlsx</code></td></tr>
     </table>
     <p>Typos are forgiven: misspelled words are matched to the closest common word.
-      Tick <b>Split by year</b> on wide searches when results hit Outlook&rsquo;s ~1,000-result limit.</p>`;
+      Tick <b>Split by date</b> on wide searches when results hit Outlook&rsquo;s ~1,000-result limit.</p>`;
 
   function el(tag, attrs, kids) {
     const e = document.createElement(tag);
@@ -229,12 +230,14 @@
       inputs[n] = el("input", { type: "checkbox" });
       checks.appendChild(el("label", {}, [inputs[n], document.createTextNode(t)]));
     });
-    grid.append(el("span"), checks);
+    const checksNote = el("div", { class: "dsf-checks-note",
+      text: "Only if you are sure. You can also filter by these after the search." });
+    grid.append(el("span"), checks, el("span"), checksNote);
 
     // Include older mail toggle sits above More options.
     inputs.history = el("input", { type: "checkbox" });
-    const historyRow = el("label", { class: "dsf-history", title: "Searches one quarter at a time to get past Outlook's limit of about 1,000 results. Slower." },
-      [inputs.history, el("span", { html: "Split by year <small>(rare: only for wide searches where 1,000+ hits are likely)</small>" })]);
+    const historyRow = el("label", { class: "dsf-history", title: "Outlook returns at most about 1,000 results per search, so a wide search can miss mail. This runs one search per year, quarter or month (your choice in Settings) and merges them, each with its own ~1,000 limit. Slower." },
+      [inputs.history, el("span", { html: "Split by date <small>(rare: only for wide searches where 1,000+ hits are likely)</small>" })]);
 
     // Less common fields, folded away (Look in is now inside More options).
     const more = el("details", { class: "dsf-more" });
@@ -370,8 +373,7 @@
       if (submitting) return;
       const v = values();
       const q = root.DeepSearch.formToQuery(v);
-      const minLenOk = String(q || "").replace(/[+\-"*()]/g, "").trim().length >= 3;
-      if (!minLenOk) {
+      if (!root.DeepSearch.hasMinChars(q)) {
         warn.hidden = false;
         inputs.must.focus();
         return;

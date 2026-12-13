@@ -1,6 +1,6 @@
 # Store Listing (Chrome Web Store / Edge Add-ons)
 
-**Version:** 3.8.0 (`dist/deep-search-for-ms365-3.8.0.zip`; Firefox: `dist/deep-search-for-ms365-3.8.0-firefox.zip`)
+**Version:** 3.9.0 (`dist/deep-search-for-ms365-3.9.0.zip`; Firefox: `dist/deep-search-for-ms365-3.9.0-firefox.zip`)
 
 **Name:** Deep Search for Outlook
 **Category:** Productivity
@@ -13,7 +13,7 @@ Typo-tolerant, multi-pass search for Outlook on the web with folder filtering, r
 Outlook on the web requires exact word prefixes, prioritizes "Top results" over date order, and caps search results near 1,000 emails. Deep Search for Outlook runs paced, multi-pass searches in your open Outlook tab and compiles ranked results in a panel at the bottom of that tab.
 
 Search features:
-- Advanced form with Must have (AND), Any of (OR), Exact phrase (""), Exclude, From, To, Folders, Date range, attachment/status filters, Include older mail (quarter-by-quarter), and More options (Look in, CC, Category, Attachment name).
+- Advanced form with Must have (AND), Any of (OR), Exact phrase (""), Exclude, From, To, Folders, Date range, attachment/status filters, Split by date (one search per year, quarter or month, to get past Outlook's ~1,000-result limit), and More options (Look in, CC, Category, Attachment name).
 - Folder scope filtering: All folders, Inbox only, Deleted / Archived, or User-created folders.
 - Spelling suggestions (~50,000 English and French words), plural/singular forms, root prefixes, custom synonyms, code splitting (INV-2024-0457), and substring filtering (*w65).
 - Fuzzy matching toggle: switch off typo, synonym and word-form passes for exact-only searches.
@@ -42,7 +42,12 @@ About the screenshots: the screenshots are illustrative, not captures of anyone'
 
 Not affiliated with or endorsed by Microsoft. Outlook and Microsoft 365 are trademarks of Microsoft Corporation.
 
-## What's new in 3.8.0 (release notes field)
+## What's new in 3.9.0 (release notes field)
+- Split by date: choose years (default), quarters or months in Settings; it now goes back the full number of years. Works around Outlook's ~1,000-result limit per search.
+- New "Only show" filters on the results page: Has attachment, Unread, Flagged, Important. Emails found by a plain-word retry that don't match the filters in your search are hidden, with a toggle to show them.
+- One minimum-length rule (3 characters) for every way to start a search.
+
+## What's new in 3.8.0 (previous release notes)
 - Firefox build: the results panel shows an error, or recovers, instead of hanging when the browser's storage does not answer.
 - Results open in a resizable panel at the bottom of the Outlook tab (or a window or tab, your choice in Settings), so Outlook stays visible while it searches.
 - One search at a time: a new search, or closing the panel, cancels the running one. Stop now really stops. Emails open from the results once the search has finished.

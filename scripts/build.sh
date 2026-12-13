@@ -30,7 +30,8 @@ stage() {
       m.permissions = (m.permissions || []).filter((x) => x !== "downloads");
       (m.content_scripts || []).forEach((c) => { c.js = c.js.filter((f) => f !== "debug.js"); });
       const bgPath = dir + "/background.js";
-      const bg = fs.readFileSync(bgPath, "utf8").replace(/^[ \t]*try\s*\{\s*importScripts\("debug\.js"\);[^\n]*\n?/m, "");
+      // Drop whichever line loads the logger (formatting does not matter).
+      const bg = fs.readFileSync(bgPath, "utf8").split("\n").filter((l) => !l.includes("importScripts(\"debug.js\")")).join("\n");
       fs.writeFileSync(bgPath, bg);
     } else {
       m.name += " (DEBUG)";
@@ -42,8 +43,8 @@ stage() {
     fs.writeFileSync(p, JSON.stringify(m, null, 2) + "\n");
   ' "$1" "$DEBUG"
   if [ "$DEBUG" = 0 ]; then
-    if grep -rq "downloads\|debug.js" "$1/manifest.json" || grep -q "debug.js" "$1/background.js" || [ -e "$1/debug.js" ]; then
-      echo "Release build still contains debug logging" >&2; exit 1
+    if grep -rn "downloads\|debug.js" "$1/manifest.json" "$1/background.js" >&2 || [ -e "$1/debug.js" ]; then
+      echo "Release build still contains debug logging (lines above: remove the mention of debug.js or downloads, or the logger file)" >&2; exit 1
     fi
   fi
 }

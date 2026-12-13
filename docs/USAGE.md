@@ -20,7 +20,7 @@ While a search runs, the Outlook tab displays a status banner with a **Stop** bu
 | Folders | All folders, Inbox only, Deleted / Archived, or User-created folders |
 | Date | Presets or custom date range (inverted dates swap automatically) |
 | Checkboxes | Has attachment, Unread, Flagged, Important |
-| Include older mail | Searches quarter by quarter to get past Outlook's ~1,000-result cap |
+| Split by date | Outlook returns at most ~1,000 results per search. This runs one search per year (default), quarter or month, each with its own ~1,000 limit, and merges the results. Period and how far back are set in Settings; pick a shorter period if one period still has 1,000+ hits |
 | More options | `Look in` (Anywhere, Subject only, Body only), `CC`, `Category`, `Attachment name` |
 
 As you type in the form, the **Recent searches** strip live-filters your encrypted past searches (sorted by most recently used). Click an entry to populate the form, or click its search icon to run it immediately.

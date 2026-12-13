@@ -93,7 +93,7 @@
   let tickTimer = null;
 
   // One line per search pass: done (with count), running, or waiting. Older-mail
-  // quarters are grouped into a single line.
+  // slices (periods) are grouped into a single line.
   function renderSteps() {
     const passes = job.passes || [];
     const counts = passes.map(() => 0);
@@ -115,7 +115,7 @@
       for (let k = l.first; k <= l.last; k++) states.push(stateOf(k));
       const state = states.every((x) => x === "done") ? "done" : states.some((x) => x === "active") ? "active" : states.some((x) => x === "done") ? "active" : "todo";
       const label = l.slice
-        ? "Year by year" + (state === "active" ? " (" + (states.filter((x) => x === "done").length + 1) + " of " + states.length + ")" : "")
+        ? "Split by date" + (state === "active" ? " (" + (states.filter((x) => x === "done").length + 1) + " of " + states.length + ")" : "")
         : l.label;
       const iconHtml = state === "done" ? I.checkCircle : state === "active" ? '<span class="spinner"></span>' : I.circle;
       let count = "";
@@ -191,6 +191,25 @@
       : '<span class="hit miss" title="Not in the subject or preview; Outlook matched it elsewhere (body or attachment)">' + esc(h.term) + "</span>"
     ).join("");
   }
+  // Attachment, unread, flagged and important filters. Outlook applies the ones typed in the search;
+  // these also work on the results page. A plain-word retry ignores them, so those emails are checked
+  // here against the filters in the search and hidden when they don't match (with a way to show them).
+  const FLAG_KEYS = ["attachment", "unread", "flagged", "important"];
+  const FLAG_NAME = { attachment: "no attachment", unread: "not unread", flagged: "not flagged", important: "not important" };
+  function queryFlags() {
+    const raw = String((job && job.raw) || "");
+    if (/\bOR\b|\bNOT\b|\|\|/.test(raw)) return {}; // a filter inside OR / NOT isn't required: don't guess
+    const on = (re) => new RegExp("(?:^|[\\s(+])" + re, "i").test(raw);
+    const f = {};
+    if (on("hasattachments?\\s*:\\s*(?:yes|true)\\b")) f.attachment = true;
+    if (on("isread\\s*:\\s*(?:no|false)\\b")) f.unread = true;
+    if (on("isflagged\\s*:\\s*(?:yes|true)\\b")) f.flagged = true;
+    if (on("importance\\s*:\\s*high\\b")) f.important = true;
+    return f;
+  }
+  // A row without the property (an older saved row) is unknown, and is never hidden for it.
+  const lacks = (r, k) => r[k] === false;
+
   function renderTable() {
     const f = $("filter").value.trim();
     const m = DeepSearch.makeMatcher(f, "fuzzy");
@@ -199,6 +218,16 @@
     const keptLocal = scored.filter((r) => DeepScore.passesLocal(r, ai));
     const kept = keptLocal.filter((r) => DeepSearch.matchesFolderScope(r, folderScope));
     let list = kept.filter((r) => m.test([r.from, r.subject, r.preview, r.text].join(" ")));
+    const userFlags = FLAG_KEYS.filter((k) => $("flag_" + k).checked);
+    if (userFlags.length) list = list.filter((r) => !userFlags.some((k) => lacks(r, k)));
+    const qf = Object.keys(queryFlags());
+    const showMismatch = $("showMismatch").checked;
+    const mismatch = qf.length ? list.filter((r) => r.fallback && qf.some((k) => lacks(r, k))) : [];
+    if (!showMismatch && mismatch.length) { const drop = new Set(mismatch); list = list.filter((r) => !drop.has(r)); }
+    $("mismatchWrap").hidden = !mismatch.length;
+    $("mismatchText").textContent = (showMismatch ? "Showing " : "Show ") + mismatch.length + " plain-word email" + (mismatch.length === 1 ? "" : "s") +
+      " not matching your filters (" + qf.map((k) => FLAG_NAME[k]).join(", ") + ")";
+    $("flagbar").hidden = !scored.length;
     const greyCount = list.filter((r) => r.grey).length;
     if ($("hideGrey").checked) list = list.filter((r) => !r.grey);
     const k = sort.key, d = sort.dir;
@@ -260,6 +289,7 @@
       (scored.some((r) => r.isNew) ? " <span>\u00b7 " + scored.filter((r) => r.isNew).length + " new</span>" : "") +
       (scored.some((r) => r.gone) ? " <span>\u00b7 " + scored.filter((r) => r.gone).length + " no longer found</span>" : "") +
       (greyCount ? " <span>\u00b7 " + greyCount + " greyed" + ($("hideGrey").checked ? " and hidden" : "") + "</span>" : "") +
+      (mismatch.length && !showMismatch ? " <span>\u00b7 " + mismatch.length + " plain-word hidden (no match for your filters)</span>" : "") +
       (hiddenLocal ? " <span>· " + hiddenLocal + " without \u201c" + esc(info.locals.map((l) => l.text).join("\u201d, \u201c")) + "\u201d hidden</span>" : "") +
       (secs ? " <span>· " + secs + " s</span>" : "");
     renderQcStats(kept.filter((r) => !r.gone).length);
@@ -276,7 +306,7 @@
       searches + (searches === 1 ? " search" : " searches") + " covering " +
       covered + (covered === 1 ? " email" : " emails") + " (" + cached + " were cached) in " + secs + " seconds";
   }
-  const PASS_SHORT = { quoted: "Exact (quoted)", exact: "Exact", unquoted: "Exact (unquoted)", forms: "Word forms", root: "Same root", typos: "Typo", any: "Any word", slice: "Split by year" };
+  const PASS_SHORT = { quoted: "Exact (quoted)", exact: "Exact", unquoted: "Exact (unquoted)", forms: "Word forms", root: "Same root", typos: "Typo", any: "Any word", slice: "Split by date" };
   function passLabel(p, r) {
     if (p.id === "typos" && r && Array.isArray(r.hits)) {
       const typoHit = r.hits.find((h) => (h.kind === "fuzzy" || h.kind === "fix") && h.matched);
@@ -422,7 +452,7 @@
     }
     if (job.status === "done" && !job.history && (job.truncated || scored.length >= 250)) {
       msgs.push(I.history + '<span>Outlook returns about 1,000 results per search at most, so older emails may be missing. ' +
-        '<button type="button" class="linkbtn" id="digOlder">Search again split by year (bypass ~1,000-result limit)</button></span>');
+        '<button type="button" class="linkbtn" id="digOlder">Search again split by date (one search per year, quarter or month)</button></span>');
     }
     $("dym").innerHTML = msgs.map((m) => '<div class="msg">' + m + "</div>").join("");
     $("dym").hidden = !msgs.length;
@@ -562,6 +592,8 @@
     if (again) again.focus();
   });
   $("hideGrey").addEventListener("change", renderTable);
+  FLAG_KEYS.forEach((k) => $("flag_" + k).addEventListener("change", renderTable));
+  $("showMismatch").addEventListener("change", renderTable);
 
   document.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.sort;
@@ -586,13 +618,13 @@
       if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
       return '"' + t.replace(/"/g, '""') + '"';
     };
-    const lines = [["Score", "Hits", "Date", "From", "Subject", "Preview", "Matched", "Found by", "New", "Unread", "Attachment"].map(cell).join(",")];
+    const lines = [["Score", "Hits", "Date", "From", "Subject", "Preview", "Matched", "Found by", "New", "Unread", "Attachment", "Flagged", "Important"].map(cell).join(",")];
     scored.slice().sort((a, b) => b.score - a.score).forEach((r) => lines.push([
       r.score, r.occ || 0, r.ts ? new Date(r.ts).toISOString().slice(0, 16).replace("T", " ") : r.date, r.from, r.subject, r.preview,
       r.hits.filter((h) => h.kind).map((h) => h.term + " (" + DeepScore.KIND_LABEL[h.kind] + ")").join("; "),
       (r.gone ? "Not found now" : r.cached && !r.confirmed ? "Earlier search (not confirmed)" : r.fallback ? "Plain words (filters not applied)" : ((job.passes || [])[r.pass] || {}).label || ""),
       r.isNew ? "yes" : "",
-      r.unread ? "yes" : "", r.attachment ? "yes" : ""].map(cell).join(",")));
+      r.unread ? "yes" : "", r.attachment ? "yes" : "", r.flagged ? "yes" : "", r.important ? "yes" : ""].map(cell).join(",")));
     const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);

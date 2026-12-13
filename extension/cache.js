@@ -127,7 +127,7 @@
     rows.forEach((r) => {
       if (!r.hk) return;
       put[ROW + r.hk] = { key: r.key, hk: r.hk, from: r.from, subject: r.subject, preview: r.preview, date: r.date,
-        ts: r.ts || null, text: r.text, folder: r.folder || "", unread: r.unread, attachment: r.attachment, flagged: r.flagged };
+        ts: r.ts || null, text: r.text, folder: r.folder || "", unread: r.unread, attachment: r.attachment, flagged: r.flagged, important: r.important };
     });
     const { [ROW_LRU]: lru = [] } = await chrome.storage.session.get(ROW_LRU);
     const added = Object.keys(put).map((k) => k.slice(ROW.length));

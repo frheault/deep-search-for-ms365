@@ -247,12 +247,13 @@ async function cancelRunningJobs(exceptId) {
 
 async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, folder, fuzzy, form, force }) {
   raw = String(raw || "").trim();
-  if (!raw) return null;
+  if (!raw || !self.DeepSearch.hasMinChars(raw)) return null; // one rule for every way in (popup, form, Outlook box, menu, Refresh)
   folder = folder || "all";
   fuzzy = fuzzy !== false;
   const settings = await getSettings();
   const mailbox = await resolveMailboxForId(sourceTabId, settings);
-  const id = self.DeepSearch.searchId({ raw, history: !!history, folder, fuzzy, mailbox });
+  const id = self.DeepSearch.searchId({ raw, history: !!history, folder, fuzzy, mailbox,
+    slice: history ? (Number(settings.historyYears) || 3) + settings.sliceBy : "" }); // another split setting is another search
   const reportUrl = chrome.runtime.getURL("report.html?job=" + id);
 
   // Record in encrypted local search history (auto-pruned by cacheDays).
@@ -303,7 +304,7 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
     count: 0, rows: [], started: Date.now(), finished: null, error: null,
     truncated: false, fallbacks: [], cache: null, history: years, fuzzy, force: !!force,
     stats: { searchesRun: 0, emailsScanned: 0, cachedCount: 0 },
-    // Searching older mail quarter by quarter needs room for more results.
+    // Searching period by period needs room for more results.
     max: years ? Math.max(600, Number(settings.maxResults) || 150) : Number(settings.maxResults) || 150
   });
   if (!passes.length) {
@@ -462,7 +463,12 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "m365-deep-search" && info.selectionText) {
-    startJob({ raw: info.selectionText.trim(), sourceTabId: tab && tab.id });
+    startJob({ raw: info.selectionText.trim(), sourceTabId: tab && tab.id }).then((id) => {
+      if (id) return;
+      // Too short to search: no page to show it on, so flag it on the toolbar icon for a moment.
+      chrome.action.setBadgeText({ text: "!" });
+      setTimeout(() => chrome.action.setBadgeText({ text: "" }), 3000);
+    }).catch(() => {});
   }
 });
 
@@ -534,6 +540,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         unread: !!r.unread,
         attachment: !!r.attachment,
         flagged: !!r.flagged,
+        important: !!r.important,
         pass: Number.isInteger(r.pass) && r.pass >= 0 ? r.pass : 0,
         fallback: !!r.fallback
       }));

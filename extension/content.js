@@ -136,7 +136,7 @@
   // Deep search = open the report tab; this Outlook tab collects the results.
   async function deepSearch(raw, opts) {
     raw = String(raw || "").trim();
-    if (!raw) return false;
+    if (!raw || !DeepSearch.hasMinChars(raw)) return false;
     try {
       chrome.runtime.sendMessage({
         type: "startJob",
@@ -152,7 +152,7 @@
   async function deepSearchFromBox() {
     const input = findSearchInput();
     const raw = input ? input.value.trim() : "";
-    if (!raw) { openPanel(); return; }  // empty box: offer the form instead
+    if (!raw || !DeepSearch.hasMinChars(raw)) { openPanel(); return; }  // empty or too short: offer the form instead
     deepSearch(raw);
   }
 
@@ -348,12 +348,16 @@
       if (v) { ts = v; fullDate = el.getAttribute("title"); break; }
     }
     if (!ts && date) ts = parse(date);
+    // Importance shows as an icon with a label such as "High importance" / "Importance élevée".
+    const impEl = r.querySelector('[aria-label*="mportance" i], [title*="mportance" i]');
+    const impText = impEl ? (impEl.getAttribute("aria-label") || "") + " " + (impEl.getAttribute("title") || "") : ""; // the icon's label only: a subject saying "high importance" must not count
     return {
       key: rowKey(r), from, subject, preview, folder, date: date || fullDate, ts,
       text: (lines.join(" · ") || aria).slice(0, 1200),
       unread: /\bunread\b|\bnon lu/i.test(aria),
       attachment: /attachment|pièce jointe|pièces jointes/i.test(flagText),
-      flagged: /\bflagged\b|\bindicateur\b/i.test(aria)
+      flagged: /\bflagged\b|\bindicateur\b/i.test(aria),
+      important: /(high|haute|[ée]lev[ée]e)\s+importance|importance\s*[:\-]?\s*(high|haute|[ée]lev[ée]e)/i.test(impText)
     };
   }
   function scrollParent(el) {

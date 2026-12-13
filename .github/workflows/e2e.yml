@@ -1,0 +1,23 @@
+name: Full end-to-end
+# The full suite loads the real extension and takes about 8 minutes, so it runs weekly and on demand
+# instead of on every push (the quick checks in ci.yml cover pushes).
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm ci || npm install
+      - run: npx playwright install --with-deps chromium
+      - name: End-to-end tests
+        run: npm run test:e2e
+        env: { CI: "1" }
+      - name: Dock tests
+        run: npm run test:dock
+        env: { CI: "1" }

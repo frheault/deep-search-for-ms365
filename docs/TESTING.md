@@ -18,7 +18,7 @@ Use a mailbox with at least a few hundred emails. Optionally disable **Settings 
 | # | Action | Expected |
 |---|---|---|
 | 1 | Click the extension icon in Chrome's toolbar | Popup opens below the icon on **Advanced** (does not open a tab immediately). |
-| 2 | Inspect form labels and layout | `Must have (AND)`, `Any of (OR)`, `Exact phrase ("")`; `Include older mail` above `More options`; `Look in` inside `More options`. |
+| 2 | Inspect form labels and layout | `Must have (AND)`, `Any of (OR)`, `Exact phrase ("")`; `Split by date` above `More options`; `Look in` inside `More options`. |
 | 3 | Run a search for a known word | A results panel opens at the bottom of the Outlook tab; the Outlook tab shows the active-search banner + magnifying glass favicon until done. |
 | 4 | Submit the exact same search again after it finished | The finished results show again at once; **Refresh** re-runs it from scratch. |
 | 5 | Click **Stop** on the Outlook banner mid-search, then wait 10 s | Stops remaining passes, the banner stays gone (it must not come back), favicon restored, collected results kept. |

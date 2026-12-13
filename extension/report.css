@@ -217,6 +217,10 @@ tr.fresh td { animation: fresh 2s ease-out; }
 .term-chip[aria-pressed=false] { background: transparent; border-style: dashed; border-color: var(--ds-stroke1); color: var(--ds-fg3); text-decoration: line-through; }
 .term-chip:focus-visible { outline: 2px solid var(--ds-fg1); outline-offset: 1px; }
 .term-chip .n { font-variant-numeric: tabular-nums; opacity: .8; }
+.flagbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 6px 0 0; font-size: 12px; }
+.flagopt { display: inline-flex; align-items: center; gap: 6px; color: var(--ds-fg2); cursor: pointer; }
+.flagopt input { accent-color: var(--ds-brand); margin: 0; }
+.flagopt.mismatch { margin-left: auto; }
 .hidegrey { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--ds-fg2); cursor: pointer; }
 .hidegrey input { accent-color: var(--ds-brand); margin: 0; }
 tr.grey td { opacity: .38; }

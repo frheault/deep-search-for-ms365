@@ -36,12 +36,12 @@
     return activeTab && activeTab.id;
   }
 
-  function hasMinChars(raw) {
-    return String(raw || "").replace(/[+\-"*()]/g, "").trim().length >= 3;
-  }
+  const hasMinChars = DeepSearch.hasMinChars;
   function run(raw, opts) {
     if (!hasMinChars(raw)) {
-      if ($("qWarn") && !$("f").hidden) $("qWarn").hidden = false;
+      // Whichever tab is showing: the Saved tab has its own line, as the Quick one is hidden there.
+      const w = !$("f").hidden ? $("qWarn") : !$("saved").hidden ? $("savedWarn") : null;
+      if (w) w.hidden = false;
       return;
     }
     chrome.runtime.sendMessage({
@@ -63,6 +63,7 @@
       $("tab-" + name).setAttribute("aria-selected", String(name === which));
       $(panel).hidden = name !== which;
     });
+    $("savedWarn").hidden = true;
     if (remember) chrome.storage.local.set({ lastTab: which });
     if (which === "adv") adv.focus(); else if (which === "quick") $("q").focus();
     if (which === "saved") renderLists();
@@ -101,7 +102,7 @@
     const when = entry.lastUsed || entry.at;
     return '<li><button type="button" class="q-run" data-q="' + esc(entry.q) + '" data-h="' + (entry.history ? 1 : 0) + '" data-z="' + (entry.fuzzy === false ? 0 : 1) + '" data-f="' + esc(entry.folder || "all") + '" title="Run this search">' +
       DSIcons.search + '<span class="q-text">' + esc(entry.q) + "</span>" +
-      (entry.history ? '<span class="q-tag">by year</span>' : "") +
+      (entry.history ? '<span class="q-tag">by date</span>' : "") +
       (when ? '<span class="q-when">' + ago(when) + "</span>" : "") + "</button>" +
       '<button type="button" class="icon-btn q-act" data-act="' + (kind === "saved" ? "unsave" : "save") + '" data-q="' + esc(entry.q) +
       '" data-h="' + (entry.history ? 1 : 0) + '" data-f="' + esc(entry.folder || "all") + '" title="' + (kind === "saved" ? "Remove from saved" : "Save this search") + '" aria-label="' +

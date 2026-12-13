@@ -16,7 +16,8 @@
   const DEFAULTS = {
     targets: { outlook: true, m365: false, sharepoint: false },
     maxResults: 150,
-    historyYears: 3,          // "Include older mail": how far back, searched one quarter at a time
+    historyYears: 3,          // "Split by date": how far back to go
+    sliceBy: "year",          // "Split by date": one search per year | quarter | month
     cache: true,              // remember searches (hashes on disk, text in memory only)
     cacheDays: 30,            // days to retain hashed cache and encrypted search history
     theme: "system",          // system | light | dark
@@ -626,7 +627,36 @@
   function ymd(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
   const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-  // opts.history: years of older mail to search one quarter at a time, to get past
+  // ---------- date slices ----------
+  // A wide search is cut into one search per period (year, quarter or month), newest first, because
+  // Outlook returns at most about 1,000 results per search: every slice gets its own ~1,000.
+  const SLICE_UNITS = { year: 12, quarter: 3, month: 1 };
+  const MAX_SLICES = 121; // 10 years of months (plus the current one): a typo such as received>=0001-01-01 can't queue thousands of searches
+  function sliceStart(d, unit) {
+    const m = unit === "year" ? 0 : unit === "quarter" ? Math.floor(d.getMonth() / 3) * 3 : d.getMonth();
+    return new Date(d.getFullYear(), m, 1);
+  }
+  function addPeriod(d, unit, n) { return new Date(d.getFullYear(), d.getMonth() + SLICE_UNITS[unit] * n, 1); }
+  function sliceLabel(d, unit) {
+    return unit === "year" ? "Year " + d.getFullYear()
+      : unit === "quarter" ? "Q" + (Math.floor(d.getMonth() / 3) + 1) + " " + d.getFullYear()
+      : MONTH_SHORT[d.getMonth()] + " " + d.getFullYear();
+  }
+  // Periods covering [lower, upper), newest first, with the oldest and newest clipped to the bounds.
+  function sliceRanges(lower, upper, unit) {
+    const out = [];
+    if (!(lower < upper)) return out;
+    let start = sliceStart(new Date(upper.getFullYear(), upper.getMonth(), upper.getDate() - 1), unit);
+    let end = addPeriod(start, unit, 1);
+    while (end > lower && out.length < MAX_SLICES) {
+      out.push({ start: start < lower ? lower : start, end: end > upper ? upper : end, label: sliceLabel(start, unit) });
+      end = start;
+      start = addPeriod(start, unit, -1);
+    }
+    return out;
+  }
+
+  // opts.history: years of older mail to search period by period (settings.sliceBy), to get past
   // Outlook's limit of about 1,000 results per search.
   function buildPasses(raw, settings, opts) {
     const s = Object.assign({}, DEFAULTS, settings || {});
@@ -681,60 +711,47 @@
     const years = Number(opts.history) || 0;
     if (years > 0 && passes.length) {
       const now = opts.now ? new Date(opts.now) : new Date();
+      const unit = SLICE_UNITS[s.sliceBy] ? s.sliceBy : "year";
       const hasDate = /\b(received|sent)\s*(:|>|<)/i.test(raw);
+      const addSlices = (ranges, base) => ranges.forEach((r) => {
+        const dateKql = "received>=" + ymd(r.start) + " AND received<" + ymd(r.end);
+        passes.push({ id: "slice", label: r.label, kql: base ? "(" + base + ") AND " + dateKql : dateKql });
+      });
       if (!hasDate) {
+        // One pass per period, newest first: from the end of the current period back `years` years.
         const base = (passes.find((p) => p.id === "forms") || passes[0]).kql;
-        // One pass per year, newest first, starting with the current year.
-        let end = new Date(now.getFullYear() + 1, 0, 1);
-        let start = new Date(now.getFullYear(), 0, 1);
-        for (let i = 0; i < years; i++) {
-          const label = "Year " + start.getFullYear();
-          passes.push({ id: "slice", label, kql: "(" + base + ") AND received>=" + ymd(start) + " AND received<" + ymd(end) });
-          end = start;
-          start = new Date(start.getFullYear() - 1, 0, 1);
-        }
+        const lower = new Date(now.getFullYear() - years, now.getMonth(), now.getDate());
+        addSlices(sliceRanges(lower, addPeriod(sliceStart(now, unit), unit, 1), unit), base);
       } else {
-        // Explicit YYYY-MM-DD date range: slice year by year within those bounds if the span exceeds ~1 year.
-        const parseYmd = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+        // Explicit YYYY-MM-DD bounds: slice within them. Only done when the bounds are plain AND-ed terms
+        // (no parentheses or OR, and not negated), so taking them out of the text can't change its meaning.
+        const parseYmd = (x) => { const [y, m, d] = x.split("-").map(Number); return new Date(y, m - 1, d); };
         const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-        let lower = null, upper = null;
-        const rangeRe = /\breceived\s*(>=|<=|>|<)\s*(\d{4}-\d{2}-\d{2})\b/gi;
-        let rm;
-        while ((rm = rangeRe.exec(raw)) !== null) {
-          const op = rm[1], dt = parseYmd(rm[2]);
+        const boundRe = /\b(received)\s*(>=|<=|>|<)\s*(\d{4}-\d{2}-\d{2})\b/gi;
+        const hasOtherDate = /\b(received\s*:|sent\s*(:|>|<))/i.test(raw);
+        const plain = !/[()]|\bOR\b|\|\|/.test(raw);
+        let lower = null, upper = null, negated = false, rm;
+        while ((rm = boundRe.exec(raw)) !== null) {
+          if (/(\bNOT\s*|-\s*)$/i.test(raw.slice(0, rm.index))) negated = true;
+          const op = rm[2], dt = parseYmd(rm[3]);
           if (op === ">=") lower = !lower || dt > lower ? dt : lower;
           else if (op === ">") { const d1 = addDays(dt, 1); lower = !lower || d1 > lower ? d1 : lower; }
           else if (op === "<=") { const d1 = addDays(dt, 1); upper = !upper || d1 < upper ? d1 : upper; }
           else if (op === "<") upper = !upper || dt < upper ? dt : upper;
         }
-        const hasOtherDate = /\b(received\s*:|sent\s*(:|>|<))/i.test(raw);
-        if ((lower || upper) && !hasOtherDate) {
+        if ((lower || upper) && !hasOtherDate && plain && !negated) {
           if (!upper) upper = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
           if (!lower) lower = new Date(upper.getFullYear() - years, upper.getMonth(), upper.getDate());
-          const spanDays = (upper - lower) / 86400000;
-          if (spanDays > 366) {
+          const ranges = sliceRanges(lower, upper, unit);
+          if (ranges.length > 1) {
             const stripped = raw
-              .replace(/\breceived\s*(?:>=|<=|>|<)\s*\d{4}-\d{2}-\d{2}\b/gi, " ")
+              .replace(/\+?\breceived\s*(?:>=|<=|>|<)\s*\d{4}-\d{2}-\d{2}\b/gi, " ")
               .replace(/\bAND\s+(?=AND\b|$)/gi, " ")
               .replace(/^\s*AND\b|\bAND\s*$/gi, " ")
               .replace(/\s+/g, " ")
               .trim();
             const basePasses = stripped ? buildPasses(stripped, s, { fuzzy: opts.fuzzy, now: opts.now, history: 0 }) : [];
-            const base = basePasses.length ? (basePasses.find((p) => p.id === "forms") || basePasses[0]).kql : "";
-            let yStart = new Date(upper.getFullYear(), 0, 1);
-            if (yStart >= upper) yStart = new Date(yStart.getFullYear() - 1, 0, 1);
-            let yEnd = new Date(yStart.getFullYear() + 1, 0, 1);
-            while (yEnd > lower) {
-              const sDate = yStart < lower ? lower : yStart;
-              const eDate = yEnd > upper ? upper : yEnd;
-              if (sDate < eDate) {
-                const label = "Year " + sDate.getFullYear();
-                const dateKql = "received>=" + ymd(sDate) + " AND received<" + ymd(eDate);
-                passes.push({ id: "slice", label, kql: base ? "(" + base + ") AND " + dateKql : dateKql });
-              }
-              yEnd = yStart;
-              yStart = new Date(yStart.getFullYear() - 1, 0, 1);
-            }
+            addSlices(ranges, basePasses.length ? (basePasses.find((p) => p.id === "forms") || basePasses[0]).kql : "");
           }
         }
       }
@@ -992,7 +1009,7 @@
   function searchId(opts) {
     const o = opts || {};
     const normQ = String(o.raw || "").trim().replace(/\s+/g, " ").toLowerCase();
-    const key = [normQ, o.history ? "1" : "0", o.folder || "all", o.fuzzy === false ? "0" : "1", o.mailbox || ""].join("|");
+    const key = [normQ, o.history ? "1" : "0", o.folder || "all", o.fuzzy === false ? "0" : "1", o.mailbox || "", o.slice || ""].join("|");
     let h1 = 0x811c9dc5, h2 = 0x01000193;
     for (let i = 0; i < key.length; i++) {
       const c = key.charCodeAt(i);
@@ -1017,7 +1034,21 @@
     return out;
   }
 
-  const api = { cleanRowLines, DEFAULTS, parse, buildQuery, buildTargets, parseSynonyms, wordForms, stem, explainText,
+  // A search needs a term of at least 3 characters (2 for Chinese, Japanese and Korean, where one
+  // character is a word). Operators, field names (from:), quotes and date bounds don't count, so
+  // "from:x" and "+a +b" are refused, while "from:bob" and "+budget" are fine. One shared rule for
+  // the popup, the form, the Outlook box and the background job.
+  const MIN_CHARS = 3;
+  function hasMinChars(raw) {
+    const text = String(raw || "")
+      .replace(/\b(?:received|sent)\s*(?:>=|<=|>|<)\s*\d{4}-\d{2}-\d{2}\b/gi, " ")
+      .replace(/\b[a-z]+:/gi, " ")
+      .replace(/\b(?:AND|OR|NOT)\b/g, " ");
+    return text.split(/[\s+\-"*()<>=,;]+/).some((w) =>
+      /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(w) ? w.length >= 2 : w.length >= MIN_CHARS);
+  }
+
+  const api = { cleanRowLines, hasMinChars, MIN_CHARS, SLICE_UNITS, DEFAULTS, parse, buildQuery, buildTargets, parseSynonyms, wordForms, stem, explainText,
     formToQuery, makeMatcher, lev, maxTypos, typoVariants, buildPasses, cleanInput, suggest, isKnownWord,
     plainQuery, parseOutlookDate, FOLDER_SCOPES, classifyFolder, matchesFolderScope, searchId,
     sanitizeOutlookHost, sanitizeM365Host, sanitizeSharepointHost };
