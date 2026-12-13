@@ -16,9 +16,12 @@ async function test(name, fn) {
 }
 
 (async () => {
+  const args = [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`];
+  if (process.env.CI) args.unshift("--no-sandbox");
+  else if (!process.env.HEADED) args.unshift("--headless=new");
   const ctx = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(os.tmpdir(), "ds-dock-")), {
     headless: false, viewport: { width: 1280, height: 800 }, executablePath: process.env.CHROME_BIN || undefined,
-    args: ["--headless=new", `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`]
+    args
   });
   let csp = null; // a page rule that forbids framing anything but Outlook itself
   await ctx.route("https://outlook.office.com/**", (r) => r.fulfill({ contentType: "text/html", body: MOCK, headers: csp ? { "Content-Security-Policy": csp } : {} }));

@@ -21,10 +21,13 @@ async function test(name, fn) {
 
 (async () => {
   const chromeBin = process.env.CHROME_BIN || undefined;
+  const args = [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`];
+  if (process.env.CI) args.unshift("--no-sandbox");
+  else if (!process.env.HEADED) args.unshift("--headless=new");
   const ctx = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(os.tmpdir(), "ds-profile-")), {
     headless: false, viewport: { width: 1280, height: 800 },
     executablePath: chromeBin,
-    args: ["--headless=new", `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`]
+    args
   });
   await ctx.route("https://outlook.office.com/**", (r) => r.fulfill({ contentType: "text/html", body: MOCK }));
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent("serviceworker");
