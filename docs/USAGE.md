@@ -2,11 +2,11 @@
 
 ## Starting a search
 
-- **Toolbar icon** (or `Alt+Shift+F`): opens the popup below the icon on the **Advanced** tab. Fill fields and click **Deep search**; the results open in the panel at the bottom of your Outlook tab (see Results page).
+- **Toolbar icon** (or `Alt+Shift+F`): opens the popup below the icon on the **Advanced** tab. Fill fields (at least 3 characters) and click **Deep search**; the results open in the panel at the bottom of your Outlook tab (see Results page).
 - **Inside Outlook**: type in Outlook's search bar and click **Deep search** (`Alt+Shift+D`), or click the dropdown arrow for the Advanced form and Refine tool.
 - **Context menu**: select text on any page, right-click, and choose **Deep search Outlook**.
 
-While a search runs, the Outlook tab displays a status banner with a **Stop** button and a temporary magnifying glass favicon. Both revert automatically when the search finishes. Only one search runs at a time: starting another search, or closing the results panel, cancels the running one (what it had already finished stays remembered).
+While a search runs, the Outlook tab is dimmed and displays a status banner with a **Stop** button (or press `Esc`) and a temporary magnifying glass favicon. Both revert automatically when the search finishes. Only one search runs at a time: starting another search, or closing the results panel, cancels the running one (what it had already finished stays remembered).
 
 ## Advanced form
 
@@ -39,7 +39,7 @@ Tip: Outlook's own layout setting (Settings > Mail > Layout) can show the previe
 
 By default the results open as a panel at the bottom of the Outlook tab: drag its top edge to resize, use the buttons for collapse, taller/shorter, open in a window, and close (closing stops a search that is still running). It collapses by itself when you open an email or the Deep Search form. Settings > Appearance > "Results open in" switches to a window or a tab.
 
-- **Folders** and **Sort by** dropdowns filter and sort without re-running the search.
+- **Folders** and **Sort by** dropdowns filter and sort without re-running the search. The **Matched** column shows which pass found each email, including the matched word for typos (for example `Typo: biseau`).
 - **Filter results** (`/`) performs fuzzy filtering; **Score using** toggles individual terms off/on to rescore.
 - **Refresh** forces a fresh re-run in the same place; **Save search** pins the query; **Export** downloads a CSV.
 - **Only show** (Has attachment, Unread, Flagged, Important) filters the list; the count shows how many are left ("57 emails · 19 shown"). Emails where none of your words shows (not in the sender, subject, preview or an attachment) are left out, since that is Outlook matching loosely; the count line lists them under "hidden".
@@ -58,7 +58,7 @@ Each email gets a score from 0 to 100. Every search word (or group of `OR` alter
 - **Match kind**: exact word 1.0, did-you-mean spelling 0.95, other form (plural, -ed, -ing, synonym) 0.8, same root 0.6, part of a word 0.5, typo 0.45.
 - **Where it was seen**: subject 1.0, sender 0.75, preview 0.6. A word seen in several fields adds up (as BM25F pools fields), capped at 1.
 - **Bonuses** (up to 10% of a word's score): repeated occurrences, matches in several fields, and a subject that starts with the word.
-- **Words you can't see**: what shows in the sender, subject or preview is proof. A word that doesn't show (marked `word?`) only *may* be in the rest of the email or an attachment, so it gets little: 0.12 times how strict the pass was (exact 1.0, forms 0.8, root 0.6, typos 0.45, any-word 0.15).
+- **Words you can't see**: what shows in the sender, subject or preview is proof. A word confirmed in an attachment shows an attachment chip (`in an attachment`). A word that doesn't show anywhere visible (marked `word?`) only *may* be in the rest of the email or an attachment, so it gets little: 0.12 times how strict the pass was (exact 1.0, forms 0.8, root 0.6, typos 0.45, any-word 0.15).
 - **Coverage**: the score is multiplied by 0.7 + 0.3 × the share of your words that show (like Lucene's classic "coord" factor), so an email showing all your words beats one showing a single word, even in the subject.
 - **Nearness**: up to 6 points when different words sit close together in one field (the shortest run of words holding the most of them).
 - **Penalties**: excluded (`-`) words shown in the email, a required word missing in an any-word pass, and emails found only by the plain-word retry.
