@@ -55,8 +55,8 @@ console.log("advanced form");
 test("people: either, both, not, wildcard multi-word, quoted exact", () => {
   assert.strictEqual(D.formToQuery({ from: "alice, bob" }), "(from:alice OR from:bob)");
   assert.strictEqual(D.formToQuery({ to: "alice AND bob" }), "(to:alice AND to:bob)");
-  assert.strictEqual(D.formToQuery({ from: "maxime gmail" }), "(from:*maxime* AND from:*gmail*)");
-  assert.strictEqual(D.formToQuery({ to: "maxime gmail" }), "(to:*maxime* AND to:*gmail*)");
+  assert.strictEqual(D.formToQuery({ from: "alex example" }), "(from:*alex* AND from:*example*)");
+  assert.strictEqual(D.formToQuery({ to: "alex example" }), "(to:*alex* AND to:*example*)");
   assert.strictEqual(D.formToQuery({ from: '"Marie Tremblay" -newsletter' }), 'from:"Marie Tremblay" -from:newsletter');
 });
 test("form filters can be left out of the query (the results page applies them)", () => {

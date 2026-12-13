@@ -802,7 +802,7 @@
     if (any.length === 1) parts.push((parts.length ? "AND " : "") + any[0]);
     else if (any.length > 1) parts.push((parts.length ? "AND " : "") + "(" + any.join(" OR ") + ")");
     // People fields: "a, b" or "a OR b" = either; "a AND b" or "a + b" = both; "-c" = not c.
-    // Unquoted multi-word input like "maxime gmail" becomes (from:*maxime* AND from:*gmail*);
+    // Unquoted multi-word input like "alex example" becomes (from:*alex* AND from:*example*);
     // quoted "Marie Tremblay" stays an exact phrase from:"Marie Tremblay".
     const person = (field, rawName) => {
       const trimmed = String(rawName || "").trim();
