@@ -1,6 +1,7 @@
 # Changelog
 
 ## 4.0.0
+- Results page: ticking "Show N plain-word emails" or "Include N found in attachments" no longer changes the line (the label kept switching between "Show" and "Showing", and the attachments box appeared and disappeared), so the options no longer jump to another line.
 - The Outlook banner shows the right count during a step with a short list ("0 found" while the panel already showed 9).
 - Fix: senders whose avatar shows first-and-last initials ("SB" for "Smith, Alex B") had the initials taken as the sender, the name as the subject, and the subject lost. Outlook's own avatar initials are now read from the row and skipped.
 - Results page: the email count no longer wraps into a narrow column (the filter box shrinks first); "Include N found in attachments" no longer counts plain-word emails that are already hidden for not matching your filters. Search tips pop-over is wider and no longer cuts off long rows.

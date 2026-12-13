@@ -74,7 +74,7 @@
     cursor: help; }
   .dsh-btn:hover { background: var(--ds-bg-hover); }
   .dsh-btn .ic { width: 16px; height: 16px; }
-  .dsh-pop { position: fixed; z-index: 2147483001; width: 340px; max-width: calc(100vw - 16px); overflow: auto; box-sizing: border-box;
+  .dsh-pop { position: fixed; z-index: 2147483001; width: 380px; max-width: calc(100vw - 16px); overflow: auto; box-sizing: border-box;
     background: var(--ds-bg1); color: var(--ds-fg1); border-radius: var(--ds-radius-l); box-shadow: var(--ds-shadow16);
     border: 1px solid var(--ds-stroke2); padding: 12px 14px; font-size: 12px; line-height: 16px; text-align: left; }
   .dsh-pop[hidden] { display: none; }
@@ -82,7 +82,8 @@
   .dsh-pop h4 { margin: 10px 0 4px; font-size: 12px; font-weight: 600; color: var(--ds-fg2); }
   .dsh-pop table { border-collapse: collapse; width: 100%; }
   .dsh-pop td { padding: 3px 0; vertical-align: top; color: var(--ds-fg2); }
-  .dsh-pop td:first-child { width: 46%; padding-right: 8px; white-space: nowrap; }
+  .dsh-pop td:first-child { width: 46%; padding-right: 8px; }
+  .dsh-pop td:first-child code { white-space: nowrap; display: inline-block; margin: 0 2px 2px 0; }
   .dsh-pop code { font: 12px/16px var(--ds-mono); background: var(--ds-bg3); color: var(--ds-fg1);
     padding: 1px 4px; border-radius: 2px; border: 1px solid var(--ds-stroke2); }
   .dsh-pop p { margin: 8px 0 0; color: var(--ds-fg3); }`;
@@ -154,7 +155,7 @@
     const place = () => {
       const r = btn.getBoundingClientRect();
       const vw = window.innerWidth, vh = window.innerHeight;
-      const w = Math.min(340, vw - 16);
+      const w = Math.min(380, vw - 16);
       pop.style.position = "fixed";
       pop.style.width = w + "px";
       pop.style.left = Math.round(Math.max(8, Math.min(r.right - w, vw - w - 8))) + "px";

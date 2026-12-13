@@ -83,7 +83,7 @@ html.embedded .hidden-notice { display: none !important; } /* docked: this page 
 /* ---- results ---- */
 .results { max-width: 1440px; margin: 0 auto; padding: 16px 24px 96px; }
 .commandbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
-.summary { margin: 0; flex: 1; font-size: 16px; line-height: 22px; font-weight: 600; }
+.summary { margin: 0; flex: 1 0 auto; white-space: nowrap; font-size: 16px; line-height: 22px; font-weight: 600; }
 .summary span { color: var(--ds-fg3); font-size: 14px; font-weight: 400; }
 .search-box { display: flex; align-items: center; gap: 6px; height: 32px; width: 300px; padding: 0 6px 0 8px;
   background: var(--ds-bg1); border: 1px solid var(--ds-stroke1); border-bottom-color: var(--ds-stroke-accessible);
@@ -316,3 +316,7 @@ html.embedded .on-brand .dsh-btn:hover { background: var(--ds-bg-hover); }
 html.embedded .stepdots { color: var(--ds-fg2); }
 html.embedded .stepdots i { background: var(--ds-stroke2); }
 html.embedded .stepdots i.done, html.embedded .stepdots i.active { background: var(--ds-brand-fg); }
+.summary .hidwhy ul { white-space: normal; }
+/* The filter box gives way first, so the count and the buttons stay on one line */
+.search-box { width: auto; flex: 1 1 150px; min-width: 150px; max-width: 300px; }
+.summary { flex-grow: 0; margin-right: auto; }

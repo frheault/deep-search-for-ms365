@@ -368,17 +368,21 @@
     if (mismatch.length !== lastMismatch) { lastMismatch = mismatch.length; renderMessages(); }
     const why = qf.filter((k) => mismatch.some((r) => lacks(r, k))).map((k) => FLAG_NAME[k]);
     if (mismatch.some(badFrom)) why.push(pf.from.length ? "not from " + pf.from.join(" or ") : "from " + pf.notFrom.join(" or "));
+    // Emails whose words are only in attachments (see below). Whether their box shows is decided
+    // before the plain-word rows are dropped, so ticking one box never makes the other appear or go.
+    const attachOnly = (r) => hasWords && Array.isArray(r.hits) && !r.hits.some((h) => h.kind) && (r.hits.some((h) => h.attach) || !!r.attachment);
+    const anyAttachOnly = list.some(attachOnly);
     if (!showMismatch && mismatch.length) { const drop = new Set(mismatch); list = list.filter((r) => !drop.has(r)); }
     $("mismatchWrap").hidden = !mismatch.length;
-    $("mismatchText").textContent = (showMismatch ? "Showing " : "Show ") + mismatch.length + " plain-word email" + (mismatch.length === 1 ? "" : "s") +
+    // Same words ticked or not: the line must not change length (and wrap) when toggled.
+    $("mismatchText").textContent = "Show " + mismatch.length + " plain-word email" + (mismatch.length === 1 ? "" : "s") +
       " not matching your filters (" + why.join(", ") + ")";
     // Emails whose words are only in attachments: kept, with a way to hide them.
     // Counted after the plain-word rows that don't match your filters are left out, so the number
     // is what ticking the box actually adds.
-    const attachOnly = (r) => hasWords && Array.isArray(r.hits) && !r.hits.some((h) => h.kind) && (r.hits.some((h) => h.attach) || !!r.attachment);
     const attachN = list.filter(attachOnly).length;
     const inclAttach = $("includeAttach").checked;
-    $("attachOnlyWrap").hidden = !attachN;
+    $("attachOnlyWrap").hidden = !anyAttachOnly;
     $("attachOnlyText").textContent = "Include " + attachN + " found in attachments";
     if (!inclAttach) list = list.filter((r) => !attachOnly(r));
     const attachHidden = inclAttach ? 0 : attachN;

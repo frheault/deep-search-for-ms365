@@ -327,12 +327,13 @@
   }
 
   // Only Outlook's own marker counts: the row's label ("Has attachments", "Comporte des pièces
-  // jointes") or its paperclip / attachment chips. Not the preview text: an email that says
+  // jointes") or its paperclip icon (not class names such as .av-container, which change).
+  // Not the preview text: an email that says
   // "see the attached file" or "voir la pièce jointe" in its text has no attachment for that.
   const ATTACH_LABEL = /\b(has|with|contains?) attachments?\b|\b(comporte|contient|avec) (des |une )?pi[eè]ces? jointes?\b/i;
   function hasAttachment(r, aria) {
     if (ATTACH_LABEL.test(aria)) return true;
-    return !!r.querySelector('[data-icon-name*="Attach" i], [aria-label*="attachment" i]:not([role=option]), [aria-label*="pièce jointe" i], [aria-label*="pièces jointes" i], .av-container');
+    return !!r.querySelector('[data-icon-name*="Attach" i], [aria-label*="attachment" i]:not([role=option]), [aria-label*="pièce jointe" i], [aria-label*="pièces jointes" i]');
   }
   function extractRow(r) {
     const aria = r.getAttribute("aria-label") || "";
@@ -341,7 +342,8 @@
     let date = "";
     const restRaw = [];
     lines.forEach((l) => { if (!date && DATE_RE.test(l)) date = l; else restRaw.push(l); });
-    const rest = self.DeepSearch.cleanRowLines(restRaw); // without avatar initials and "Externe" / "Non lu" tags
+    const av = r.querySelector('.fui-Avatar__initials, [id$="__initials"]');
+    const rest = self.DeepSearch.cleanRowLines(restRaw, av && av.textContent); // without avatar initials and "Externe" / "Non lu" tags
     const from = rest[0] || "";
     const subject = rest[1] || "";
     const tail = rest.slice(2);
@@ -953,8 +955,10 @@
       const flush = (frac) => {
         report(jobId, Object.assign({ progress: pct(i, frac), newRows: batch.splice(0) }, meta));
       };
+      const bannerCount = () => { if (!cancelled()) showBanner("Deep Search: step " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch); };
       if (!noResultsShown()) grab();
       flush(0.25);
+      bannerCount(); // a short list is never scrolled: show its count now
 
       const first = findRows()[0];
       const scroller = first && !noResultsShown() && scrollParent(first);
@@ -1001,7 +1005,7 @@
             grab();
             if (found.size > nBefore || findRows().length > rowsBefore || scroller.scrollHeight > heightBefore) idleAtBottom = 0;
           }
-          if (!cancelled()) showBanner("Deep Search: step " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch);
+          bannerCount();
           const frac = 0.25 + 0.75 * Math.min(1, scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight));
           flush(frac);
         }

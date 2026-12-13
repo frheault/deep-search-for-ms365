@@ -1,6 +1,7 @@
 // Store screenshots and promo tiles, made by running the real extension against scene.html, a
 // stand-in webmail page filled with invented people and emails. No real mailbox is involved.
-// Run: node scripts/store-shots/shoot.js [outDir]   (then: python3 scripts/store-shots/finish.py outDir)
+// Run: node scripts/store-shots/shoot.js [outDir]   (npm run build first is not needed: it loads extension/)
+// Writes raw-*.png; copy them to docs/screenshots and docs/promo under their store names.
 // Captures at the store size (1280x800). The results panel is an extension frame inside the page;
 // at a 2x scale factor Chromium paints it at the wrong width in screenshots, so 1x is used.
 "use strict";
@@ -31,7 +32,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const swP = ctx.serviceWorkers()[0] ? null : ctx.waitForEvent("serviceworker", { timeout: 60000 });
   await ctx.route("https://outlook.office.com/**", (r) => r.fulfill({ contentType: "text/html", body: SCENE }));
   const sw = ctx.serviceWorkers()[0] || await swP;
-  await sw.evaluate(() => chrome.storage.local.set({ dockHeight: 520 }));
+  await sw.evaluate(() => chrome.storage.local.set({ dockHeight: 600 }));
   const extId = new URL(sw.url()).host;
 
   const ol = await ctx.newPage();
@@ -78,10 +79,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await open("light");
   const id3 = await sw.evaluate((t) => startJob({ raw: "budjet forcast", sourceTabId: t, history: false, force: true }), await tabId());
   f = await dockFrame();
-  for (let n = 0; n < 200; n++) {
+  for (let n = 0; n < 600; n++) {
     const j = await job(id3);
-    const rows = await f.$$("#tbody tr").catch(() => []);
-    if (j && j.status === "running" && (j.passStep || 0) >= 3 && rows.length >= 2) break;
+    const rows = await f.$$("#tbody tr:not(.divider)").catch(() => []);
+    if (j && j.status === "running" && rows.length >= 4) break;
     if (j && j.status !== "running") break;
     await wait(150);
   }
@@ -89,11 +90,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await shot("raw-3-searching-light.png");
   await untilDone(id3);
 
-  // 4. Finished results in their own tab, light (the page's full width).
+  // 4. The first search's results in their own tab, light, with "Has attachment" ticked: shows
+  //    words found inside attachments.
   await wait(1500);
   const rp = await ctx.newPage();
-  await rp.goto(`chrome-extension://${extId}/report.html?job=${id3}`);
+  await rp.goto(`chrome-extension://${extId}/report.html?job=${id1}`);
   await rp.waitForSelector("#results:not([hidden])");
+  await rp.click("#flag_attachment");
   await wait(1500);
   await shot("raw-4-results-light.png", rp);
   await rp.close();
@@ -112,15 +115,16 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await shot("raw-5-tips-light.png");
 
   // Promo tiles: rendered from promo.html with the hero screenshot.
-  const promo = await ctx.newPage();
   const icon = "data:image/png;base64," + fs.readFileSync(path.join(EXT, "icons", "icon128.png")).toString("base64");
   const hero = "data:image/png;base64," + fs.readFileSync(path.join(OUT, "raw-1-results-dark.png")).toString("base64");
   const html = fs.readFileSync(path.join(__dirname, "promo.html"), "utf8").replace(/__ICON__/g, icon).replace(/__HERO__/g, hero);
   for (const [w, h, name] of [[1400, 560, "marquee-promo-tile-1400x560.png"], [440, 280, "small-promo-tile-440x280.png"]]) {
+    const promo = await ctx.newPage(); // a fresh page per tile (reusing one left the small tile blank)
     await promo.setViewportSize({ width: w, height: h });
     await promo.setContent(html.replace("__SIZE__", w > 500 ? "big" : "small"));
     await wait(400);
     await promo.screenshot({ path: path.join(OUT, "raw-" + name) });
+    await promo.close();
   }
   await ctx.close();
   console.log("raw captures in " + OUT);
