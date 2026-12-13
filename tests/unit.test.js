@@ -308,7 +308,7 @@ test("avatar initials before the sender are dropped", () => {
   assert.deepStrictEqual(D.cleanRowLines(["MT", "Marie Tremblay", "[lab] Team meeting today", "preview"]), ["Marie Tremblay", "[lab] Team meeting today", "preview"]);
   assert.deepStrictEqual(D.cleanRowLines(["BS", "Bhansali, Shekhar", "Re: budget", "x"])[0], "Bhansali, Shekhar");
   assert.deepStrictEqual(D.cleanRowLines(["GL", "Graham Little", "Hello", "x"])[0], "Graham Little");
-  assert.deepStrictEqual(D.cleanRowLines(["SG", "Schilling, Kurt G", "Meeting", "x"])[0], "Schilling, Kurt G");
+  assert.deepStrictEqual(D.cleanRowLines(["SB", "Smith, Alex B", "Meeting", "x"])[0], "Smith, Alex B");
   assert.deepStrictEqual(D.cleanRowLines(["XY", "Odd Name", "Meeting", "x"], "XY")[0], "Odd Name");
 });
 test("tags like Externe / Non lu / Réduit are dropped", () => {

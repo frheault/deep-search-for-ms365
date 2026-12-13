@@ -19,8 +19,8 @@
     historyYears: 3,          // "Split by date": how far back to go
     sliceBy: "year",          // "Split by date": one search per year | quarter | month
     cache: true,              // remember searches (hashes on disk, text in memory only)
-    dimOutlook: true,
-    checkAttachments: true,   // after the search, ask Outlook which hidden words are in attachments         // grey out the Outlook page while a search is driving it
+    dimOutlook: true,         // grey out the Outlook page while a search is driving it
+    checkAttachments: true,   // after the search, ask Outlook which hidden words are in attachments
     serverFilters: false,     // Has attachment / Unread / Flagged / Important go to Outlook's search (true) or filter the results page (false)
     cacheDays: 30,            // days to retain hashed cache and encrypted search history
     theme: "system",          // system | light | dark
@@ -1048,13 +1048,18 @@
   // ("Externe", "Non lu", "Réduit"). Taking the first two lines by position then gives the wrong
   // From and Subject, so drop them. `lines` are the row's text lines with the date already removed.
   const ROW_TAG = /^(externe|external|expéditeur externe|external sender|non lu|unread|réduit|collapsed|développé|expanded)$/i;
-  function cleanRowLines(lines) {
+  // avatar: the initials Outlook drew in the sender's avatar, when the row shows them (optional).
+  function cleanRowLines(lines, avatar) {
     const out = [];
     lines.forEach((l, i) => { if (!(i < 4 && ROW_TAG.test(l.trim()))) out.push(l); });
     const first = out[0] || "";
+    if (avatar && out.length > 2 && first.trim() === String(avatar).trim()) { out.shift(); return out; }
     if (out.length > 2 && /^[A-Z\u00C0-\u00DD]{2,3}$/.test(first)) {
       const words = (out[1] || "").split(/[\s,]+/).filter(Boolean).map((w) => w[0].toUpperCase());
-      if (first === words.slice(0, first.length).join("") || first === words.slice(0, 2).join("")) out.shift(); // avatar initials of the name that follows
+      // Avatar initials of the name that follows: in order ("MT" Marie Tremblay), the first two, or
+      // first and last word ("SB" for "Smith, Alex B").
+      if (first === words.slice(0, first.length).join("") || first === words.slice(0, 2).join("") ||
+          (first.length === 2 && words.length > 2 && first === words[0] + words[words.length - 1])) out.shift();
     }
     return out;
   }
