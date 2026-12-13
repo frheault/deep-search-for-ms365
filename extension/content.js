@@ -652,7 +652,7 @@
 
     const onHidden = (hidden) => report(jobId, { outlookHidden: hidden });
     setActiveFavicon(true);
-    showBanner("Deep Search is using this tab. Keep it visible — results will open when done.", stopSearch);
+    showBanner("Deep Search is using this tab. Keep it visible. Results will open when done.", stopSearch);
     // Remember if the tab started on a folder (e.g. Inbox) rather than a search results page.
     const startedInFolder = !/\/search\b/i.test(location.pathname);
     let searchEntered = !startedInFolder;
@@ -670,7 +670,7 @@
       await waitWhileHidden(cancelled, onHidden);
       if (cancelled()) return;
       const pass = passes[i];
-      if (!cancelled()) showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found \u2014 keep this tab visible.", stopSearch);
+      if (!cancelled()) showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch);
       const meta = { phase: "pass", passIndex: i, passCount: total, passLabel: pass.label, passStart: Date.now() };
       report(jobId, Object.assign({ progress: pct(i, 0), outlookHidden: false }, meta));
       const before = new Set(findRows().map(rowKey));
@@ -805,7 +805,7 @@
             grab();
             if (found.size > nBefore || findRows().length > rowsBefore || scroller.scrollHeight > heightBefore) idleAtBottom = 0;
           }
-          if (!cancelled()) showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found \u2014 keep this tab visible.", stopSearch);
+          if (!cancelled()) showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch);
           const frac = 0.25 + 0.75 * Math.min(1, scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight));
           flush(frac);
         }

@@ -15,7 +15,7 @@ Runs several paced searches in the user's own open Outlook on the web tab (outlo
 - Test access for reviewers: the extension only works in a signed-in Outlook mailbox, so reviewers need either a test account or an explanation. Ask the owner what to put in the "test instructions" / "notes for reviewers" boxes (a draft is below).
 - Firefox only: the add-on ID `deep-search-for-ms365@local.extension` is set in the Firefox package and cannot be changed after the first upload to addons.mozilla.org. Confirm with the owner that it is acceptable.
 
-## 1. Chrome Web Store (Developer Dashboard) — also used for Microsoft Edge Add-ons
+## 1. Chrome Web Store (Developer Dashboard, also used for Microsoft Edge Add-ons)
 The owner already has a draft item. Tab-by-tab values, including promo tiles and URLs, are in `CHROME-DASHBOARD.md` in this folder; use it first, the table below is the summary.
 Upload `packages/deep-search-for-ms365-{{VERSION}}.zip` (manifest.json at the zip root; do not unzip it).
 

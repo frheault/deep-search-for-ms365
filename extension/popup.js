@@ -18,7 +18,7 @@
   function render() {
     const raw = $("q").value.trim();
     const { query } = DeepSearch.buildTargets(raw, settings);
-    $("preview").textContent = raw ? query.kql : "—";
+    $("preview").textContent = raw ? query.kql : "-";
     $("explain").textContent = raw ? DeepSearch.explainText(query.explain) : "";
   }
 

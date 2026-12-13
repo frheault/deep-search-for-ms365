@@ -234,7 +234,7 @@
     // Include older mail toggle sits above More options.
     inputs.history = el("input", { type: "checkbox" });
     const historyRow = el("label", { class: "dsf-history", title: "Searches one quarter at a time to get past Outlook's limit of about 1,000 results. Slower." },
-      [inputs.history, el("span", { html: "Split by year <small>(rare — only for wide searches where 1,000+ hits are likely)</small>" })]);
+      [inputs.history, el("span", { html: "Split by year <small>(rare: only for wide searches where 1,000+ hits are likely)</small>" })]);
 
     // Less common fields, folded away (Look in is now inside More options).
     const more = el("details", { class: "dsf-more" });

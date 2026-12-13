@@ -164,7 +164,7 @@
     q.explain.filter((e) => e.kind === "filter" && !/^(from|to):/.test(e.text))
       .forEach((e) => chips.push('<span class="tag filter">' + esc(e.text) + "</span>"));
     $("chips").innerHTML = chips.join("");
-    document.title = job.raw + " \u2013 Deep Search";
+    document.title = job.raw + " - Deep Search";
     $("queryText").textContent = job.raw;
   }
   function updateLoading() {
@@ -172,7 +172,7 @@
     $("fill").style.width = p + "%";
     $("bar").setAttribute("aria-valuenow", String(p));
     const paused = !!(job.outlookHidden && job.status === "running");
-    const text = paused ? "Paused — Outlook tab is hidden" : (PHASE[job.phase] || PHASE.start)(job);
+    const text = paused ? "Paused: Outlook tab is hidden" : (PHASE[job.phase] || PHASE.start)(job);
     $("dockFill").style.width = p + "%";
     $("dockBar").setAttribute("aria-valuenow", String(p));
     $("dockSub").textContent = text;

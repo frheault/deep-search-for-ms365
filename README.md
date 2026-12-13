@@ -18,7 +18,7 @@ Outlook search requires exact prefixes, prioritizes "Top results" over date orde
 - **Advanced form and syntax**: `Must have (AND)`, `Any of (OR)`, `Exact phrase ("")`, `Exclude`, `From`, `To`, `Folders`, `Date`, checkboxes (`Has attachment`, `Unread`, `Flagged`, `Important`), `Include older mail`, and `More options` (`Look in`, `CC`, `Category`, `Attachment name`).
 - **Folder filtering**: filter results to All folders, Inbox only, Deleted / Archived, or User-created folders.
 - **Typo and word-form handling**: ~50,000-word English/French dictionary for spelling suggestions, plural/singular forms, root prefixes, custom synonyms, code splitting (`INV-2024-0457`), and client-side substring filtering (`*w65`).
-- **Older mail**: splits searches quarter by quarter to work past Outlook's per-search cap.
+- **Wide-search splitting**: splits wide searches year by year to work past Outlook's ~1,000-result cap.
 - **Live-filtered search history**: past searches are encrypted locally (AES-GCM), sorted by most recently used, and filtered as you type in form fields.
 - **One search at a time**: while searching, the Outlook tab shows a status banner with a Stop button and a temporary magnifying glass favicon. Starting a new search, or closing the results panel, cancels the one still running; finished passes stay remembered. An identical finished search is simply shown again.
 - **Results panel**: results open as a resizable, collapsible panel at the bottom of the Outlook tab (or in a window or tab, as you choose in Settings), so Outlook stays visible while it searches. Emails open from the results once the search has finished.

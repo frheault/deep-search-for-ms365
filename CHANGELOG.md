@@ -44,7 +44,7 @@
 - Folder scope: added `All folders`, `Inbox only`, `Deleted / Archived`, and `User-created folders` filtering in the form and results toolbar.
 - Tab management: deterministic search-ID deduplication focuses an existing results tab instead of opening duplicates; added Refresh button on the results page.
 - Outlook tab feedback: added an active-search warning banner with a Stop button and a temporary magnifying glass favicon while searching (reverted on completion).
-- Rate-limit pacing: added a 0.9–1.4 s jittered cooldown between search passes.
+- Rate-limit pacing: added a 0.9-1.4 s jittered cooldown between search passes.
 - Form layout: added `(AND)`, `(OR)`, and `("")` labels; moved `Include older mail` above `More options`; moved `Look in` inside `More options`; auto-swapped inverted custom dates.
 - Results footer: added low-contrast bottom summary (`X results found over Y searches covering Z emails (U were cached) in W seconds`).
 - Responsive layout across narrow/split-screen windows in popup, results page, options page, and Outlook panel.

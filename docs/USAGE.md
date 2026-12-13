@@ -27,8 +27,8 @@ As you type in the form, the **Recent searches** strip live-filters your encrypt
 
 ## Search syntax (Quick tab or Outlook box)
 
-- `budget report` — both words, any form
-- `+budget report` — `budget` required, `report` optional
+- `budget report`: both words, any form
+- `+budget report`: `budget` required, `report` optional
 - `q3 OR q4`, `(q3 OR q4) budget`, `-draft` / `NOT draft`, `"annual review"`
 - `budg*` (prefix), `*w65` (substring filtered on results page), `INV-2024-0457` (also searched by parts)
 - Fields: `subject:`, `body:`, `from:`, `to:`, `cc:`, `received:"last week"`, `received>=2026-01-01`, `hasattachments:yes`, `isread:no`, `isflagged:yes`, `importance:high`, `category:Finance`, `attachment:report.xlsx`
