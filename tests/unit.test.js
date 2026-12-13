@@ -198,6 +198,11 @@ test("plain-word fallback rows are capped lower", () => {
 test("occurrence counts", () => {
   assert.strictEqual(S.scoreRow({ from: "M", subject: "Q3 budget and budgets", preview: "budget for q3" }, S.extractTerms("budget q3")).occ, 5);
 });
+test("typo hits record the matched word", () => {
+  const res = S.scoreRow({ from: "M", subject: "Re: biseau", preview: "" }, S.extractTerms("Bizeau"), "typos");
+  assert.strictEqual(res.hits[0].kind, "fuzzy");
+  assert.strictEqual(res.hits[0].matched, "biseau");
+});
 
 console.log("folders, search ID, and safety guards");
 test("folder classification covers EN/FR standard and user-created folders", () => {

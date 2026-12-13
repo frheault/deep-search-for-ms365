@@ -244,7 +244,7 @@
           ? '<span class="pass cachedp" title="From this search on ' + esc(when(r.cachedAt)) + '. Waiting for Outlook to confirm.">Earlier search</span>'
           : r.fallback
           ? '<span class="pass warn" title="Found by retrying as plain words: this search\u2019s filters (people, dates, categories\u2026) were not applied to this email. Check it.">' + I.warning + "Plain words</span>"
-          : '<span class="pass p' + passNum + '" title="' + esc(p.label || "") + '">' + esc(PASS_SHORT[p.id] || p.label || "") + "</span>") + "</td>" +
+          : '<span class="pass p' + passNum + '" title="' + esc(p.label || "") + '">' + esc(passLabel(p, r)) + "</span>") + "</td>" +
         "</tr>";
     }).join("");
     $("empty").hidden = list.length > 0;
@@ -277,6 +277,13 @@
       covered + (covered === 1 ? " email" : " emails") + " (" + cached + " were cached) in " + secs + " seconds";
   }
   const PASS_SHORT = { quoted: "Exact (quoted)", exact: "Exact", unquoted: "Exact (unquoted)", forms: "Word forms", root: "Same root", typos: "Typo", any: "Any word", slice: "Split by year" };
+  function passLabel(p, r) {
+    if (p.id === "typos" && r && Array.isArray(r.hits)) {
+      const typoHit = r.hits.find((h) => (h.kind === "fuzzy" || h.kind === "fix") && h.matched);
+      if (typoHit) return "Typo: " + typoHit.matched;
+    }
+    return PASS_SHORT[p.id] || p.label || "";
+  }
   const DF_TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const DF_DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
   const DF_FULL = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });

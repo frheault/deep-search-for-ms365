@@ -171,20 +171,20 @@
       let groupBest = 0, groupSeen = false;
       const groupMust = members.some((t) => t.must);
       members.forEach((term) => {
-        let base = 0, bestKind = null, fieldsHit = 0, count = 0, early = 0;
+        let base = 0, bestKind = null, bestWord = null, fieldsHit = 0, count = 0, early = 0;
         fields.forEach((f) => {
-          let fb = 0, fk = null;
+          let fb = 0, fk = null, fw = null;
           annotated[f].forEach((w, idx) => {
             if (w.term !== term.text) return;
             count++;
             if (f === "subject" && idx === 0) early = 1;
-            if (KIND_WEIGHT[w.kind] > fb) { fb = KIND_WEIGHT[w.kind]; fk = w.kind; }
+            if (KIND_WEIGHT[w.kind] > fb) { fb = KIND_WEIGHT[w.kind]; fk = w.kind; fw = w.word; }
           });
           if (fb) fieldsHit++;
           const v = fb * (FIELD_W[f] != null ? FIELD_W[f] : 0.5);
-          if (v > base) { base = v; bestKind = fk; }
+          if (v > base) { base = v; bestKind = fk; bestWord = fw; }
         });
-        hits.push({ term: term.text, norm: term.norm, kind: bestKind, group: term.group, count });
+        hits.push({ term: term.text, norm: term.norm, kind: bestKind, matched: bestWord, group: term.group, count });
         let ts;
         if (count) {
           groupSeen = true;
