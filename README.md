@@ -1,5 +1,12 @@
 # Deep Search for Outlook
 
+[![Available in the Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-Install-4285F4?logo=google-chrome&logoColor=white)](https://chromewebstore.google.com/detail/deep-search-for-outlook/hlkchodfdpagbngfloldplecdpbkepii)
+[![Chrome Web Store Version](https://img.shields.io/chrome-web-store/v/hlkchodfdpagbngfloldplecdpbkepii)](https://chromewebstore.google.com/detail/deep-search-for-outlook/hlkchodfdpagbngfloldplecdpbkepii)
+[![CI](https://github.com/frheault/deep-search-for-ms365/actions/workflows/ci.yml/badge.svg)](https://github.com/frheault/deep-search-for-ms365/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/frheault/deep-search-for-ms365)](LICENSE)
+![Manifest V3](https://img.shields.io/badge/Manifest-V3-blue)
+[![Privacy: 100% Local](https://img.shields.io/badge/Privacy-100%25%20Local-brightgreen)](docs/PRIVACY.md)
+
 Chrome, Edge and Firefox extension for searching Outlook on the web (Microsoft 365 work/school accounts and Outlook.com).
 
 Outlook search requires exact prefixes, prioritizes "Top results" over date order, and caps results near 1,000 per query. This extension runs a sequence of paced searches in your open Outlook tab (strictest pass first) and displays combined, scored results in a panel docked at the bottom of that tab (or in a window or tab, if you prefer). Everything runs locally in your browser with no external server.
@@ -18,6 +25,11 @@ Outlook search requires exact prefixes, prioritizes "Top results" over date orde
 - **Ranked results**: a 0-100 score per email built from match kind (exact, did-you-mean, other form, same root, part of a word, typo), where the word appears (subject, sender, preview) and how often. See [Scoring](docs/USAGE.md#how-results-are-scored).
 - **Fuzzy matching toggle**: turn off typo, synonym and word-form passes for an exact-only search; Refresh, Retry and saved searches keep the setting.
 - **Results table**: sortable by score, date, hits, sender, subject, or pass; term toggles; fuzzy filter; CSV export with formula-injection escaping; bottom summary line (`X results found over Y searches covering Z emails (U were cached) in W seconds`).
+
+## Install
+
+- **Chrome / Edge**: Install from the [Chrome Web Store](https://chromewebstore.google.com/detail/deep-search-for-outlook/hlkchodfdpagbngfloldplecdpbkepii).
+- **Firefox / manual install**: See [Local installation](#local-installation) below.
 
 ## Local installation
 
