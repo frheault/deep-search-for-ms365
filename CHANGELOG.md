@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Typos: words that mix letters and digits get their misspelled part fixed (`learn2trakc` is also searched as `learn2track`, `budgte2024` as `budget2024`); swapping the last two letters (`weight`/`weigth`, `length`/`lenght`) is now always among the typo variants tried, in both directions.
+- Fix: when Outlook finds nothing for your words and silently lists a "corrected" search instead ("Showing results for learn to track. We didn't find any results for learn2trakc", also in French), those rows are no longer collected as results; the results page says what Outlook substituted.
 - Support link (buymeacoffee.com/frheault) in the README, the Settings page and GitHub's Sponsor button. README: states that word variants (forms, roots, synonyms, typos) are built for you.
 
 ## 3.9.0

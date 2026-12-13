@@ -236,6 +236,9 @@
     const mid = (w.length - 1) / 2;
     const pos = (v) => { let i = 0; while (i < v.length && v[i] === w[i]) i++; return Math.abs(i - mid); };
     ["vowel", "double", "swap", "missing", "key", "addAccent"].forEach((k) => kinds[k].sort((a, b) => pos(a) - pos(b)));
+    // Swapping the last two letters (weight -> weigth, length -> lenght) is one of the commonest slips: first.
+    const lastSwap = w.slice(0, -2) + w[w.length - 1] + w[w.length - 2];
+    if (kinds.swap.includes(lastSwap)) kinds.swap = [lastSwap, ...kinds.swap.filter((v) => v !== lastSwap)];
     const lists = Object.values(kinds).map((l) => Array.from(new Set(l.filter(ok))));
     const out = [];
     for (let round = 0; out.length < n && lists.some((l) => l.length > round); round++) {
@@ -270,9 +273,24 @@
     const lw = w.toLowerCase();
     return d.known.has(lw) || wordForms(lw).some((f) => d.known.has(f)) || (stem(lw) && d.known.has(stem(lw)));
   }
+  // Letters mixed with digits (learn2trakc, budgte2024): fix each misspelled word part and keep the
+  // digits, so "learn2trakc" -> "learn2track". Returns [] when nothing needs fixing.
+  function suggestMixed(w) {
+    if (!/^[\p{L}\d]+$/u.test(w) || !/\d/.test(w) || !/\p{L}/u.test(w)) return [];
+    const parts = w.split(/(\d+)/).filter(Boolean);
+    let changed = false;
+    const fixed = parts.map((p) => {
+      if (/^\d+$/.test(p)) return p;
+      const f = suggest(p, 1)[0];
+      if (f) { changed = true; return f; }
+      return p;
+    });
+    return changed ? [fixed.join("")] : [];
+  }
   function suggest(word, n) {
     const d = loadDict();
     const w = String(word || "").toLowerCase();
+    if (d && /\d/.test(w)) return suggestMixed(w);
     // Short words are often names or acronyms (acme, crm): leave them alone.
     if (!d || w.length < 5 || /[\d*@._]/.test(w) || isKnownWord(w)) return [];
     const pw = deaccent(w);
@@ -1048,7 +1066,16 @@
       /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(w) ? w.length >= 2 : w.length >= MIN_CHARS);
   }
 
-  const api = { cleanRowLines, hasMinChars, MIN_CHARS, SLICE_UNITS, DEFAULTS, parse, buildQuery, buildTargets, parseSynonyms, wordForms, stem, explainText,
+  // When Outlook finds nothing it may silently search a "corrected" query and say so in the list pane:
+  // "Showing results for learn to track. We didn't find any results for learn2trakc." (also in French).
+  // Those rows are not matches for what was typed. Returns the correction, or "" when there is none.
+  const CORRECTED_RE = /(?:Affichage des r[ée]sultats pour|Showing results for)\s+([^\n]{1,120}?)\s*[.\n]\s*(?:Nous n.avons trouv[ée] aucun r[ée]sultat pour|We didn.t find any results for)/i;
+  function outlookCorrection(text) {
+    const m = CORRECTED_RE.exec(String(text || ""));
+    return m ? m[1].trim() : "";
+  }
+
+  const api = { cleanRowLines, hasMinChars, outlookCorrection, MIN_CHARS, SLICE_UNITS, DEFAULTS, parse, buildQuery, buildTargets, parseSynonyms, wordForms, stem, explainText,
     formToQuery, makeMatcher, lev, maxTypos, typoVariants, buildPasses, cleanInput, suggest, isKnownWord,
     plainQuery, parseOutlookDate, FOLDER_SCOPES, classifyFolder, matchesFolderScope, searchId,
     sanitizeOutlookHost, sanitizeM365Host, sanitizeSharepointHost };

@@ -302,7 +302,7 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
     id, raw, kql: query.kql, passes, suggestions, folder, form: form || null, cancelled: false,
     status: "running", phase: "start", progress: 2, outlookHidden: false,
     count: 0, rows: [], started: Date.now(), finished: null, error: null,
-    truncated: false, fallbacks: [], cache: null, history: years, fuzzy, force: !!force,
+    truncated: false, fallbacks: [], outlookCorrected: null, cache: null, history: years, fuzzy, force: !!force,
     stats: { searchesRun: 0, emailsScanned: 0, cachedCount: 0 },
     // Searching period by period needs room for more results.
     max: years ? Math.max(600, Number(settings.maxResults) || 150) : Number(settings.maxResults) || 150
@@ -517,6 +517,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (typeof rawPt.phase === "string") pt.phase = rawPt.phase.slice(0, 40);
     if (typeof rawPt.status === "string" && /^(running|done|error)$/.test(rawPt.status)) pt.status = rawPt.status;
     if (typeof rawPt.error === "string") pt.error = rawPt.error.slice(0, 400);
+    if (typeof rawPt.outlookCorrected === "string") pt.outlookCorrected = rawPt.outlookCorrected.slice(0, 120);
     if (typeof rawPt.progress === "number" && Number.isFinite(rawPt.progress)) pt.progress = Math.max(0, Math.min(100, rawPt.progress));
     if (typeof rawPt.passIndex === "number" && Number.isInteger(rawPt.passIndex)) pt.passIndex = rawPt.passIndex;
     if (typeof rawPt.passCount === "number" && Number.isInteger(rawPt.passCount)) pt.passCount = rawPt.passCount;

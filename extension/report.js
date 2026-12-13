@@ -441,6 +441,10 @@
       msgs.push(I.history + "<span>Compared with this search on " + esc(new Date(job.cache.priorAt).toLocaleString()) + ": <b>" +
         nNew + " new</b>" + (nGone ? ", " + nGone + " no longer found" : "") + ".</span>");
     }
+    if (job.outlookCorrected) {
+      msgs.push(I.warning + "<span>Outlook found nothing for what you typed and offered results for <b>\u201c" + esc(job.outlookCorrected) +
+        "\u201d</b> instead. Those are not shown, because they are not matches for your words.</span>");
+    }
     if (job.fallbacks && job.fallbacks.length) {
       const names = job.fallbacks.map((i) => ((job.passes || [])[i] || {}).label).filter(Boolean);
       msgs.push(I.warning + "<span>Outlook found nothing for <b>" + esc(names.join(", ")) +

@@ -138,6 +138,17 @@ test("custom range: number of slices is capped, bounds in complex queries are no
   assert.strictEqual(ok.length, 6);
   assert.ok(/NOT "draft"/.test(ok[0].kql) && !/received.*received.*received/.test(ok[0].kql), ok[0].kql);
 });
+test("Outlook's own corrected search is recognised (English and French)", () => {
+  assert.strictEqual(D.outlookCorrection("Affichage des résultats pour learn to track. Nous n\u2019avons trouvé aucun résultat pour learn2trakc."), "learn to track");
+  assert.strictEqual(D.outlookCorrection("Showing results for learn to track\nWe didn't find any results for learn2trakc"), "learn to track");
+  assert.strictEqual(D.outlookCorrection("Results\nTous les résultats\nbudget"), "");
+});
+test("weight <-> weigth: both directions are searched", () => {
+  assert.ok(D.suggest("weigth", 3).includes("weight"));
+  assert.ok(D.buildPasses("weigth").find((p) => p.id === "typos").kql.includes("weight"));
+  assert.ok(D.buildPasses("weight").find((p) => p.id === "typos").kql.includes("weigth"));
+  assert.ok(D.buildPasses("length").find((p) => p.id === "typos").kql.includes("lenght"));
+});
 test("minimum search length counts typed words, not operators", () => {
   ["budget", "+budget", "from:bob", "日本", "invoice received>=2020-01-01", '"ab cde"'].forEach((q) => assert.ok(D.hasMinChars(q), q));
   ["", "ab", "+HR", "from:x", "+a +b -c", "x OR y", "received>=2020-01-01"].forEach((q) => assert.ok(!D.hasMinChars(q), q));

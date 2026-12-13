@@ -373,9 +373,11 @@
     return /fermer\s*l.?\s*recherche|close search|outils de recherche|search tools/i.test(text);
   }
   function noResultsShown() {
+    const text = (document.body && document.body.innerText) || "";
+    // Outlook found nothing for our words and listed a "corrected" search instead: not our results.
+    if (self.DeepSearch.outlookCorrection(text)) return true;
     if (findRows().length) return false;
     // Not just [role=main]: in Outlook that is the reading pane; the "nothing found" text is in the list pane.
-    const text = (document.body && document.body.innerText) || "";
     return /we didn.t find anything|no results|nothing found|aucun résultat|aucun élément ne correspond|nous n.avons rien trouvé|rien trouvé/i.test(text);
   }
   function report(jobId, patch) {
@@ -698,6 +700,8 @@
         emptyHints: findRows().length ? undefined : String((document.body && document.body.innerText) || "").split(/\n+/)
           .map((x) => x.trim()).filter((x) => x.length > 3 && x.length < 160 && /r[ée]sultat|trouv|aucun|result|found|nothing|essay|try|search|recherch/i.test(x)).slice(0, 12) });
       if (!wr.ok) return;
+      const corrected = self.DeepSearch.outlookCorrection((document.body && document.body.innerText) || "");
+      if (corrected) { dlog("pass.corrected", { i, corrected }); report(jobId, { outlookCorrected: corrected.slice(0, 120) }); }
       if (!wr.unchanged || /\/search\b/i.test(location.pathname)) searchEntered = true;
       // Never scrape the user's unrelated Inbox/folder if Outlook didn't transition to search results.
       if (needFreshList && wr.unchanged && !/\/search\b/i.test(location.pathname)) {
