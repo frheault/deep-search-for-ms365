@@ -253,7 +253,7 @@
   // Your own display name: read from Outlook's account button by the search; otherwise the sender of
   // the emails found in Sent items (most common one).
   const nameKey = (s) => fold(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean).sort().join(" ");
-  const sameName = (a, b) => !!a && !!b && nameKey(a) === nameKey(b); // "Rheault, François" = "François Rheault"
+  const sameName = (a, b) => !!a && !!b && nameKey(a) === nameKey(b); // "Doe, Jane" = "Jane Doe"
   function myName() {
     if (job && job.me) return job.me;
     const n = new Map();

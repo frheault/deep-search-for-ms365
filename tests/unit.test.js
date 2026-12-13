@@ -173,7 +173,7 @@ for (const [typo, fix] of Object.entries(pairs)) test("suggest " + typo + " -> "
 test("known words and short words are not corrected", () => {
   assert.deepStrictEqual(D.suggest("budget"), []);
   assert.deepStrictEqual(D.suggest("acme"), []);
-  assert.deepStrictEqual(D.suggest("bizeau"), []);
+  assert.deepStrictEqual(D.suggest("vizeau"), []);
 });
 test("swapped letters count as one typo", () => assert.strictEqual(D.lev("reveiw", "review", 1), 1));
 test("plural and singular, English and French", () => {
@@ -250,9 +250,9 @@ test("occurrence counts", () => {
   assert.strictEqual(S.scoreRow({ from: "M", subject: "Q3 budget and budgets", preview: "budget for q3" }, S.extractTerms("budget q3")).occ, 5);
 });
 test("typo hits record the matched word", () => {
-  const res = S.scoreRow({ from: "M", subject: "Re: biseau", preview: "" }, S.extractTerms("Bizeau"), "typos");
+  const res = S.scoreRow({ from: "M", subject: "Re: viseau", preview: "" }, S.extractTerms("Vizeau"), "typos");
   assert.strictEqual(res.hits[0].kind, "fuzzy");
-  assert.strictEqual(res.hits[0].matched, "biseau");
+  assert.strictEqual(res.hits[0].matched, "viseau");
 });
 
 console.log("folders, search ID, and safety guards");
@@ -308,6 +308,8 @@ test("avatar initials before the sender are dropped", () => {
   assert.deepStrictEqual(D.cleanRowLines(["MT", "Marie Tremblay", "[lab] Team meeting today", "preview"]), ["Marie Tremblay", "[lab] Team meeting today", "preview"]);
   assert.deepStrictEqual(D.cleanRowLines(["BS", "Bhansali, Shekhar", "Re: budget", "x"])[0], "Bhansali, Shekhar");
   assert.deepStrictEqual(D.cleanRowLines(["GL", "Graham Little", "Hello", "x"])[0], "Graham Little");
+  assert.deepStrictEqual(D.cleanRowLines(["SG", "Schilling, Kurt G", "Meeting", "x"])[0], "Schilling, Kurt G");
+  assert.deepStrictEqual(D.cleanRowLines(["XY", "Odd Name", "Meeting", "x"], "XY")[0], "Odd Name");
 });
 test("tags like Externe / Non lu / Réduit are dropped", () => {
   assert.deepStrictEqual(D.cleanRowLines(["Non lu", "Externe", "Rominger, Sofia", "Subject", "preview"]), ["Rominger, Sofia", "Subject", "preview"]);
