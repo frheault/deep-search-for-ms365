@@ -679,18 +679,66 @@
     });
 
     const years = Number(opts.history) || 0;
-    if (years > 0 && passes.length && !/\b(received|sent)\s*(:|>|<)/i.test(raw)) {
-      const base = (passes.find((p) => p.id === "forms") || passes[0]).kql;
+    if (years > 0 && passes.length) {
       const now = opts.now ? new Date(opts.now) : new Date();
-      // Quarters, newest first, starting with the current one.
-      let end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-      let start = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1);
-      for (let i = 0; i < years * 4; i++) {
-        const last = new Date(end.getFullYear(), end.getMonth(), 0);
-        const label = "Older mail: " + MONTH_SHORT[start.getMonth()] + "\u2013" + MONTH_SHORT[last.getMonth()] + " " + start.getFullYear();
-        passes.push({ id: "slice", label, kql: "(" + base + ") AND received>=" + ymd(start) + " AND received<" + ymd(end) });
-        end = start;
-        start = new Date(start.getFullYear(), start.getMonth() - 3, 1);
+      const hasDate = /\b(received|sent)\s*(:|>|<)/i.test(raw);
+      if (!hasDate) {
+        const base = (passes.find((p) => p.id === "forms") || passes[0]).kql;
+        // Quarters, newest first, starting with the current one.
+        let end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+        let start = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1);
+        for (let i = 0; i < years * 4; i++) {
+          const last = new Date(end.getFullYear(), end.getMonth(), 0);
+          const label = "Older mail: " + MONTH_SHORT[start.getMonth()] + "\u2013" + MONTH_SHORT[last.getMonth()] + " " + start.getFullYear();
+          passes.push({ id: "slice", label, kql: "(" + base + ") AND received>=" + ymd(start) + " AND received<" + ymd(end) });
+          end = start;
+          start = new Date(start.getFullYear(), start.getMonth() - 3, 1);
+        }
+      } else {
+        // Explicit YYYY-MM-DD date range: slice within those bounds if the span exceeds ~1 quarter.
+        const parseYmd = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+        const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+        let lower = null, upper = null;
+        const rangeRe = /\breceived\s*(>=|<=|>|<)\s*(\d{4}-\d{2}-\d{2})\b/gi;
+        let rm;
+        while ((rm = rangeRe.exec(raw)) !== null) {
+          const op = rm[1], dt = parseYmd(rm[2]);
+          if (op === ">=") lower = !lower || dt > lower ? dt : lower;
+          else if (op === ">") { const d1 = addDays(dt, 1); lower = !lower || d1 > lower ? d1 : lower; }
+          else if (op === "<=") { const d1 = addDays(dt, 1); upper = !upper || d1 < upper ? d1 : upper; }
+          else if (op === "<") upper = !upper || dt < upper ? dt : upper;
+        }
+        const hasOtherDate = /\b(received\s*:|sent\s*(:|>|<))/i.test(raw);
+        if ((lower || upper) && !hasOtherDate) {
+          if (!upper) upper = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+          if (!lower) lower = new Date(upper.getFullYear() - years, upper.getMonth(), upper.getDate());
+          const spanDays = (upper - lower) / 86400000;
+          if (spanDays > 92) {
+            const stripped = raw
+              .replace(/\breceived\s*(?:>=|<=|>|<)\s*\d{4}-\d{2}-\d{2}\b/gi, " ")
+              .replace(/\bAND\s+(?=AND\b|$)/gi, " ")
+              .replace(/^\s*AND\b|\bAND\s*$/gi, " ")
+              .replace(/\s+/g, " ")
+              .trim();
+            const basePasses = stripped ? buildPasses(stripped, s, { fuzzy: opts.fuzzy, now: opts.now, history: 0 }) : [];
+            const base = basePasses.length ? (basePasses.find((p) => p.id === "forms") || basePasses[0]).kql : "";
+            let qStart = new Date(upper.getFullYear(), Math.floor((upper.getMonth()) / 3) * 3, 1);
+            if (qStart >= upper) qStart = new Date(qStart.getFullYear(), qStart.getMonth() - 3, 1);
+            let qEnd = new Date(qStart.getFullYear(), qStart.getMonth() + 3, 1);
+            while (qEnd > lower) {
+              const sDate = qStart < lower ? lower : qStart;
+              const eDate = qEnd > upper ? upper : qEnd;
+              if (sDate < eDate) {
+                const last = addDays(eDate, -1);
+                const label = "Older mail: " + MONTH_SHORT[sDate.getMonth()] + "\u2013" + MONTH_SHORT[last.getMonth()] + " " + sDate.getFullYear();
+                const dateKql = "received>=" + ymd(sDate) + " AND received<" + ymd(eDate);
+                passes.push({ id: "slice", label, kql: base ? "(" + base + ") AND " + dateKql : dateKql });
+              }
+              qEnd = qStart;
+              qStart = new Date(qStart.getFullYear(), qStart.getMonth() - 3, 1);
+            }
+          }
+        }
       }
     }
     return passes;

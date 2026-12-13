@@ -94,6 +94,20 @@ test("older mail: one pass per quarter, newest first", () => {
 });
 test("no older-mail passes when the query already has a date", () => {
   assert.strictEqual(D.buildPasses("budget received:\"last week\"", {}, { history: 3 }).filter((p) => p.id === "slice").length, 0);
+  assert.strictEqual(D.buildPasses("budget received>=2020-05-01 received<=2020-06-01", {}, { history: 3 }).filter((p) => p.id === "slice").length, 0);
+});
+test("older mail with custom date range slices within those bounds, newest first", () => {
+  const sl = D.buildPasses("budget received>=2015-01-01 received<=2020-12-31", {}, { history: 3 }).filter((p) => p.id === "slice");
+  assert.strictEqual(sl.length, 24);
+  assert.ok(sl[0].kql.endsWith("received>=2020-10-01 AND received<2021-01-01"), sl[0].kql);
+  assert.ok(sl[23].kql.endsWith("received>=2015-01-01 AND received<2015-04-01"), sl[23].kql);
+  assert.ok(!/2021-01-02|2026-/.test(sl[0].kql), sl[0].kql);
+
+  const now = new Date(2026, 11, 12).getTime();
+  const open = D.buildPasses("budget received>=2026-01-01", {}, { history: 3, now }).filter((p) => p.id === "slice");
+  assert.strictEqual(open.length, 4);
+  assert.ok(open[0].kql.endsWith("received>=2026-10-01 AND received<2026-12-13"), open[0].kql);
+  assert.ok(open[3].kql.endsWith("received>=2026-01-01 AND received<2026-04-01"), open[3].kql);
 });
 test("plain-word fallback only for queries with syntax", () => {
   assert.strictEqual(D.buildPasses("budget q3")[0].fallback, undefined);
