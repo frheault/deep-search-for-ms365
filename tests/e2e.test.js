@@ -23,13 +23,16 @@ async function test(name, fn) {
   const chromeBin = process.env.CHROME_BIN || undefined;
   const args = ["--disable-dev-shm-usage", `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`];
   if (process.env.CI) args.unshift("--no-sandbox");
-  else if (!process.env.HEADED) args.unshift("--headless=new");
   const ctx = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(os.tmpdir(), "ds-profile-")), {
-    headless: false, viewport: { width: 1280, height: 800 },
+    channel: chromeBin ? undefined : "chromium",
+    headless: !process.env.HEADED,
+    viewport: { width: 1280, height: 800 },
     executablePath: chromeBin,
+    ignoreDefaultArgs: ["--disable-extensions"],
     args
   });
-  const swPromise = ctx.waitForEvent("serviceworker", { timeout: 60000 });
+  const swPromise = ctx.serviceWorkers()[0] ? null : ctx.waitForEvent("serviceworker", { timeout: 60000 });
+  if (swPromise) swPromise.catch(() => {});
   await ctx.route("https://outlook.office.com/**", (r) => r.fulfill({ contentType: "text/html", body: MOCK }));
   const sw = ctx.serviceWorkers()[0] || await swPromise;
   const extId = sw.url().split("/")[2];
