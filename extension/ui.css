@@ -99,6 +99,8 @@ html:has(body.options) { background: var(--ds-canvas); }
 .ds-btn.primary:hover { background: var(--ds-brand-hover); }
 .ds-btn .ic { width: 20px; height: 20px; }
 #status { color: var(--ds-success); font-size: 12px; }
+.q-warn { margin-top: 6px; font-size: 12px; line-height: 16px; color: var(--ds-danger, #c4314b); }
+.q-warn[hidden] { display: none; }
 .fine { color: var(--ds-fg3); font-size: 12px; line-height: 16px; margin-top: 24px; }
 .field select, .field input { width: 100%; min-width: 0; }
 .seg { justify-self: start; }

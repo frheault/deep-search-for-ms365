@@ -53,6 +53,8 @@
     color: var(--ds-fg2); font: 12px/16px var(--ds-mono); word-break: break-word; min-height: 16px;
     border: 1px solid var(--ds-stroke2); }
   .dsf-preview:empty::before { content: "Your search will appear here"; color: var(--ds-fg3); font-family: var(--ds-font); }
+  .dsf-warn { margin-top: 8px; font-size: 12px; line-height: 16px; color: var(--ds-danger, #c4314b); }
+  .dsf-warn[hidden] { display: none; }
   .dsf-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
   .ds-btn { font: 600 14px/20px var(--ds-font); height: 32px; padding: 0 12px; min-width: 64px; border-radius: var(--ds-radius);
     cursor: pointer; border: 1px solid var(--ds-stroke1); background: var(--ds-bg1); color: var(--ds-fg1);
@@ -232,7 +234,7 @@
     // Include older mail toggle sits above More options.
     inputs.history = el("input", { type: "checkbox" });
     const historyRow = el("label", { class: "dsf-history", title: "Searches one quarter at a time to get past Outlook's limit of about 1,000 results. Slower." },
-      [inputs.history, el("span", { html: "Split by year to bypass ~1,000-result limit <small>(wide searches, slower)</small>" })]);
+      [inputs.history, el("span", { html: "Split by year <small>(rare — only for wide searches where 1,000+ hits are likely)</small>" })]);
 
     // Less common fields, folded away (Look in is now inside More options).
     const more = el("details", { class: "dsf-more" });
@@ -261,9 +263,10 @@
     recentBox.append(recentTitle, recentList);
 
     const preview = el("div", { class: "dsf-preview", "aria-live": "polite", title: "The search that will run" });
+    const warn = el("div", { class: "dsf-warn", role: "alert", hidden: "", text: "Enter at least 3 characters to search." });
     const clear = el("button", { type: "button", class: "ds-btn", text: "Clear" });
     const go = el("button", { type: "submit", class: "ds-btn primary", html: icon("search") + "<span>" + (opts.submitLabel || "Deep search") + "</span>" });
-    form.append(head, grid, historyRow, more, recentBox, preview, el("div", { class: "dsf-actions" }, [clear, go]));
+    form.append(head, grid, historyRow, more, recentBox, preview, warn, el("div", { class: "dsf-actions" }, [clear, go]));
     container.appendChild(form);
     ensureStyle(form);
 
@@ -349,14 +352,15 @@
       preview.textContent = root.DeepSearch.formToQuery(values());
       renderRecent();
     }
-    form.addEventListener("input", update);
-    form.addEventListener("change", update);
+    form.addEventListener("input", () => { warn.hidden = true; update(); });
+    form.addEventListener("change", () => { warn.hidden = true; update(); });
     clear.addEventListener("click", () => {
       Object.values(inputs).forEach((e) => (e.type === "checkbox" ? (e.checked = false) : (e.value = "")));
       more.open = false;
       inputs.where.value = "all";
       inputs.folder.value = "all";
       inputs.fuzzy.checked = true;
+      warn.hidden = true;
       update();
       inputs.must.focus();
     });
@@ -366,7 +370,13 @@
       if (submitting) return;
       const v = values();
       const q = root.DeepSearch.formToQuery(v);
-      if (q && opts.onSubmit) {
+      const minLenOk = String(q || "").replace(/[+\-"*()]/g, "").trim().length >= 3;
+      if (!minLenOk) {
+        warn.hidden = false;
+        inputs.must.focus();
+        return;
+      }
+      if (opts.onSubmit) {
         submitting = true;
         go.disabled = true;
         setTimeout(() => { submitting = false; go.disabled = false; }, 600);

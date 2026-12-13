@@ -36,8 +36,14 @@
     return activeTab && activeTab.id;
   }
 
+  function hasMinChars(raw) {
+    return String(raw || "").replace(/[+\-"*()]/g, "").trim().length >= 3;
+  }
   function run(raw, opts) {
-    if (!raw) return;
+    if (!hasMinChars(raw)) {
+      if ($("qWarn") && !$("f").hidden) $("qWarn").hidden = false;
+      return;
+    }
     chrome.runtime.sendMessage({
       type: "startJob",
       query: raw,
@@ -181,7 +187,12 @@
     showTab(next, true);
     $("tab-" + next).focus();
   });
-  $("q").addEventListener("input", () => { render(); renderQuickRecent(); });
-  $("f").addEventListener("submit", (e) => { e.preventDefault(); run($("q").value.trim(), { history: $("qHistory").checked, folder: $("qFolder").value || "all" }); });
+  $("q").addEventListener("input", () => { if ($("qWarn")) $("qWarn").hidden = true; render(); renderQuickRecent(); });
+  $("f").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const raw = $("q").value.trim();
+    if (!hasMinChars(raw)) { $("qWarn").hidden = false; $("q").focus(); return; }
+    run(raw, { history: $("qHistory").checked, folder: $("qFolder").value || "all" });
+  });
   $("opts").addEventListener("click", () => chrome.runtime.openOptionsPage());
 })();

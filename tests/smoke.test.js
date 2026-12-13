@@ -64,6 +64,10 @@ async function test(name, fn) {
       await p.addInitScript(chromeStub);
       await p.goto("file://" + path.join(extDir, file));
       await p.waitForSelector(selector, { state: "attached", timeout: 5000 });
+      if (file === "popup.html") {
+        await p.click('#adv button[type="submit"]');
+        await p.waitForSelector(".dsf-warn:not([hidden])", { timeout: 2000 });
+      }
       assert.strictEqual(errs.length, 0, errs.join("; "));
       await p.close();
     });
