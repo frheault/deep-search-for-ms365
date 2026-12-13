@@ -147,6 +147,12 @@ tr.unread td:first-child, tbody tr:focus td:first-child { box-shadow: inset 3px 
 .hit.stem { background: var(--ds-hl-stem); }
 .hit.fuzzy { background: var(--ds-hl-fuzzy); }
 .hit.miss { border: 1px dashed var(--ds-stroke1); color: var(--ds-fg3); }
+.hit.attach { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--ds-stroke1); color: var(--ds-fg2); }
+.hit.attach .ic, .hit.miss.clip .ic { width: 12px; height: 12px; }
+.hit.miss.clip { display: inline-flex; align-items: center; gap: 2px; }
+.pass.attachp { display: inline-flex; align-items: center; gap: 3px; }
+.pass.attachp .ic { width: 12px; height: 12px; }
+.legend-chip { font-size: inherit; }
 .pass { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ds-fg2); white-space: nowrap; }
 .pass::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ds-brand-fg); opacity: var(--o, 1); }
 .pass.p1::before { --o: .75; } .pass.p2::before { --o: .55; } .pass.p3::before { --o: .35; } .pass.p4::before { --o: .2; }
@@ -221,6 +227,7 @@ tr.fresh td { animation: fresh 2s ease-out; }
 .flagopt { display: inline-flex; align-items: center; gap: 6px; color: var(--ds-fg2); cursor: pointer; }
 .flagopt input { accent-color: var(--ds-brand); margin: 0; }
 .flagopt.mismatch { margin-left: auto; }
+.flagopt.required::after { content: "in your search"; color: var(--ds-brand); font-size: 11px; border: 1px solid currentColor; border-radius: 8px; padding: 0 6px; }
 .hidegrey { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--ds-fg2); cursor: pointer; }
 .hidegrey input { accent-color: var(--ds-brand); margin: 0; }
 tr.grey td { opacity: .38; }
@@ -236,3 +243,76 @@ td.occ { font-variant-numeric: tabular-nums; color: var(--ds-fg2); }
 .pass.gone::before { background: var(--ds-fg3); }
 tr.gone td { opacity: .45; }
 tr.gone .subj { text-decoration: line-through; }
+
+/* ---- compact layout (more rows visible in the docked panel) ---- */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; margin: 6px 0 8px; }
+.filters .termbar, .filters .flagbar { margin: 0; }
+.filters .hidegrey, .filters .flagopt.mismatch { margin-left: 0; }
+html.embedded .legend { display: none; }
+/* Notes: warnings amber, information grey; extra notes folded */
+.messagebar { background: transparent; border: 0; padding: 0; margin: 6px 0; gap: 4px; }
+.messagebar .msg { padding: 6px 10px; border-radius: var(--ds-radius); font-size: 13px; line-height: 18px; }
+.messagebar .msg.info { background: var(--ds-bg-hover); color: var(--ds-fg2); }
+.messagebar .msg.info .ic { color: var(--ds-fg3); }
+.messagebar .msg.warn { background: rgba(234, 163, 0, .13); box-shadow: inset 3px 0 0 #d39300; }
+.messagebar .msg.warn .ic { color: #c98a00; }
+.messagebar .msg.more { display: none; }
+.messagebar.open .msg.more { display: flex; }
+.msgmore { font-size: 12px; font-weight: 400; margin-left: 10px; }
+/* Count line: "3 of 51 shown", reasons behind a toggle */
+.summary .hidwhy { display: inline-block; position: relative; font-size: 13px; font-weight: 400; }
+.summary .hidwhy summary { list-style: none; cursor: pointer; color: var(--ds-brand-fg); text-decoration: underline; text-underline-offset: 2px; }
+.summary .hidwhy summary::-webkit-details-marker { display: none; }
+.summary .hidwhy ul { position: absolute; z-index: 12; top: 22px; left: 0; min-width: 260px; margin: 0; padding: 8px 12px 8px 26px;
+  background: var(--ds-bg1); color: var(--ds-fg2); border: 1px solid var(--ds-stroke1); border-radius: var(--ds-radius); box-shadow: var(--ds-shadow16); font-size: 13px; line-height: 20px; }
+/* Weaker matches */
+tbody tr.divider td { padding: 10px 12px 4px; font-size: 12px; color: var(--ds-fg3); font-weight: 600; cursor: default; border-bottom: 1px solid var(--ds-stroke2); }
+tbody tr.divider:hover { background: none; }
+tbody tr.weak td { opacity: .72; }
+tbody tr.weak:hover td, tbody tr.weak:focus td { opacity: 1; }
+/* Score: readable at a glance */
+.meter { width: 56px; height: 5px; }
+/* 75+ green, 50-74 yellow, 25-49 orange, under 25 red */
+.score.s4 { color: var(--ds-score4); } .score.s4 .meter i { background: var(--ds-score4); }
+.score.s3 { color: var(--ds-score3); } .score.s3 .meter i { background: var(--ds-score3); }
+.score.s2 { color: var(--ds-score2); } .score.s2 .meter i { background: var(--ds-score2); }
+.score.s1 { color: var(--ds-score1); } .score.s1 .meter i { background: var(--ds-score1); }
+/* Matched chips side by side */
+.hits { min-width: 170px; }
+/* New-results pill sits in the count line instead of floating over the filters */
+.pill { position: static; transform: none; height: 24px; padding: 0 10px; font-size: 12px; box-shadow: none; }
+.pill .ic { width: 14px; height: 14px; }
+/* Progress dots in the header while results stream in */
+.stepdots { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ds-on-brand); white-space: nowrap; }
+.stepdots i { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,.32); }
+.stepdots i.done { background: #fff; }
+.stepdots i.active { background: #fff; animation: dsPulse 1s ease-in-out infinite alternate; }
+.stepdots span { margin-left: 4px; opacity: .9; }
+@keyframes dsPulse { from { opacity: .35; } to { opacity: 1; } }
+/* Rows open in Outlook: say so on hover */
+.openhint { display: inline-flex; margin-left: 8px; opacity: 0; color: var(--ds-fg3); vertical-align: middle; }
+.openhint .ic { width: 14px; height: 14px; }
+tbody tr:hover .openhint, tbody tr:focus .openhint { opacity: 1; }
+#results.searching .openhint { display: none; }
+.from .me { font-weight: 600; }
+
+/* ---- inside Outlook (docked): one quiet header, like Outlook's own panes ----
+   The dock's own title row already says Deep Search, so the coloured app bar becomes a plain
+   toolbar in the pane's colours instead of a second blue bar. */
+html.embedded, html.embedded body { background: var(--ds-bg1); }
+html.embedded .appbar { height: 40px; background: var(--ds-bg1); color: var(--ds-fg1); border-bottom: 1px solid var(--ds-stroke2); padding: 0 8px 0 12px; }
+html.embedded .brand { display: none; }
+html.embedded .tags { margin-left: 0; }
+html.embedded .tag { background: var(--ds-bg3); color: var(--ds-fg2); }
+html.embedded .tag.must { background: var(--ds-brand-tint); color: var(--ds-brand-fg); }
+html.embedded .tag.not { background: transparent; box-shadow: inset 0 0 0 1px var(--ds-stroke1); color: var(--ds-fg3); }
+html.embedded .tag.filter { background: var(--ds-bg3); color: var(--ds-fg3); }
+html.embedded .appbar-btn { background: transparent; color: var(--ds-fg1); border: 1px solid var(--ds-stroke1); height: 28px; }
+html.embedded .appbar-icon { color: var(--ds-fg2); height: 28px; width: 28px; }
+html.embedded .appbar-btn:hover, html.embedded .appbar-icon:hover { background: var(--ds-bg-hover); }
+html.embedded .appbar-btn:focus-visible, html.embedded .appbar-icon:focus-visible { outline-color: var(--ds-fg1); }
+html.embedded .on-brand .dsh-btn { color: var(--ds-fg2); }
+html.embedded .on-brand .dsh-btn:hover { background: var(--ds-bg-hover); }
+html.embedded .stepdots { color: var(--ds-fg2); }
+html.embedded .stepdots i { background: var(--ds-stroke2); }
+html.embedded .stepdots i.done, html.embedded .stepdots i.active { background: var(--ds-brand-fg); }

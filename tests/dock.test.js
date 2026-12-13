@@ -127,13 +127,51 @@ async function test(name, fn) {
       const b = document.querySelector("#m365-deep-search-banner");
       if (!b) { if (++n > 400) { clearInterval(iv); resolve(false); } return; }
       const t = b.querySelector(".m365ds-btext").textContent;
-      if (/[1-9]\d* found/.test(t)) { clearInterval(iv); setTimeout(() => { const x = document.querySelector("#m365-deep-search-banner .m365ds-stop"); if (x) x.click(); resolve(true); }, 60); }
+      if (/[1-9]\d* found/.test(t)) { clearInterval(iv); setTimeout(() => { window.__dimTop = (document.elementFromPoint(200, 300) || {}).id; const x = document.querySelector("#m365-deep-search-banner .m365ds-stop"); if (x) x.click(); resolve(true); }, 60); }
     }, 20);
   }));
   await test("Stop was clicked while the search was in flight", () => assert.ok(clicked));
+  await test("the Outlook page is greyed (and covered, so clicks can't reach it) while searching", async () => assert.strictEqual(await ol.evaluate(() => window.__dimTop), "m365-deep-search-dim"));
+  await test("the grey layer is gone after Stop", async () => assert.ok(await ol.evaluate(() => !document.getElementById("m365-deep-search-dim"))));
   await new Promise((r) => setTimeout(r, 6000)); // longer than a scroll step still in flight
   await test("the banner stays gone after Stop", async () => assert.ok(await ol.evaluate(() => !document.getElementById("m365-deep-search-banner"))));
   await test("the search is recorded as stopped", async () => { const j = await jobOf(stopId); assert.ok(j.status === "done" && j.stoppedByUser, JSON.stringify({ s: j.status, st: j.stoppedByUser })); });
+  await ol.evaluate(() => document.getElementById("m365-deep-search-dock") && document.getElementById("m365-deep-search-dock").shadowRoot.querySelector("[data-a=close]").click());
+
+  console.log("form filters arrive ticked on the results page");
+  // A fresh page: the mock still lists the previous "budget" results, and a search whose list does not change is skipped as "never scrape the folder".
+  await ol.reload();
+  await ol.waitForSelector("#m365-deep-search-btn");
+  await sw.evaluate((x) => startJob({ raw: "budget", sourceTabId: x, history: false, force: true, form: { must: "budget", attachments: true, flagged: true } }), olId);
+  const ff = await (async () => { for (let i = 0; i < 60; i++) { const x = ol.frames().find((y) => y.url().includes("report.html")); if (x) return x; await ol.waitForTimeout(250); } })();
+  await ff.waitForSelector("#results:not([hidden]), #error:not([hidden])", { timeout: 30000 });
+  await ff.waitForFunction(() => document.getElementById("tbody") && document.getElementById("flagbar") && !document.getElementById("flagbar").hidden, null, { timeout: 30000 }).catch(() => {});
+  await test("Has attachment and Flagged are ticked for you, Unread and Important are not", async () => {
+    const st = await ff.evaluate(() => ["attachment", "unread", "flagged", "important"].map((k) => document.getElementById("flag_" + k).checked));
+    assert.deepStrictEqual(st, [true, false, true, false]);
+  });
+  await test("the search itself was not limited to emails with attachments", async () => {
+    const raw = await sw.evaluate(async () => { const all = await chrome.storage.session.get(null); const j = Object.entries(all).filter(([k]) => k.startsWith("job:")).map(([, v]) => v).sort((a, b) => b.started - a.started)[0]; return j.raw; });
+    assert.ok(!/hasattachments|isflagged/.test(raw), raw);
+  });
+  // The same words again with other filters: the finished search is reused, with this time's filters ticked.
+  await sw.evaluate(async () => {
+    for (let i = 0; i < 240; i++) {
+      const all = await chrome.storage.session.get(null);
+      const j = Object.entries(all).filter(([k]) => k.startsWith("job:")).map(([, v]) => v).sort((a, b) => b.started - a.started)[0];
+      if (j && j.status !== "running") return;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  });
+  const reused = await sw.evaluate((x) => startJob({ raw: "budget", sourceTabId: x, history: false, form: { must: "budget", unread: true } }), olId);
+  await ol.waitForTimeout(1500);
+  const rf2 = ol.frames().filter((y) => y.url().includes("report.html")).pop();
+  await rf2.waitForSelector("#results:not([hidden])", { timeout: 20000 });
+  await test("reusing a finished search ticks the filters chosen this time", async () => {
+    await rf2.waitForFunction(() => document.getElementById("flag_unread").checked, null, { timeout: 10000 }).catch(() => {});
+    const st = await rf2.evaluate(() => ["attachment", "unread", "flagged", "important"].map((k) => document.getElementById("flag_" + k).checked));
+    assert.deepStrictEqual(st, [false, true, false, false], "job " + reused);
+  });
   await ol.evaluate(() => document.getElementById("m365-deep-search-dock") && document.getElementById("m365-deep-search-dock").shadowRoot.querySelector("[data-a=close]").click());
 
   console.log("emails open only after the search");

@@ -16,14 +16,14 @@ Outlook search requires exact prefixes, prioritizes "Top results" over date orde
 
 ## Features
 
-- **Advanced form and syntax**: `Must have (AND)`, `Any of (OR)`, `Exact phrase ("")`, `Exclude`, `From`, `To`, `Folders`, `Date`, checkboxes (`Has attachment`, `Unread`, `Flagged`, `Important`), `Include older mail`, and `More options` (`Look in`, `CC`, `Category`, `Attachment name`).
+- **Advanced form and syntax**: `Must have (AND)`, `Any of (OR)`, `Exact phrase ("")`, `Exclude`, `From`, `To`, `Folders`, `Date`, checkboxes (`Has attachment`, `Unread`, `Flagged`, `Important`; the search runs wide and the results page filters for you, so you can untick them afterwards), `Include older mail`, and `More options` (`Look in`, `CC`, `Category`, `Attachment name`).
 - **Folder filtering**: filter results to All folders, Inbox only, Deleted / Archived, or User-created folders.
 - **Typo and word-form handling, done for you**: no wildcards or regular expressions to write. From the plain words you type, the extension builds the matching patterns itself: a ~50,000-word English/French dictionary for spelling suggestions, plural/singular forms, root prefixes (`meet` finds `meeting`), custom synonyms, likely typos, code splitting (`INV-2024-0457`), and client-side substring filtering (`*w65`). Each is its own search pass, so exact matches come first.
 - **Wide-search splitting** ("Split by date"): Outlook returns at most ~1,000 results per search, so a very wide search can silently miss mail. This runs one search per year (default), quarter or month, newest first, each with its own ~1,000 limit, and merges them. Choose the period and how far back in Settings.
 - **Live-filtered search history**: past searches are encrypted locally (AES-GCM), sorted by most recently used, and filtered as you type in form fields.
 - **One search at a time**: while searching, the Outlook tab shows a status banner with a Stop button and a temporary magnifying glass favicon. Starting a new search, or closing the results panel, cancels the one still running; finished passes stay remembered. An identical finished search is simply shown again.
 - **Results panel**: results open as a resizable, collapsible panel at the bottom of the Outlook tab (or in a window or tab, as you choose in Settings), so Outlook stays visible while it searches. Emails open from the results once the search has finished.
-- **Ranked results**: a 0-100 score per email built from match kind (exact, did-you-mean, other form, same root, part of a word, typo), where the word appears (subject, sender, preview) and how often. See [Scoring](docs/USAGE.md#how-results-are-scored).
+- **Ranked results**: a 0-100 score per email built from match kind (exact, did-you-mean, other form, same root, part of a word, typo), where the word appears (subject, sender, preview), how many of your words show, how close together, and how often. See [Scoring](docs/USAGE.md#how-results-are-scored).
 - **Fuzzy matching toggle**: turn off typo, synonym and word-form passes for an exact-only search; Refresh, Retry and saved searches keep the setting.
 - **Results table**: sortable by score, date, hits, sender, subject, or pass; term toggles; fuzzy filter; CSV export with formula-injection escaping; bottom summary line (`X results found over Y searches covering Z emails (U were cached) in W seconds`).
 
@@ -63,7 +63,7 @@ Repository layout: `extension/` (the extension), `tests/` (unit, end-to-end and 
 - Reads Outlook's visible result list DOM. If Microsoft changes that markup, selectors in `extension/content.js` may need updating (see [docs/TESTING.md](docs/TESTING.md#diagnostics)).
 - **Tip: show more of each email.** Outlook has its own layout setting for the message preview (Settings → Mail → Layout; wording varies by version): set it to 2 lines instead of 1. Deep Search reads the preview text Outlook shows in its list, so a longer preview gives it more text to match and score, which can surface more results.
 - Previews show only the excerpt (about 200 characters) Outlook provides in its result list, never the full email body; open the email in Outlook to read it all.
-- Scores use sender, subject, and preview text. Outlook also matches full message bodies and attachments, which the extension does not open or read; a word found only there is credited by how strict the pass that found it was, so body-only matches score lower than visible ones.
+- Scores use sender, subject, and preview text. Outlook also matches full message bodies and attachments, which the extension does not open or read; a word that doesn't show may be there, so it counts for little (marked `word?`), and emails showing more of your words, close together, rank higher.
 - Search boxes and buttons are found by English and French labels; other Outlook languages may need selector updates.
 - Folder filtering runs client-side on the folder label exposed by each Outlook result row.
 

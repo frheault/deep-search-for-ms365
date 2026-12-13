@@ -31,6 +31,9 @@ Use a mailbox with at least a few hundred emails. Optionally disable **Settings 
 | 10b | Start a second search while the first runs | The first is cancelled; the second finishes normally. |
 | 10c | Close the panel (X) while a search runs | The search stops and the banner disappears. |
 | 10d | Open the Deep Search form with the panel open | The panel collapses so it does not cover the form. |
+| 10e | Run a search, then run it again from Recent searches with **Has attachment** ticked | Results show again at once, with Has attachment ticked and "Shown again from your search at …". |
+| 10f | Run the same search twice in a row | The second run does not report "skipped: Outlook showed no results page". |
+| 10g | Search with From set to someone who never wrote the words | "No email matched everything…" note; plain-word emails from other senders are hidden behind the Show toggle. |
 | 12 | Settings -> **Forget everything now** | Cache/history counts drop to 0; `chrome.storage.local` has no plaintext queries or email text. |
 
 ## Diagnostics

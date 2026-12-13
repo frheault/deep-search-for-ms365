@@ -166,13 +166,16 @@
         pop.style.top = "auto"; pop.style.bottom = Math.round(vh - r.top + 4) + "px"; pop.style.maxHeight = (r.top - 12) + "px";
       }
     };
-    const show = () => { clearTimeout(hideTimer); place(); pop.hidden = false; btn.setAttribute("aria-expanded", "true"); };
-    const hide = () => { if (pinned) return; hideTimer = setTimeout(() => { pop.hidden = true; btn.setAttribute("aria-expanded", "false"); }, 150); };
-    btn.addEventListener("mouseenter", show);
+    let openTimer = null;
+    const show = () => { clearTimeout(hideTimer); clearTimeout(openTimer); place(); pop.hidden = false; btn.setAttribute("aria-expanded", "true"); };
+    // A cursor passing over the button must not cover the form: open after a short, deliberate hover.
+    const showSoon = () => { clearTimeout(hideTimer); clearTimeout(openTimer); openTimer = setTimeout(show, 450); };
+    const hide = () => { clearTimeout(openTimer); if (pinned) return; hideTimer = setTimeout(() => { pop.hidden = true; btn.setAttribute("aria-expanded", "false"); }, 150); };
+    btn.addEventListener("mouseenter", showSoon);
     btn.addEventListener("mouseleave", hide);
     pop.addEventListener("mouseenter", show);
     pop.addEventListener("mouseleave", hide);
-    btn.addEventListener("focus", show);
+    btn.addEventListener("focus", () => { if (btn.matches(":focus-visible")) show(); }); // keyboard focus only
     btn.addEventListener("blur", hide);
     btn.addEventListener("click", (e) => { e.preventDefault(); pinned = !pinned; pinned ? show() : (pop.hidden = true, btn.setAttribute("aria-expanded", "false")); });
     wrap.addEventListener("keydown", (e) => {
@@ -230,8 +233,19 @@
       inputs[n] = el("input", { type: "checkbox" });
       checks.appendChild(el("label", {}, [inputs[n], document.createTextNode(t)]));
     });
-    const checksNote = el("div", { class: "dsf-checks-note",
-      text: "Only if you are sure. You can also filter by these after the search." });
+    const NOTE_AFTER = "Applied to the results, so you can untick them there.";
+    const NOTE_IN_OUTLOOK = "Sent to Outlook with the search. Only if you are sure.";
+    const checksNote = el("div", { class: "dsf-checks-note", text: NOTE_AFTER });
+    // Setting: filter the results afterwards (default) or send the filters to Outlook's search.
+    let serverFilters = false;
+    const fq = (v) => root.DeepSearch.formToQuery(v, { flags: serverFilters });
+    try {
+      chrome.storage.sync.get("serverFilters", (s) => {
+        serverFilters = !!(s && s.serverFilters);
+        checksNote.textContent = serverFilters ? NOTE_IN_OUTLOOK : NOTE_AFTER;
+        if (typeof update === "function") update();
+      });
+    } catch (e) { /* no storage: keep the default */ }
     grid.append(el("span"), checks, el("span"), checksNote);
 
     // Include older mail toggle sits above More options.
@@ -256,7 +270,13 @@
       el("label", { title: "Match typos, plural/singular forms, synonyms and word roots. Turn off for exact words only." },
         [inputs.fuzzy, document.createTextNode("Fuzzy matching (typos & word forms)")])
     ]);
-    moreGrid.append(el("span"), fuzzyWrap);
+    inputs.inAttach = el("input", { type: "checkbox" });
+    inputs.inAttach.checked = true;
+    const attachWrap = el("div", { class: "dsf-checks" }, [
+      el("label", { title: "Keep emails where your words are only in an attachment (a CV, a grant, a report), not in the email's text. They are labelled In attachment. Untick to leave them out; you can change it on the results page." },
+        [inputs.inAttach, document.createTextNode("Include when found in attachment")])
+    ]);
+    moreGrid.append(el("span"), fuzzyWrap, el("span"), attachWrap);
     more.appendChild(moreGrid);
 
     // Live-filtered past search history strip.
@@ -296,13 +316,14 @@
       inputs.folder.value = entry.folder || "all";
       inputs.history.checked = !!entry.history;
       inputs.fuzzy.checked = entry.fuzzy !== false;
+      inputs.inAttach.checked = true; // older saved searches don't have it
       if (entry.form && typeof entry.form === "object") {
         Object.entries(entry.form).forEach(([k, val]) => {
           if (!inputs[k]) return;
           if (inputs[k].type === "checkbox") inputs[k].checked = !!val;
           else inputs[k].value = val == null ? "" : String(val);
         });
-        if (entry.form.where && entry.form.where !== "all" || entry.form.cc || entry.form.category || entry.form.attachName || entry.form.fuzzy === false) {
+        if (entry.form.where && entry.form.where !== "all" || entry.form.cc || entry.form.category || entry.form.attachName || entry.form.fuzzy === false || entry.form.inAttach === false) {
           more.open = true;
         }
       } else if (entry.q) {
@@ -337,6 +358,9 @@
           const fl = (root.DeepSearch.FOLDER_SCOPES || []).find(([k]) => k === item.folder);
           if (fl) fillBtn.append(el("span", { class: "dsf-recent-meta", text: fl[1] }));
         }
+        const fl = item.form ? [["attachments", "attachment"], ["unread", "unread"], ["flagged", "flagged"], ["important", "important"]]
+          .filter(([k]) => item.form[k]).map(([, t]) => t).concat(item.form.inAttach === false ? ["not in attachments"] : []) : [];
+        if (fl.length) fillBtn.append(el("span", { class: "dsf-recent-meta", text: fl.join(", ") }));
         fillBtn.addEventListener("click", () => applyValues(item));
         const runBtn = el("button", { type: "button", class: "dsf-recent-run", title: "Run this search now", "aria-label": "Run " + item.q, html: icon("search") });
         runBtn.addEventListener("click", () => {
@@ -352,7 +376,7 @@
       const custom = inputs.date.value === "custom";
       datesLabel.style.display = dates.style.display = custom ? "" : "none";
       dateNote.hidden = !(custom && inputs.after.value && inputs.before.value && inputs.after.value > inputs.before.value);
-      preview.textContent = root.DeepSearch.formToQuery(values());
+      preview.textContent = fq(values());
       renderRecent();
     }
     form.addEventListener("input", () => { warn.hidden = true; update(); });
@@ -363,6 +387,7 @@
       inputs.where.value = "all";
       inputs.folder.value = "all";
       inputs.fuzzy.checked = true;
+      inputs.inAttach.checked = true;
       warn.hidden = true;
       update();
       inputs.must.focus();
@@ -372,7 +397,7 @@
       e.preventDefault();
       if (submitting) return;
       const v = values();
-      const q = root.DeepSearch.formToQuery(v);
+      const q = fq(v);
       if (!root.DeepSearch.hasMinChars(q)) {
         warn.hidden = false;
         inputs.must.focus();

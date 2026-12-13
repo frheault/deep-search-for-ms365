@@ -46,6 +46,18 @@
         <label><input type="radio" name="loadingMessages" value="off"><span>Status only</span></label>
       </div>
     </div>
+    <div class="field">
+      <span>Has attachment, Unread, Flagged, Important<small>By default the search runs without them and the results page filters for you, so you can untick them afterwards. When a search fills the "Collect up to" limit the page offers to search again with the filter sent to Outlook, which finds more.</small></span>
+      <label class="check"><input type="checkbox" id="serverFilters"> Send these filters to Outlook's search instead</label>
+    </div>
+    <div class="field">
+      <span>Outlook while searching<small>The search types and scrolls in the Outlook tab. Dimming it stops clicks and keys from disturbing the search. Esc stops the search.</small></span>
+      <label class="check"><input type="checkbox" id="dimOutlook"> Grey out the Outlook page</label>
+    </div>
+    <div class="field">
+      <span>Words in attachments<small>When one of your words doesn't show in an email that has an attachment, one more search (attachment:"word") tells whether it is in the attachment. Those emails are marked and scored as such. Adds a few seconds per word.</small></span>
+      <label class="check"><input type="checkbox" id="checkAttachments"> Check which words are in attachments</label>
+    </div>
   </section>
 
   <section class="card" aria-labelledby="h-cache">
@@ -106,7 +118,7 @@
       </select>
     </div>
     <div class="field">
-      <span>"Split by date" cuts the search into<small>Rarely needed, for wide searches. Outlook returns at most about 1,000 results per search, so a search that matches more than that silently misses mail. Splitting runs one search per period, newest first, each with its own ~1,000 limit, and merges the results. If one period still has 1,000+ hits (busy mailbox), pick a shorter period.</small></span>
+      <span>"Split by date" cuts the search into<small>Rarely needed, for wide searches. Outlook returns at most about 1,000 results per search, so a search that matches more than that silently misses mail. Splitting runs one search per period, newest first, each with its own ~1,000 limit, and merges the results. If one period still has 1,000+ hits (busy mailbox), pick a shorter period. When no search came close to the limit, the date searches are skipped automatically.</small></span>
       <select id="sliceBy">
         <option value="year">Years (default)</option>
         <option value="quarter">Quarters</option>

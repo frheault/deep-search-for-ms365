@@ -52,15 +52,31 @@ async function patchJob(id, patch) {
       patch.count = rows.filter((r) => !r.gone).length;
       delete patch.newRows;
     }
+    if (patch.attachDone) {
+      // Which emails have a word in an attachment: marked on the rows, scored on the results page.
+      const ad = patch.attachDone;
+      delete patch.attachDone;
+      const a = Object.assign({ terms: {}, unsupported: false }, job.attach || {});
+      if (ad.unsupported) a.unsupported = true;
+      else if (ad.unknown) a.unknown = (a.unknown || []).concat(ad.term);
+      else {
+        a.terms = Object.assign({}, a.terms, { [ad.term]: ad.keys.length });
+        const ks = new Set(ad.keys);
+        patch.rows = (patch.rows || job.rows || []).map((r) => ks.has(r.key)
+          ? Object.assign({}, r, { attachTerms: Array.from(new Set((r.attachTerms || []).concat(ad.term))) }) : r);
+      }
+      patch.attach = a;
+      patch.stats = Object.assign({}, job.stats || {}, { searchesRun: ((job.stats && job.stats.searchesRun) || 0) + 1 });
+    }
     if (patch.passDone) {
       const pd = patch.passDone;
       delete patch.passDone;
       const stats = Object.assign({ searchesRun: 0, emailsScanned: 0, cachedCount: (job.stats && job.stats.cachedCount) || 0 }, job.stats || {});
-      stats.searchesRun += pd.queriesRun || 1;
+      if (!pd.unneeded) stats.searchesRun += pd.queriesRun || 1;
       stats.emailsScanned += pd.scanned || (pd.keys ? pd.keys.length : 0);
       patch.stats = stats;
       // What Outlook returned for this pass, shown on the progress list.
-      patch.passInfo = Object.assign({}, job.passInfo || {}, { [pd.i]: { scanned: pd.scanned || (pd.keys ? pd.keys.length : 0), skipped: !!pd.skipped, complete: pd.complete !== false } });
+      patch.passInfo = Object.assign({}, job.passInfo || {}, { [pd.i]: { scanned: pd.scanned || (pd.keys ? pd.keys.length : 0), skipped: !!pd.skipped, unneeded: !!pd.unneeded, dupStop: !!pd.dupStop, complete: pd.complete !== false } });
       if (ctx) {
         const keys = pd.keys || [];
         keys.forEach((k) => ctx.seenThisRun.add(k));
@@ -268,6 +284,9 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
     const prev = await getJob(id);
     if (prev && prev.status === "done" && !prev.stoppedByUser && (prev.count || 0) > 0) {
       await cancelRunningJobs(id); // showing another search here must not leave one running behind it
+      // Same words, maybe other filters (Has attachment…): they only filter the results page, so the
+      // finished search is reused, with this time's filters ticked.
+      await patchJob(id, { form: form || null, formAt: Date.now(), reusedAt: Date.now() });
       if (await openDockIn(dockTab, id)) return id;
     }
   } else if (!force && !reportTabId) {
@@ -278,6 +297,7 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
       (existingJob.status === "done" && !existingJob.stoppedByUser && (existingJob.count || 0) > 0));
     dlog("dedupe", { id, tabs: existingTabs.length, status: existingJob && existingJob.status, stopped: existingJob && existingJob.stoppedByUser, count: existingJob && existingJob.count, reuse: !!(existingTabs.length && reusable) });
     if (existingTabs.length && reusable) {
+      await patchJob(id, { form: form || null, formAt: Date.now(), reusedAt: Date.now() });
       const tab = existingTabs[0];
       await chrome.tabs.update(tab.id, { active: true });
       await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
@@ -288,6 +308,15 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
   const { query, targets } = self.DeepSearch.buildTargets(raw, settings);
   const years = history ? Number(settings.historyYears) || 3 : 0;
   const passes = self.DeepSearch.buildPasses(raw, settings, { history: years, fuzzy });
+  // Words (and phrases) to look for in attachments once the search is done, when they don't show.
+  const attachChecks = settings.checkAttachments === false || /\bhasattachments?\s*:\s*(no|false)\b/i.test(raw) ? [] :
+    Array.from(new Set(query.explain.filter((e) => /^(word|must)$/.test(e.kind) && (!/:/.test(e.text)))
+      .map((e) => e.text.replace(/^"|"$/g, "").trim()).filter((t) => t.length >= 3 && !/[*"]/.test(t))))
+      .slice(0, 4).map((t) => ({ term: t, kql: "(" + passes[0].kql + ') AND body:"' + t + '"' }));
+  // Outlook's attachment: looks at attachment names, not their contents. body: looks only at the
+  // email's text, so an email from the first pass that has an attachment but doesn't come back with
+  // body:"word" has the word in its attachment. (If Outlook ignored body:, every email would come back
+  // and nothing would be marked.)
   // "Did you mean": words that aren't in the dictionary, with the closest common word.
   const suggestions = [];
   query.explain.filter((e) => /^(word|must|optional)$/.test(e.kind) && !/[\s:"*]/.test(e.text)).forEach((e) => {
@@ -299,10 +328,11 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
   // Only one search can drive the Outlook tab: stop any search still running before starting this one.
   await cancelRunningJobs();
   await patchJob(id, {
-    id, raw, kql: query.kql, passes, suggestions, folder, form: form || null, cancelled: false,
+    id, raw, kql: query.kql, passes, suggestions, folder, form: form || null, formAt: Date.now(), cancelled: false,
     status: "running", phase: "start", progress: 2, outlookHidden: false,
     count: 0, rows: [], started: Date.now(), finished: null, error: null,
     truncated: false, fallbacks: [], outlookCorrected: null, cache: null, history: years, fuzzy, force: !!force,
+    stoppedByUser: false, reusedAt: null, order: null, passInfo: {}, passStep: null, attachChecks, attach: null,
     stats: { searchesRun: 0, emailsScanned: 0, cachedCount: 0 },
     // Searching period by period needs room for more results.
     max: years ? Math.max(600, Number(settings.maxResults) || 150) : Number(settings.maxResults) || 150
@@ -418,10 +448,11 @@ async function runCollect(id, sourceTabId, settings) {
     if (lead.length) order.splice(0, order.length, ...lead, ...order.filter((i) => !lead.includes(i)));
   }
   dlog("passOrder", { id, order });
+  await patchJob(id, { order: order.slice() }); // the results page lists the steps in the order they run
   { const cur = await getJob(id); if (cur && cur.cancelled) { dlog("collect.skippedCancelled", { id }); return; } }
   // The content script reports progress and results with "jobProgress" messages.
   try {
-    await chrome.tabs.sendMessage(tabId, { type: "collect", jobId: id, passes, order, max: job.max });
+    await chrome.tabs.sendMessage(tabId, { type: "collect", jobId: id, passes, order, max: job.max, attach: job.attachChecks || [] });
   } catch (e) {
     await patchJob(id, { status: "error", error: "Lost contact with the Outlook tab. Reload Outlook and try again." });
   }
@@ -518,9 +549,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (typeof rawPt.status === "string" && /^(running|done|error)$/.test(rawPt.status)) pt.status = rawPt.status;
     if (typeof rawPt.error === "string") pt.error = rawPt.error.slice(0, 400);
     if (typeof rawPt.outlookCorrected === "string") pt.outlookCorrected = rawPt.outlookCorrected.slice(0, 120);
+    if (typeof rawPt.me === "string" && rawPt.me.trim()) pt.me = rawPt.me.trim().slice(0, 120);
     if (typeof rawPt.progress === "number" && Number.isFinite(rawPt.progress)) pt.progress = Math.max(0, Math.min(100, rawPt.progress));
     if (typeof rawPt.passIndex === "number" && Number.isInteger(rawPt.passIndex)) pt.passIndex = rawPt.passIndex;
     if (typeof rawPt.passCount === "number" && Number.isInteger(rawPt.passCount)) pt.passCount = rawPt.passCount;
+    if (typeof rawPt.passStep === "number" && Number.isInteger(rawPt.passStep)) pt.passStep = rawPt.passStep;
     if (typeof rawPt.passLabel === "string") pt.passLabel = rawPt.passLabel.slice(0, 120);
     if (typeof rawPt.passStart === "number" && Number.isFinite(rawPt.passStart)) pt.passStart = rawPt.passStart;
     if (typeof rawPt.finished === "number" && Number.isFinite(rawPt.finished)) pt.finished = rawPt.finished;
@@ -558,8 +591,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         newest: typeof d.newest === "number" && Number.isFinite(d.newest) ? d.newest : null,
         oldest: typeof d.oldest === "number" && Number.isFinite(d.oldest) ? d.oldest : null,
         fallback: !!d.fallback,
-        skipped: !!d.skipped
+        skipped: !!d.skipped,
+        unneeded: !!d.unneeded,
+        dupStop: !!d.dupStop
       };
+    }
+    if (rawPt.attachDone && typeof rawPt.attachDone === "object" && typeof rawPt.attachDone.term === "string") {
+      const d = rawPt.attachDone;
+      pt.attachDone = { term: d.term.slice(0, 100), unsupported: !!d.unsupported, unknown: !!d.unknown,
+        keys: Array.isArray(d.keys) ? d.keys.filter((k) => typeof k === "string").slice(0, 2000) : [] };
     }
     const logKey = [pt.phase, pt.passIndex, pt.status, pt.error, pt.stoppedByUser].join("|");
     const worth = pt.status || pt.error || pt.passDone || pt.newRows || pt.fallbacks || logKeys.get(msg.jobId) !== logKey;

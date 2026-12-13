@@ -73,6 +73,8 @@
     if (term.forms && term.forms.has(w)) return "form";
     // The correctly spelled word counts almost like an exact match.
     if (term.fix && (w === term.fix || DS.wordForms(term.fix).includes(w))) return "fix";
+    // An ordinary ending (weight -> weighted, weights, weighting) is another form of the word.
+    if (w.length > t.length && w.startsWith(t) && /^(s|es|e|d|ed|ing|er|ers|ly|ment|ments|é|ée|és|ées|ent|ant|ation|ations)$/.test(w.slice(t.length))) return "form";
     if (w.length > t.length && w.startsWith(t)) return "stem";
     if (term.stem && w.startsWith(term.stem) && w.length >= term.stem.length) return "stem";
     const k = maxTypos(t);
@@ -143,15 +145,27 @@
   //   bonus    = .45 x occurrences + .35 x spread over fields + .20 x match opens the subject
   //              occurrences = log2(matching words)/3 capped at 1 (2 hits .33, 8 hits 1)
   //   term     = .9 x base + .1 x bonus                       (exact in subject: 90, up to 100)
-  //   unseen   = Outlook also searches the full body, which we can't read. A term Outlook found
-  //              but we cannot see is credited .35 (body weight) x how loose the pass was
-  //              (exact 1, forms .8, root .6, typos .45, any-word .15).
+  //   attached = a term Outlook found in an attachment (attachment:"term" after the search): .9 x .4
+  //   unseen   = Outlook also searches the full body, which we can't read. A term we cannot see
+  //              only MAY be in the rest of the email (Outlook also matches attachments and other
+  //              forms), so it gets little: .12 (body weight) x how strict the pass was
+  //              (exact 1, forms .8, root .6, typos .45, any-word .15). What shows is proof; this isn't.
   //   row      = 100 x sum(weight x term) / sum(weight)       phrases weigh 1.5, other terms 1
+  //   coverage x (.7 + .3 x share of the terms you can see)   like Lucene's classic "coord": an
+  //              email showing all your words beats one showing a single word, even in the subject
+  //   nearness + up to 6 points when different terms sit close together in one field (the
+  //              smallest stretch of words holding the most terms, as in proximity ranking)
   //   then     x .6 if a required (+) term is missing in an any-word pass, x .3 if an excluded
   //              (-) word shows, x .6 if found only by the plain-word retry,
   //              + up to 3 points when matched words make up much of the visible text.
+  //   A term seen in several fields adds up (1 - product of what each field leaves), as BM25F
+  //   pools a term's fields before capping, instead of keeping only the best field.
   const FIELD_W = { subject: 1, from: 0.75, preview: 0.6 };
-  const BODY_W = 0.35;
+  const BODY_W = 0.12;
+  const COVER_MIN = 0.7, NEAR_PTS = 6;
+  // A word Outlook found in an attachment (attachment:"word"): proof it is in the email, but not in
+  // its text, so it counts less than a visible word and far more than "may be in the body".
+  const ATTACH_W = 0.4;
   const PASS_W = { quoted: 1, exact: 1, unquoted: 1, forms: 0.8, slice: 0.8, root: 0.6, typos: 0.45, any: 0.15 };
 
   // row: { from, subject, preview, text }
@@ -161,9 +175,10 @@
     const annotated = {};
     fields.forEach((f) => (annotated[f] = annotate(row[f], info).filter((t) => t.word)));
     const passW = PASS_W[passId] != null ? PASS_W[passId] : 0.5;
-    let total = 0, max = 0, missingMust = 0, matchedWords = 0;
+    let total = 0, max = 0, missingMust = 0, matchedWords = 0, seenW = 0;
     const hits = [];
     const groups = new Map();
+    const inAttach = new Set((row.attachTerms || []).map(norm));
     info.terms.forEach((t) => { if (!groups.has(t.group)) groups.set(t.group, []); groups.get(t.group).push(t); });
     groups.forEach((members) => {
       const weight = members.every((t) => t.phrase) ? 1.5 : 1;
@@ -171,7 +186,7 @@
       let groupBest = 0, groupSeen = false;
       const groupMust = members.some((t) => t.must);
       members.forEach((term) => {
-        let base = 0, bestKind = null, bestWord = null, fieldsHit = 0, count = 0, early = 0;
+        let base = 0, bestKind = null, bestWord = null, fieldsHit = 0, count = 0, early = 0, left = 1;
         fields.forEach((f) => {
           let fb = 0, fk = null, fw = null;
           annotated[f].forEach((w, idx) => {
@@ -182,8 +197,10 @@
           });
           if (fb) fieldsHit++;
           const v = fb * (FIELD_W[f] != null ? FIELD_W[f] : 0.5);
+          left *= 1 - v;
           if (v > base) { base = v; bestKind = fk; bestWord = fw; }
         });
+        base = 1 - left; // pooled over fields: subject and preview together count more than either
         hits.push({ term: term.text, norm: term.norm, kind: bestKind, matched: bestWord, group: term.group, count });
         let ts;
         if (count) {
@@ -191,13 +208,19 @@
           matchedWords += count;
           const occ = Math.min(1, Math.log2(count) / 3);
           const spread = Math.min(1, (fieldsHit - 1) / 2);
-          ts = 0.9 * base + 0.1 * (0.45 * occ + 0.35 * spread + 0.2 * early);
+          ts = Math.min(1, 0.9 * base + 0.1 * (0.45 * occ + 0.35 * spread + 0.2 * early));
         } else {
           ts = 0; // handled below, once we know whether any alternative was seen
         }
         groupBest = Math.max(groupBest, ts);
       });
-      if (!groupSeen) {
+      if (groupSeen) seenW += weight;
+      const attached = !groupSeen && members.some((t) => inAttach.has(t.norm));
+      if (attached) {
+        hits.forEach((h) => { if (h.group === members[0].group && inAttach.has(h.norm)) h.attach = true; });
+        groupBest = 0.9 * ATTACH_W;
+        seenW += weight * 0.5;
+      } else if (!groupSeen) {
         // Not visible in sender/subject/preview: it must be in the body (or an attachment).
         groupBest = 0.9 * BODY_W * passW;
         if (groupMust && passId === "any") missingMust++;
@@ -205,6 +228,8 @@
       total += weight * groupBest;
     });
     let score = max ? (total / max) * 100 : 0;
+    if (max) score *= COVER_MIN + (1 - COVER_MIN) * (seenW / max);
+    score += NEAR_PTS * nearness(annotated, info);
     if (missingMust) score *= 0.6;
     const all = norm([row.subject, row.from, row.preview, row.text].join(" "));
     if (info.nots.some((n) => all.includes(n.norm))) score *= 0.3;
@@ -217,6 +242,33 @@
     // Occurrences: how many words in the sender, subject and preview matched any search term.
     const occ = hits.reduce((n, h) => n + h.count, 0);
     return { score: Math.round(score), sortScore: Math.round(score * 100) / 100, hits, occ };
+  }
+
+  // 0-1: how many different terms (or OR groups) sit close together in one field. For each field,
+  // the shortest run of words that holds the most distinct terms; tight runs of many terms score high.
+  function nearness(annotated, info) {
+    const groupOf = new Map(info.terms.map((t) => [t.text, t.group]));
+    const G = new Set(info.terms.map((t) => t.group)).size;
+    if (G < 2) return 0;
+    let best = 0;
+    Object.keys(annotated).forEach((f) => {
+      const hits = [];
+      annotated[f].forEach((w, pos) => { if (w.kind && groupOf.has(w.term)) hits.push({ pos, g: groupOf.get(w.term) }); });
+      if (hits.length < 2) return;
+      const inWin = new Map();
+      let lo = 0;
+      for (let hi = 0; hi < hits.length; hi++) {
+        inWin.set(hits[hi].g, (inWin.get(hits[hi].g) || 0) + 1);
+        // Drop repeats from the left while the window keeps the same terms.
+        while (inWin.get(hits[lo].g) > 1) { inWin.set(hits[lo].g, inWin.get(hits[lo].g) - 1); lo++; }
+        const d = inWin.size;
+        if (d < 2) continue;
+        const span = hits[hi].pos - hits[lo].pos + 1;
+        const v = ((d - 1) / (G - 1)) * Math.min(1, (3 * d) / span);
+        if (v > best) best = v;
+      }
+    });
+    return best;
   }
 
   // Text the person asked to find inside words (*w65): rows must contain all of it.

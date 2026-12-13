@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<!-- Promo tiles for the store. __ICON__ = extension icon, __HERO__ = screenshot 1 (invented mail only). -->
+<html><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; }
+  body { font-family: "Segoe UI", "Segoe UI Variable Display", system-ui, sans-serif; color: #fff;
+    background: radial-gradient(120% 140% at 0% 0%, #1b6ec2 0%, #0f4f91 45%, #0a2e55 100%); }
+  .big { display: flex; align-items: center; height: 100%; padding: 0 0 0 76px; gap: 56px; }
+  .big .text { flex: 0 0 470px; }
+  .big img.icon { width: 88px; height: 88px; border-radius: 20px; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+  .big h1 { font-size: 54px; line-height: 60px; font-weight: 700; margin-top: 26px; letter-spacing: -.5px; }
+  .big h1 span { color: #9fd0ff; }
+  .big ul { list-style: none; margin-top: 22px; display: grid; gap: 9px; }
+  .big li { font-size: 21px; line-height: 28px; color: #e4f0fc; display: flex; gap: 12px; align-items: center; }
+  .big li::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #6cb8f6; flex: none; }
+  .big .shot { flex: 1; height: 440px; border-radius: 12px 0 0 12px; overflow: hidden; box-shadow: -12px 18px 48px rgba(0,0,0,.45);
+    border: 1px solid rgba(255,255,255,.18); border-right: 0; background: #1f1f1f; }
+  .big .shot img { display: block; height: 100%; width: auto; object-fit: cover; object-position: 0 100%; }
+  .small { height: 100%; padding: 34px 30px; display: flex; flex-direction: column; justify-content: center; }
+  .small img.icon { width: 64px; height: 64px; border-radius: 14px; box-shadow: 0 6px 16px rgba(0,0,0,.3); }
+  .small h1 { font-size: 34px; line-height: 38px; font-weight: 700; margin-top: 18px; }
+  .small h1 span { color: #9fd0ff; }
+  .small p { font-size: 17px; margin-top: 10px; color: #e4f0fc; }
+</style></head>
+<body><div id="root"></div>
+<script>
+const size = "__SIZE__";
+const root = document.getElementById("root");
+if (size === "big") {
+  root.className = "big"; root.style.height = "100%";
+  root.innerHTML = '<div class="text"><img class="icon" src="__ICON__" alt=""><h1>Deep Search<br><span>for Outlook</span></h1>' +
+    '<ul><li>Finds what Outlook search misses</li><li>Typos, plurals, synonyms, attachments</li><li>Ranked, highlighted results</li></ul></div>' +
+    '<div class="shot"><img src="__HERO__" alt=""></div>';
+} else {
+  root.className = "small";
+  root.innerHTML = '<img class="icon" src="__ICON__" alt=""><h1>Deep Search<br><span>for Outlook</span></h1><p>Typo-tolerant, ranked search</p>';
+}
+</script></body></html>

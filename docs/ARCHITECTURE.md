@@ -25,7 +25,8 @@ Manifest V3, plain JavaScript, no runtime dependencies, no external network requ
 popup / Outlook button / context menu
   -> startJob({ raw, history, folder, form, force })        background.js
        |- compute deterministic searchId(raw, history, folder, mailbox)
-       |- dock mode: an identical finished search is shown again in the dock (running ones are cancelled first)
+       |- dock mode: an identical finished search is shown again in the dock (running ones are cancelled first);
+       |    the form filters chosen this time are stored on it (form, formAt, reusedAt) and re-ticked
        |- recordHistory() -> AES-GCM encrypted hx.blob      cache.js
        |- buildPasses(raw, settings, { history })           query.js
        |- cancelRunningJobs(): the Outlook tab can only run one search

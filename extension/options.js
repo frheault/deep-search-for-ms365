@@ -26,6 +26,9 @@
     $("reportMode").value = s.reportMode || (s.reportInWindow === false ? "tab" : "dock");
     $("panelWidth").value = String(s.panelWidth || 540);
     if (!$("panelWidth").value) $("panelWidth").value = "540";
+    $("dimOutlook").checked = s.dimOutlook !== false;
+    $("checkAttachments").checked = s.checkAttachments !== false;
+    $("serverFilters").checked = !!s.serverFilters;
     $("maxResults").value = String(s.maxResults);
     $("historyYears").value = String(s.historyYears || 3);
     $("sliceBy").value = DeepSearch.SLICE_UNITS[s.sliceBy] ? s.sliceBy : "year";
@@ -80,6 +83,9 @@
       reportMode: $("reportMode").value,
       reportInWindow: $("reportMode").value !== "tab",
       panelWidth: Number($("panelWidth").value),
+      dimOutlook: $("dimOutlook").checked,
+      checkAttachments: $("checkAttachments").checked,
+      serverFilters: $("serverFilters").checked,
       maxResults: Number($("maxResults").value),
       historyYears: Number($("historyYears").value),
       sliceBy: DeepSearch.SLICE_UNITS[$("sliceBy").value] ? $("sliceBy").value : "year",

@@ -39,6 +39,8 @@ async function test(name, fn) {
   await sw.evaluate(() => chrome.storage.sync.set({ historyYears: 3, maxResults: 150, reportMode: "window" }));
   // Shorter built-in pauses make the run several times faster. FULL_SPEED=1 keeps the real timings (use before a release).
   if (!process.env.FULL_SPEED) await sw.evaluate(() => chrome.storage.local.set({ timeScale: 0.25 }));
+  // The mock stops at 40 results per search, so 36 stands in for Outlook's ~1,000 cap.
+  await sw.evaluate(() => chrome.storage.local.set({ sliceCapNear: 36 }));
   const errors = [];
   const watch = (p, n) => { p.on("pageerror", (e) => errors.push(n + ": " + e.message)); p.on("console", (m) => { if (m.type() === "error") errors.push(n + ": " + m.text()); }); };
 
@@ -107,6 +109,15 @@ async function test(name, fn) {
   await r.rp.screenshot({ path: path.join(SHOTS, "4-results-dark.png") });
   await sw.evaluate(() => chrome.storage.sync.set({ theme: "light" }));
   await r.rp.waitForTimeout(200);
+  await r.rp.close();
+
+  // A narrow search that no pass cut short has nothing to split: the date passes are skipped.
+  r = await run("budget 12", true);
+  await test("a narrow search skips the date split and says why", async () => {
+    assert.ok(n(r.summary) > 0 && n(r.summary) < 36, r.summary);
+    assert.ok(!r.foundBy["Split by date"], JSON.stringify(r.foundBy));
+    assert.ok(/not needed/i.test(await r.rp.textContent("#steps")), await r.rp.textContent("#steps"));
+  });
   await r.rp.close();
 
   r = await run("budget", true);

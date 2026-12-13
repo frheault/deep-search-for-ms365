@@ -19,11 +19,11 @@ While a search runs, the Outlook tab displays a status banner with a **Stop** bu
 | From / To | `alice, bob` (either), `alice AND bob` (both), `-name` (exclude) |
 | Folders | All folders, Inbox only, Deleted / Archived, or User-created folders |
 | Date | Presets or custom date range (inverted dates swap automatically) |
-| Checkboxes | Has attachment, Unread, Flagged, Important |
+| Checkboxes | Has attachment, Unread, Flagged, Important. The search runs without them and the results page arrives with them ticked; untick to see everything. A Settings option sends them to Outlook instead. |
 | Split by date | Outlook returns at most ~1,000 results per search. This runs one search per year (default), quarter or month, each with its own ~1,000 limit, and merges the results. Period and how far back are set in Settings; pick a shorter period if one period still has 1,000+ hits |
 | More options | `Look in` (Anywhere, Subject only, Body only), `CC`, `Category`, `Attachment name` |
 
-As you type in the form, the **Recent searches** strip live-filters your encrypted past searches (sorted by most recently used). Click an entry to populate the form, or click its search icon to run it immediately.
+As you type in the form, the **Recent searches** strip live-filters your encrypted past searches (sorted by most recently used). Click an entry to populate the form, or click its search icon to run it immediately. Entries keep their Has attachment / Unread / Flagged / Important choices, shown next to the words. Running a search that already finished shows its results again with this time's filters ticked (the page says "Shown again from your search at …"; **Search Outlook again** re-runs it).
 
 ## Search syntax (Quick tab or Outlook box)
 
@@ -40,20 +40,27 @@ Tip: Outlook's own layout setting (Settings > Mail > Layout) can show the previe
 By default the results open as a panel at the bottom of the Outlook tab: drag its top edge to resize, use the buttons for collapse, taller/shorter, open in a window, and close (closing stops a search that is still running). It collapses by itself when you open an email or the Deep Search form. Settings > Appearance > "Results open in" switches to a window or a tab.
 
 - **Folders** and **Sort by** dropdowns filter and sort without re-running the search.
-- **Filter results** (`/`) performs fuzzy filtering; **Count matches for** toggles individual terms off/on to rescore.
+- **Filter results** (`/`) performs fuzzy filtering; **Score using** toggles individual terms off/on to rescore.
 - **Refresh** forces a fresh re-run in the same place; **Save search** pins the query; **Export** downloads a CSV.
+- **Only show** (Has attachment, Unread, Flagged, Important) filters the list; the count shows how many are left ("57 emails · 19 shown"). Emails where none of your words shows (not in the sender, subject, preview or an attachment) are left out, since that is Outlook matching loosely; the count line lists them under "hidden".
+- Steps are listed and numbered in the order they run. A later step that only returns emails already found stops after 100 of them in a row ("stopped early"). **Stop** keeps what was found and offers **Finish the search**.
+- When a step finds nothing with all your filters, it is retried as plain words, which ignores From, To and other filters. Those rows are marked **Plain words**; the ones whose sender doesn't match From, or that lack a filter in your search, are hidden behind a **Show N plain-word emails** toggle. To can't be checked on the results page.
+- **Did you mean** is dropped once a result contains your word as typed (a name or project, for example).
+- If the search stopped at a limit, the note says which (your **Collect up to** setting, or Outlook's ~1,000 per search) and offers the quick fix first: send your filters to Outlook, then split by date.
 - Each row shows the full preview Outlook gave us, which is only its short excerpt (about 200 characters) and not the whole email.
-- Once the search has finished, click any row (or press `Enter`) to focus Outlook and open that email. While a search is running rows are not clickable, because opening an email would disturb the search in the Outlook tab.
+- Once the search has finished, click any row (or press `Enter`) to focus Outlook and open that email. When the search ends, Outlook is left on the step that listed the most emails, so most results open at once. While a search is running rows are not clickable, because opening an email would disturb the search in the Outlook tab.
 - The muted footer at the bottom reports `X results found over Y searches covering Z emails (U were cached) in W seconds`.
 
 ## How results are scored
 
 Each email gets a score from 0 to 100. Every search word (or group of `OR` alternatives) is scored from 0 to 1, then the scores are averaged, so an email matching all your words beats one matching a single word.
 
-- **Match kind**: exact word 1.0, did-you-mean spelling 0.95, other form (plural, synonym) 0.8, same root 0.6, part of a word 0.5, typo 0.45.
-- **Where it was seen**: subject 1.0, sender 0.75, preview 0.6. The best field counts.
+- **Match kind**: exact word 1.0, did-you-mean spelling 0.95, other form (plural, -ed, -ing, synonym) 0.8, same root 0.6, part of a word 0.5, typo 0.45.
+- **Where it was seen**: subject 1.0, sender 0.75, preview 0.6. A word seen in several fields adds up (as BM25F pools fields), capped at 1.
 - **Bonuses** (up to 10% of a word's score): repeated occurrences, matches in several fields, and a subject that starts with the word.
-- **Body-only matches**: Outlook also searches full bodies, which the extension cannot read. A word Outlook found but that is not visible is credited 0.35 times how strict the pass was (exact 1.0, forms 0.8, root 0.6, typos 0.45, any-word 0.15).
+- **Words you can't see**: what shows in the sender, subject or preview is proof. A word that doesn't show (marked `word?`) only *may* be in the rest of the email or an attachment, so it gets little: 0.12 times how strict the pass was (exact 1.0, forms 0.8, root 0.6, typos 0.45, any-word 0.15).
+- **Coverage**: the score is multiplied by 0.7 + 0.3 × the share of your words that show (like Lucene's classic "coord" factor), so an email showing all your words beats one showing a single word, even in the subject.
+- **Nearness**: up to 6 points when different words sit close together in one field (the shortest run of words holding the most of them).
 - **Penalties**: excluded (`-`) words shown in the email, a required word missing in an any-word pass, and emails found only by the plain-word retry.
 
-An exact word in the subject scores 90; the rest comes from the bonuses. Switching a term off under **Count matches for** rescores without searching again.
+An exact word in the subject scores 90; the rest comes from the bonuses. Switching a term off under **Score using** rescores without searching again.

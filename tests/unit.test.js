@@ -59,6 +59,13 @@ test("people: either, both, not, wildcard multi-word, quoted exact", () => {
   assert.strictEqual(D.formToQuery({ to: "maxime gmail" }), "(to:*maxime* AND to:*gmail*)");
   assert.strictEqual(D.formToQuery({ from: '"Marie Tremblay" -newsletter' }), 'from:"Marie Tremblay" -from:newsletter');
 });
+test("form filters can be left out of the query (the results page applies them)", () => {
+  const f = { must: "budget", attachments: true, unread: true, flagged: true, important: true };
+  assert.strictEqual(D.formToQuery(f, { flags: false }), "+budget");
+  assert.strictEqual(D.formToQuery(f), "+budget hasattachments:yes isread:no isflagged:yes importance:high");
+  assert.strictEqual(D.formToQuery(f, { flags: true }), D.formToQuery(f));
+  assert.strictEqual(D.DEFAULTS.serverFilters, false);
+});
 test("cc, category, attachment name, importance", () => {
   assert.strictEqual(D.formToQuery({ must: "budget", cc: "alice", category: "Finance", attachName: "report.xlsx", important: true }),
     "+budget cc:alice category:Finance attachment:report.xlsx importance:high");

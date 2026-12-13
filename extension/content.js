@@ -146,6 +146,7 @@
         fuzzy: !(opts && opts.fuzzy === false),
         form: (opts && opts.form) || null
       });
+      dimSoon();
     } catch (e) { /* reloaded */ }
     return true;
   }
@@ -199,7 +200,7 @@
         <div data-panel="adv"></div>
       </div>`;
     document.documentElement.appendChild(host);
-    self.DSTheme.apply(host);
+    self.DSTheme.apply(host, { system: outlookShade });
     const $ = (s) => sh.querySelector(s);
     const box = $(".p");
     const form = self.DeepSearchForm.mount($("[data-panel=adv]"), {
@@ -325,6 +326,14 @@
     return "";
   }
 
+  // Only Outlook's own marker counts: the row's label ("Has attachments", "Comporte des pièces
+  // jointes") or its paperclip / attachment chips. Not the preview text: an email that says
+  // "see the attached file" or "voir la pièce jointe" in its text has no attachment for that.
+  const ATTACH_LABEL = /\b(has|with|contains?) attachments?\b|\b(comporte|contient|avec) (des |une )?pi[eè]ces? jointes?\b/i;
+  function hasAttachment(r, aria) {
+    if (ATTACH_LABEL.test(aria)) return true;
+    return !!r.querySelector('[data-icon-name*="Attach" i], [aria-label*="attachment" i]:not([role=option]), [aria-label*="pièce jointe" i], [aria-label*="pièces jointes" i], .av-container');
+  }
   function extractRow(r) {
     const aria = r.getAttribute("aria-label") || "";
     const lines = (r.innerText || r.textContent || "").split(/\n+/).map((x) => x.trim())
@@ -339,7 +348,6 @@
     const folder = extractFolder(r, tail);
     const previewCandidates = folder ? tail.filter((x) => x !== folder) : tail;
     const preview = previewCandidates.sort((a, b) => b.length - a.length)[0] || "";
-    const flagText = aria + " " + lines.join(" ");
     // A real date for sorting: Outlook usually puts the full date in a tooltip.
     const parse = (x) => self.DeepSearch.parseOutlookDate(x, Date.now(), navigator.language);
     let ts = null, fullDate = "";
@@ -355,10 +363,42 @@
       key: rowKey(r), from, subject, preview, folder, date: date || fullDate, ts,
       text: (lines.join(" · ") || aria).slice(0, 1200),
       unread: /\bunread\b|\bnon lu/i.test(aria),
-      attachment: /attachment|pièce jointe|pièces jointes/i.test(flagText),
+      attachment: hasAttachment(r, aria),
       flagged: /\bflagged\b|\bindicateur\b/i.test(aria),
       important: /(high|haute|[ée]lev[ée]e)\s+importance|importance\s*[:\-]?\s*(high|haute|[ée]lev[ée]e)/i.test(impText)
     };
+  }
+  // The signed-in person's name, from Outlook's account button ("Account manager for Jane Doe",
+  // "Gestionnaire de compte de Jane Doe"). Used to show "Me" in the results. Stays in this browser.
+  function myDisplayName() {
+    const ok = (s) => { s = String(s || "").replace(/[\s,]+$/, "").trim(); return s && !/@/.test(s) && s.length < 100 ? s : ""; };
+    // Current Outlook: the avatar button top right is labelled with the plain name.
+    const plain = document.querySelector('#owa-me-control-container button[aria-label], [data-tid="me-control-mini-avatar"][aria-label]');
+    if (plain && ok(plain.getAttribute("aria-label"))) return ok(plain.getAttribute("aria-label"));
+    const btn = document.querySelector('#O365_MainLink_Me, button[aria-label*="ccount manager" i], button[aria-label*="estionnaire de compte" i], [data-automation-id="meControl"] button');
+    const label = btn ? (btn.getAttribute("aria-label") || btn.getAttribute("title") || "") : "";
+    const m = label.match(/(?:account manager for|gestionnaire de compte (?:de|pour)|compte de|for|pour)\s+(.+)$/i);
+    return m ? ok(m[1]) : "";
+  }
+  // Outlook's own theme ("dark" / "light"), read from the colour of its page, so our panels match
+  // Outlook even when it differs from the computer's theme. "" if it can't tell.
+  function outlookShade() {
+    for (const sel of ["#MainModule", "#appContainer", "#app", "body"]) {
+      const el = document.querySelector(sel);
+      const s = el && self.DSTheme.shade(getComputedStyle(el).backgroundColor);
+      if (s) return s;
+    }
+    return "";
+  }
+  // The theme our pieces in the Outlook page use: the setting, with "system" meaning Outlook's.
+  let themeSetting = "system";
+  try {
+    chrome.storage.sync.get("theme", (r) => { themeSetting = (r && r.theme) || "system"; });
+    chrome.storage.onChanged.addListener((ch, area) => { if (area === "sync" && ch.theme) themeSetting = ch.theme.newValue || "system"; });
+  } catch (e) { /* ignore */ }
+  function uiShade() {
+    if (themeSetting === "dark" || themeSetting === "light") return themeSetting;
+    return outlookShade() || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   }
   function scrollParent(el) {
     for (let n = el && el.parentElement; n && n !== document.body; n = n.parentElement) {
@@ -398,23 +438,35 @@
     const host = document.createElement("div");
     host.id = DOCK_ID;
     const sh = host.attachShadow({ mode: "open" });
-    sh.innerHTML = `<style>
+    // Styled like one of Outlook's own panes: a rounded card in Outlook's colours (light or dark,
+    // following Outlook), with a quiet header instead of a coloured bar.
+    sh.innerHTML = `<style>${self.DSTheme.css(":host")}</style><style>
       :host { all: initial; }
-      .d { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483001; display: flex; flex-direction: column;
-        background: #fff; border-top: 2px solid #0f6cbd; box-shadow: 0 -6px 24px rgba(0,0,0,.28); font: 12px/16px "Segoe UI", system-ui, sans-serif; }
-      .grip { height: 8px; margin-top: -6px; cursor: ns-resize; touch-action: none; }
-      .bar { height: ${DOCK_BAR - 2}px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: #0f6cbd; color: #fff; flex: none; }
-      .bar b { font-weight: 600; flex: 1; }
-      .bar button { all: unset; cursor: pointer; width: 24px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; }
-      .bar button:hover { background: rgba(255,255,255,.2); }
-      .bar svg { width: 14px; height: 14px; fill: currentColor; }
-      iframe { border: 0; width: 100%; flex: 1; min-height: 0; background: #fff; }
+      .d { position: fixed; left: 8px; right: 8px; bottom: 0; z-index: 2147483001; display: flex; flex-direction: column;
+        background: var(--ds-bg1); color: var(--ds-fg1); border: 1px solid var(--ds-stroke2); border-bottom: 0;
+        border-radius: 8px 8px 0 0; overflow: hidden; box-shadow: var(--ds-shadow28); font: 12px/16px var(--ds-font); }
+      .grip { position: absolute; left: 0; right: 0; top: 0; height: 6px; cursor: ns-resize; touch-action: none; z-index: 1; }
+      .grip::after { content: ""; position: absolute; left: 50%; top: 2px; width: 32px; height: 3px; margin-left: -16px;
+        border-radius: 2px; background: var(--ds-stroke1); opacity: 0; transition: opacity .1s; }
+      .d:hover .grip::after { opacity: 1; }
+      .bar { height: ${DOCK_BAR}px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; flex: none;
+        color: var(--ds-fg1); border-bottom: 1px solid var(--ds-stroke2); }
+      .bar svg.logo { width: 16px; height: 16px; fill: var(--ds-brand-fg); }
+      .bar b { font-weight: 600; font-size: 13px; flex: 1; }
+      .bar button { all: unset; cursor: pointer; width: 26px; height: 24px; display: inline-flex; align-items: center; justify-content: center;
+        border-radius: 4px; color: var(--ds-fg2); }
+      .bar button:hover { background: var(--ds-bg-hover); color: var(--ds-fg1); }
+      .bar button:focus-visible { outline: 2px solid var(--ds-fg1); outline-offset: -2px; }
+      .bar button svg { width: 14px; height: 14px; fill: currentColor; }
+      iframe { border: 0; width: 100%; flex: 1; min-height: 0; background: var(--ds-bg1); color-scheme: normal; }
       .d.min iframe { display: none; }
       .d.min { height: auto !important; }
+      .d.min .bar { border-bottom: 0; }
     </style>
     <div class="d" role="region" aria-label="Deep Search results">
       <div class="grip" title="Drag to resize"></div>
       <div class="bar">
+        <svg class="logo" viewBox="0 0 20 20" aria-hidden="true"><path d="M13.73 14.44a6.5 6.5 0 1 1 .7-.7l3.42 3.4a.5.5 0 0 1-.63.77l-.07-.06zm-.71-.71A5.5 5.5 0 0 0 15 9.5a5.5 5.5 0 1 0-1.98 4.23"/></svg>
         <b>Deep Search</b>
         <button type="button" data-a="toggle" title="Collapse / expand" aria-label="Collapse or expand"><svg viewBox="0 0 20 20"><path d="M4 7l6 6 6-6z"/></svg></button>
         <button type="button" data-a="grow" title="Taller / shorter" aria-label="Make taller"><svg viewBox="0 0 20 20"><path d="M5 12l5-5 5 5z"/></svg></button>
@@ -424,6 +476,7 @@
       <iframe title="Deep Search results"></iframe>
     </div>`;
     document.documentElement.appendChild(host);
+    self.DSTheme.apply(host, { system: outlookShade });
     const box = sh.querySelector(".d"), frame = sh.querySelector("iframe"), grip = sh.querySelector(".grip");
     const d = { host, box, frame, jobId: null, height: dockClamp(Math.round(window.innerHeight * 0.5)), min: false, ready: null };
     box.style.height = d.height + "px";
@@ -472,7 +525,9 @@
       let waitMs = 5000;
       const start = () => {
         timer = setTimeout(() => { dlog("dock.timeout", { jobId, waitMs }); d.ready(false); }, waitMs);
-        d.frame.src = chrome.runtime.getURL("report.html?job=" + encodeURIComponent(jobId) + "&embed=1");
+        // ot = Outlook's theme, which the results page uses when the theme setting is "system".
+        const ot = outlookShade();
+        d.frame.src = chrome.runtime.getURL("report.html?job=" + encodeURIComponent(jobId) + "&embed=1" + (ot ? "&ot=" + ot : ""));
         dlog("dock.open", { jobId });
       };
       try { chrome.storage.local.get("dockTimeoutMs", (s) => { if (s && Number(s.dockTimeoutMs) > 0) waitMs = Number(s.dockTimeoutMs); start(); }); } catch (e) { start(); }
@@ -511,7 +566,45 @@
       }
     }
   }
+  // Grey layer over the Outlook page while a search runs. It swallows clicks, and ordinary key presses
+  // (typed text would land in the search box the search is driving); Esc stops the search. It never
+  // touches Outlook's own elements. A watchdog lifts it if the search goes quiet, so a crashed run
+  // can't leave Outlook locked.
+  const DIM_ID = "m365-deep-search-dim";
+  let dimOn = true, dimStop = null, dimBeat = 0, dimTimer = null;
+  const dimKeys = (e) => {
+    if (!e.isTrusted || !document.getElementById(DIM_ID)) return;
+    if (e.key === "Escape") { if (e.type === "keydown" && dimStop) dimStop(); e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // browser and Outlook shortcuts are left alone
+    if (e.key.length === 1 || /^(Enter|Backspace|Delete|Tab| )$/.test(e.key)) { e.preventDefault(); e.stopImmediatePropagation(); }
+  };
+  function showDim(onStop) {
+    dimStop = onStop;
+    dimBeat = Date.now();
+    if (!dimOn || document.getElementById(DIM_ID)) return;
+    const d = document.createElement("div");
+    d.id = DIM_ID;
+    d.setAttribute("aria-hidden", "true");
+    d.title = "Deep Search is searching this tab. Press Esc or use Stop to cancel.";
+    document.documentElement.appendChild(d);
+    ["keydown", "keypress", "keyup"].forEach((t) => window.addEventListener(t, dimKeys, true));
+    if (!dimTimer) dimTimer = setInterval(() => { if (Date.now() - dimBeat > 90000) hideDim(); }, 5000);
+  }
+  // The search is about to start in this tab: grey the page now, not a second later. The layer lifts by
+  // itself after 10 s if no search takes over (the real search then keeps it up).
+  function dimSoon() {
+    showDim(null);
+    dimBeat = Date.now() - 80000;
+  }
+  chrome.storage.sync.get("dimOutlook", (v) => { dimOn = !(v && v.dimOutlook === false); });
+  function hideDim() {
+    const d = document.getElementById(DIM_ID);
+    if (d) d.remove();
+    ["keydown", "keypress", "keyup"].forEach((t) => window.removeEventListener(t, dimKeys, true));
+    if (dimTimer) { clearInterval(dimTimer); dimTimer = null; }
+  }
   function showBanner(text, onStop) {
+    showDim(onStop);
     let b = document.getElementById(BANNER_ID);
     if (!b) {
       b = document.createElement("div");
@@ -521,10 +614,12 @@
       b.innerHTML = self.DSIcons.search + '<span class="m365ds-btext"></span><button type="button" class="m365ds-stop">Stop</button>';
       document.documentElement.appendChild(b);
     }
+    b.classList.toggle("m365ds-dark", uiShade() === "dark");
     b.querySelector(".m365ds-btext").textContent = text;
     b.querySelector(".m365ds-stop").onclick = onStop;
   }
   function hideBanner() {
+    hideDim();
     const b = document.getElementById(BANNER_ID);
     if (b) b.remove();
   }
@@ -623,7 +718,63 @@
   }
 
   // Runs each pass (most likely first) and streams new emails to the report as they appear.
-  async function collect(jobId, passes, max, order) {
+  // After the search: for each word that doesn't show in an email with an attachment, ask Outlook for the
+  // same search with body:"word" (the email's text only). Emails from the first pass that don't come
+  // back have the word in an attachment. Only a list read to the end is trusted.
+  async function checkAttachments(jobId, attach, found, cancelled, scaled, onHidden, stopSearch) {
+    const fold = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const rows = Array.from(found.values()).filter((r) => r.pass === 0 && r.attachment === true && !r.fallback);
+    let ran = false;
+    for (let k = 0; k < attach.length && k < 4; k++) {
+      const a = attach[k];
+      const t = fold(a.term);
+      const need = rows.filter((r) => !fold([r.from, r.subject, r.preview].join(" ")).includes(t));
+      if (!need.length) continue;
+      await sleep(scaled(900));
+      await waitWhileHidden(cancelled, onHidden);
+      if (cancelled()) return ran;
+      ran = true;
+      showBanner("Deep Search: checking attachments for \u201c" + a.term + "\u201d. Keep this tab visible.", stopSearch);
+      report(jobId, { phase: "attach", passLabel: a.term });
+      const before = new Set(findRows().map(rowKey));
+      if (!(await runInOutlook(a.kql))) return ran;
+      const wr = await waitForResults(before, cancelled, null, { retrySubmit: () => runInOutlook(a.kql), onHidden });
+      if (!wr.ok || cancelled()) return ran;
+      if (wr.timedOut && !findRows().length) { dlog("attach.unknown", { term: a.term, why: "no answer" }); report(jobId, { attachDone: { term: a.term, keys: [], unknown: true } }); continue; }
+      const inBody = new Set();
+      let complete = noResultsShown();
+      if (!complete) {
+        const read = () => findRows().forEach((el) => inBody.add(rowKey(el)));
+        read();
+        const first = findRows()[0], sc = first && scrollParent(first);
+        const t0 = Date.now();
+        let idle = 0;
+        while (sc && idle < 2 && inBody.size < 1500 && Date.now() - t0 < 60000 && !cancelled()) {
+          const n0 = inBody.size;
+          sc.scrollTop += Math.max(200, sc.clientHeight * 0.85);
+          await sleep(scaled(idle ? 1500 : 450));
+          read();
+          idle = inBody.size === n0 && sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4 ? idle + 1 : 0;
+        }
+        complete = !sc || idle >= 2;
+      }
+      if (cancelled()) return ran;
+      if (!complete) { dlog("attach.unknown", { term: a.term, why: "list not read to the end", listed: inBody.size }); report(jobId, { attachDone: { term: a.term, keys: [], unknown: true } }); continue; }
+      // Self-check: emails whose preview (the start of their text) shows the word must come back
+      // from the text-only search. If one doesn't, Outlook's body: search isn't behaving as
+      // expected here, so nothing is marked as found in an attachment.
+      const wordRe = new RegExp("(^|[^a-z0-9])" + t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "([^a-z0-9]|$)");
+      const controls = Array.from(found.values()).filter((r) => r.pass === 0 && !r.fallback && wordRe.test(fold(r.preview)));
+      const missed = controls.filter((r) => !inBody.has(r.key));
+      if (missed.length) { dlog("attach.unknown", { term: a.term, why: "text search missed emails showing the word", controls: controls.length, missed: missed.length }); report(jobId, { attachDone: { term: a.term, keys: [], unknown: true } }); continue; }
+      const hits = need.filter((r) => !inBody.has(r.key)).map((r) => r.key);
+      dlog("attach.done", { term: a.term, inBody: inBody.size, checked: need.length, inAttachment: hits.length });
+      report(jobId, { attachDone: { term: a.term, keys: hits } });
+    }
+    return ran;
+  }
+
+  async function collect(jobId, passes, max, order, attach) {
     max = max || 150;
     // Test hook (storage.local.timeScale, 0.1..1): shortens the built-in pauses so the test suite runs faster.
     let timeScale = 1;
@@ -631,6 +782,9 @@
       timeScale = await new Promise((res) => chrome.storage.local.get("timeScale", (v) => { const n = Number(v && v.timeScale); res(n > 0 && n < 1 ? Math.max(0.1, n) : 1); }));
     } catch (e) { /* keep 1 */ }
     const scaled = (ms) => Math.round(ms * timeScale);
+    try {
+      dimOn = await new Promise((res) => chrome.storage.sync.get("dimOutlook", (v) => res(!(v && v.dimOutlook === false))));
+    } catch (e) { dimOn = true; }
     if (activeJob && activeJob !== jobId) report(activeJob, { status: "error", error: "Replaced by a newer search." });
     const runId = ++activeRun;
     activeJob = jobId;
@@ -657,17 +811,45 @@
     };
 
     const onHidden = (hidden) => report(jobId, { outlookHidden: hidden });
+    const me = myDisplayName();
+    if (me) report(jobId, { me });
     setActiveFavicon(true);
     showBanner("Deep Search is using this tab. Keep it visible. Results will open when done.", stopSearch);
     // Remember if the tab started on a folder (e.g. Inbox) rather than a search results page.
-    const startedInFolder = !/\/search\b/i.test(location.pathname);
+    // Outlook keeps the address at /mail/ while it shows search results, so also trust its search
+    // tools and a filled search box: running the same search again then leaves the list unchanged,
+    // and that must not read as "Outlook didn't search".
+    const box0 = findSearchInput();
+    const startedInFolder = !/\/search\b/i.test(location.pathname) && !inSearchMode() && !(box0 && String(box0.value || "").trim());
     let searchEntered = !startedInFolder;
     let skippedPasses = 0;
+    // "Split by date" only matters when a search may have hit Outlook's ~1,000-result cap. If every
+    // earlier pass was read to the very end with far fewer rows than that, nothing was cut off and
+    // one search per period would only repeat the same emails.
+    // (A test-only storage value lets the mock Outlook, which stops at 40 results, stand in for the cap.)
+    let CAP_NEAR = 900;
+    try {
+      const v = await new Promise((res) => chrome.storage.local.get("sliceCapNear", (x) => res(Number(x && x.sliceCapNear))));
+      if (v > 0 && v < 900) CAP_NEAR = v;
+    } catch (e) { /* default */ }
+    let mayBeCut = false;
+    let DUP_STOP = 100;
+    try {
+      const v = await new Promise((res) => chrome.storage.local.get("dupStopAfter", (x) => res(Number(x && x.dupStopAfter))));
+      if (v > 0) DUP_STOP = v;
+    } catch (e) { /* default */ }
+    // The pass whose list had the most emails: Outlook is left showing it when the search ends.
+    let best = null, lastQuery = "";
 
     try {
     for (let n = 0; n < total && found.size < max && !cancelled(); n++) {
       const i = order[n];
       step = n;
+      if (passes[i].id === "slice" && !mayBeCut) {
+        dlog("pass.unneeded", { i, label: passes[i].label, reason: "no earlier pass was cut short" });
+        report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: 1, complete: false, earlyStop: false, fallback: true, skipped: true, unneeded: true } });
+        continue;
+      }
       // Short cooldown between passes to avoid triggering Outlook rate limits.
       if (n > 0) {
         await sleep(scaled(900 + Math.floor(Math.random() * 500)));
@@ -676,8 +858,8 @@
       await waitWhileHidden(cancelled, onHidden);
       if (cancelled()) return;
       const pass = passes[i];
-      if (!cancelled()) showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch);
-      const meta = { phase: "pass", passIndex: i, passCount: total, passLabel: pass.label, passStart: Date.now() };
+      if (!cancelled()) showBanner("Deep Search: step " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch);
+      const meta = { phase: "pass", passIndex: i, passStep: n, passCount: total, passLabel: pass.label, passStart: Date.now() };
       report(jobId, Object.assign({ progress: pct(i, 0), outlookHidden: false }, meta));
       const before = new Set(findRows().map(rowKey));
       const passT0 = Date.now();
@@ -707,6 +889,7 @@
       if (needFreshList && wr.unchanged && !/\/search\b/i.test(location.pathname)) {
         dlog("pass.skipped", { i, reason: "Outlook stayed on the folder list", path: location.pathname });
         report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: 1, complete: false, earlyStop: false, fallback: true, skipped: true } });
+        if (pass.id !== "slice") mayBeCut = true;
         flushEmpty(i, meta);
         skippedPasses++;
         continue;
@@ -741,8 +924,12 @@
       const known = new Set(pass.known || []);
       const tsOf = new Map();
       let earlyStop = false;
+      // A later pass whose list goes on and on with emails earlier passes already found adds nothing:
+      // stop it after DUP_STOP of those in a row instead of scrolling to the end.
+      let sinceNew = 0, dupStop = false;
       const grab = () => findRows().forEach((r) => {
         const k = rowKey(r);
+        if (!passKeys.has(k)) sinceNew = found.has(k) ? sinceNew + 1 : 0;
         passKeys.add(k);
         if (!tsOf.has(k)) tsOf.set(k, found.has(k) ? found.get(k).ts : extractRow(r).ts);
         if (found.has(k) || found.size >= max) return;
@@ -786,6 +973,7 @@
             continue;
           }
           if (reachedKnown()) { earlyStop = true; break; }
+          if (n > 0 && sinceNew >= DUP_STOP) { dupStop = true; dlog("pass.dupStop", { i, sinceNew, passRows: passKeys.size }); break; }
           const nBefore = found.size;
           const rowsBefore = findRows().length, heightBefore = scroller.scrollHeight;
           scroller.scrollTop += Math.max(200, scroller.clientHeight * 0.85);
@@ -813,7 +1001,7 @@
             grab();
             if (found.size > nBefore || findRows().length > rowsBefore || scroller.scrollHeight > heightBefore) idleAtBottom = 0;
           }
-          if (!cancelled()) showBanner("Deep Search: pass " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch);
+          if (!cancelled()) showBanner("Deep Search: step " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch);
           const frac = 0.25 + 0.75 * Math.min(1, scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight));
           flush(frac);
         }
@@ -832,12 +1020,20 @@
       // and nothing before the cut-off date may be called "gone".
       const incremental = !!sinceMs && !usedFallback && complete && found.size < max;
       if (incremental) oldest = new Date(ymdLocal(sinceMs) + "T00:00:00").getTime();
+      // A pass stopped for repeating known emails was not cut by Outlook's limit.
+      if (pass.id !== "slice" && !((complete || dupStop) && !earlyStop && passKeys.size < CAP_NEAR)) mayBeCut = true;
+      lastQuery = usedFallback ? pass.fallback : kql;
+      if (passKeys.size && (!best || passKeys.size > best.n)) best = { q: lastQuery, n: passKeys.size };
       report(jobId, { passDone: {
         i, keys: Array.from(passKeys), scanned: passKeys.size, queriesRun,
-        complete: !usedFallback && complete && found.size < max, earlyStop: earlyStop || incremental, newest, oldest, fallback: usedFallback
+        complete: !usedFallback && complete && found.size < max, earlyStop: earlyStop || incremental, newest, oldest, fallback: usedFallback, dupStop
       } });
     }
     if (cancelled()) return;
+    if (Array.isArray(attach) && attach.length && found.size) {
+      if (await checkAttachments(jobId, attach, found, cancelled, scaled, onHidden, stopSearch)) lastQuery = "";
+      if (cancelled()) return;
+    }
     activeJob = null;
     if (skippedPasses > 0 && skippedPasses >= total && found.size === 0) {
       report(jobId, { status: "error", error: "Outlook did not open the search results in this tab, so nothing was searched. Reload Outlook, then try again." });
@@ -845,6 +1041,12 @@
     }
     report(jobId, { status: "done", phase: "done", progress: 100, finished: Date.now(),
       truncated: found.size >= max });
+    // The last pass may have found nothing, leaving Outlook on "We didn't find anything". Show the
+    // search with the most emails instead: that is also where opening a result is quickest.
+    if (best && best.q !== lastQuery && !cancelled()) { // also after the attachment step
+      dlog("restoreList", { q: best.q, n: best.n });
+      restoring = runInOutlook(best.q).then(() => waitFor(() => findRows().length > 0 || noResultsShown(), 10000)).catch(() => {}).then(() => { restoring = null; });
+    }
     } catch (e) {
       // Never leave the results page spinning: say what went wrong.
       if (activeRun === runId) {
@@ -905,11 +1107,17 @@
   }
   async function searchAndFindRow(query, key, row) {
     if (!query) return null;
-    const before = new Set(findRows().map(rowKey));
     if (!(await runInOutlook(query))) return null;
-    await waitForResults(before, () => false, null, { retrySubmit: () => runInOutlook(query) });
-    let el = findRowEl(key, row);
-    if (!el) el = await waitFor(() => findRowEl(key, row), 4000);
+    // Click as soon as the email shows up, rather than waiting for Outlook's whole list to settle.
+    const t0 = Date.now();
+    let el = null, retried = false;
+    while (!el && Date.now() - t0 < 15000) {
+      await sleep(200);
+      el = findRowEl(key, row);
+      if (!el && noResultsShown() && Date.now() - t0 > 1500) break;
+      if (!el && !retried && Date.now() - t0 > 7000 && !findRows().length && !inSearchMode()) { retried = true; await runInOutlook(query); }
+    }
+    if (!el) el = await waitFor(() => findRowEl(key, row), 1500);
     const first = findRows()[0];
     const scroller = first && scrollParent(first);
     for (let i = 0; !el && scroller && i < 20; i++) {
@@ -920,7 +1128,9 @@
     return el;
   }
   let openingRow = false;
+  let restoring = null; // the end-of-search step that puts Outlook back on the best list
   async function openRow(key, row, kql) {
+    if (restoring) await restoring;
     dlog("openRow", { path: location.pathname, rowsHere: findRows().length, found: !!findRowEl(key, row), direct: buildDirectRowQuery(row) });
     let el = findRowEl(key, row);
     if (!el) {
@@ -946,7 +1156,7 @@
     }
     if (msg.type === "collect") {
       const passes = msg.passes || [{ id: "all", label: "Search", kql: msg.kql }];
-      collect(msg.jobId, passes, msg.max, msg.order);
+      collect(msg.jobId, passes, msg.max, msg.order, msg.attach);
       sendResponse({ ok: true });
       return;
     }

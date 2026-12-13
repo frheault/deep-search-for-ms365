@@ -17,6 +17,7 @@
     --ds-appbar: #0f6cbd;     --ds-appbar-fg: #ffffff;
     --ds-success: #107c10;    --ds-success-tint: #f1faf1;
     --ds-danger: #c50f1f;     --ds-danger-tint: #fdf3f4;
+    --ds-score4: #107c10;     --ds-score3: #8a7400;  --ds-score2: #bc4b09;  --ds-score1: #c50f1f;
     --ds-hl-form: #fff4ce;    --ds-hl-stem: #ebf3fc;  --ds-hl-fuzzy: #fdf3f4;  --ds-hl-fix: #e7f5e7;
     --ds-shadow4: 0 0 2px rgba(0,0,0,.12), 0 2px 4px rgba(0,0,0,.14);
     --ds-shadow16: 0 0 2px rgba(0,0,0,.12), 0 8px 16px rgba(0,0,0,.14);
@@ -34,6 +35,7 @@
     --ds-appbar: #0a2e4a;     --ds-appbar-fg: #ffffff;
     --ds-success: #54b054;    --ds-success-tint: #052505;
     --ds-danger: #dc626d;     --ds-danger-tint: #3f1011;
+    --ds-score4: #54b054;     --ds-score3: #e9c700;  --ds-score2: #f7a35c;  --ds-score1: #ee6a75;
     --ds-hl-form: #463100;    --ds-hl-stem: #0a2e4a;  --ds-hl-fuzzy: #3f1011;  --ds-hl-fix: #0e3a0e;
     --ds-shadow4: 0 0 2px rgba(0,0,0,.24), 0 2px 4px rgba(0,0,0,.28);
     --ds-shadow16: 0 0 2px rgba(0,0,0,.24), 0 8px 16px rgba(0,0,0,.28);
@@ -55,9 +57,15 @@ ${withAttr('data-theme="dark"')} { ${DARK} }
   }
 
   // Applies the theme to an element (the page's <html>, or a shadow host) and keeps it updated.
+  // opts.system(): optional, returns "dark" or "light" to use when the setting is "system"
+  // (Outlook's own theme, which can differ from the computer's).
   function apply(el, opts) {
     el = el || document.documentElement;
     if (!el.getAttribute("data-theme")) el.setAttribute("data-theme", "system");
+    const resolve = (t) => {
+      if (t !== "system" || !opts || !opts.system) return t;
+      try { return opts.system() || t; } catch (e) { return t; }
+    };
     if (opts && opts.inject) {
       const target = opts.inject;
       if (!target.querySelector || !target.querySelector("style[data-ds-tokens]")) {
@@ -67,13 +75,21 @@ ${withAttr('data-theme="dark"')} { ${DARK} }
         (target.head || target).prepend(st);
       }
     }
-    current((t) => el.setAttribute("data-theme", t));
+    current((t) => el.setAttribute("data-theme", resolve(t)));
     try {
       chrome.storage.onChanged.addListener((ch, area) => {
-        if (area === "sync" && ch.theme) el.setAttribute("data-theme", ch.theme.newValue || "system");
+        if (area === "sync" && ch.theme) el.setAttribute("data-theme", resolve(ch.theme.newValue || "system"));
       });
     } catch (e) { /* not in an extension context */ }
   }
 
-  root.DSTheme = { css, apply, LIGHT, DARK };
+  // "dark" or "light" from a CSS colour ("rgb(31, 31, 31)"), or "" when transparent/unknown.
+  function shade(color) {
+    const m = String(color || "").match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+))?/);
+    if (!m || (m[4] !== undefined && Number(m[4]) < 0.5)) return "";
+    const lum = (0.2126 * m[1] + 0.7152 * m[2] + 0.0722 * m[3]) / 255;
+    return lum < 0.45 ? "dark" : "light";
+  }
+
+  root.DSTheme = { css, apply, shade, LIGHT, DARK };
 })(typeof self !== "undefined" ? self : globalThis);

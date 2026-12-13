@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<!-- Store screenshots: a stand-in for a webmail page, filled with invented people and emails only.
+     The real extension runs against it (scripts/store-shots/shoot.js). Nothing here comes from a
+     real mailbox. ?theme=dark|light. Search understands what Deep Search sends: AND / OR / NOT,
+     parentheses, "phrases", word prefixes and word*, from: to: subject: body:, received>= / <. -->
+<html lang="en"><head><meta charset="utf-8"><title>Mail - Alex Morgan</title>
+<style>
+  :root { --hdr:#0f6cbd; --hdr-fg:#fff; --bg:#f0f0f0; --pane:#fff; --pane2:#fafafa; --fg:#242424; --fg2:#424242; --fg3:#616161;
+    --line:#e0e0e0; --sel:#ebf3fc; --accent:#0f6cbd; --box:#ffffff; --box-fg:#242424; --rail:#f0f0f0; }
+  html[data-theme=dark] { --hdr:#0a0a0a; --hdr-fg:#fff; --bg:#141414; --pane:#1f1f1f; --pane2:#1a1a1a; --fg:#ffffff; --fg2:#d6d6d6; --fg3:#adadad;
+    --line:#333333; --sel:#082338; --accent:#479ef5; --box:#2b2b2b; --box-fg:#fff; --rail:#141414; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/20px "Segoe UI", "Segoe UI Variable Text", system-ui, sans-serif; background: var(--bg); color: var(--fg); overflow: hidden; }
+  #app { height: 100vh; display: flex; flex-direction: column; background: var(--bg); }
+  header { height: 48px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 12px; background: var(--hdr); color: var(--hdr-fg); }
+  .waffle { width: 32px; height: 32px; display: grid; place-items: center; }
+  .waffle svg, .ico svg { width: 18px; height: 18px; fill: currentColor; }
+  .app { font-weight: 600; font-size: 16px; width: 176px; }
+  .srch { flex: 0 1 520px; display: flex; align-items: center; }
+  [role=search] { flex: 1; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 4px; background: var(--box); color: var(--box-fg); }
+  [role=search] svg { width: 16px; height: 16px; fill: var(--fg3); flex: none; }
+  #topSearchInput { flex: 1; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }
+  #topSearchInput::placeholder { color: var(--fg3); }
+  .spacer { flex: 1; }
+  .ico { width: 32px; height: 32px; display: grid; place-items: center; opacity: .9; }
+  #owa-me-control-container button { all: unset; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    background: #8764b8; color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
+  .ribbon { height: 44px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 12px 0 60px; background: var(--pane); border-bottom: 1px solid var(--line); margin: 6px 8px 0; border-radius: 8px 8px 0 0; }
+  .ribbon span { padding: 4px 10px; border-radius: 4px; color: var(--fg2); font-size: 13px; }
+  .ribbon span.on { color: var(--fg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); border-radius: 0; }
+  .ribbon .btn { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--line); border-radius: 4px; padding: 3px 10px; }
+  main { flex: 1; min-height: 0; display: flex; margin: 0 8px 8px; background: var(--pane); border-radius: 0 0 8px 8px; overflow: hidden; }
+  .rail { width: 48px; flex: none; background: var(--rail); display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 8px; margin-left: -8px; }
+  .rail i { width: 20px; height: 20px; border-radius: 5px; background: var(--fg3); opacity: .35; display: block; margin: 8px 0; }
+  .rail i.on { background: var(--accent); opacity: 1; }
+  nav { width: 220px; flex: none; padding: 8px 6px; border-right: 1px solid var(--line); overflow: hidden; }
+  nav h4 { margin: 10px 8px 4px; font-size: 13px; font-weight: 600; color: var(--fg); }
+  nav div { display: flex; justify-content: space-between; padding: 5px 10px 5px 22px; border-radius: 4px; color: var(--fg2); font-size: 13px; }
+  nav div.on { background: var(--sel); color: var(--fg); font-weight: 600; }
+  nav div b { color: var(--accent); font-weight: 600; }
+  #list { width: 440px; flex: none; overflow-y: auto; border-right: 1px solid var(--line); background: var(--pane); }
+  .lh { position: sticky; top: 0; z-index: 1; display: flex; gap: 16px; align-items: center; height: 40px; padding: 0 16px; background: var(--pane); border-bottom: 1px solid var(--line); font-size: 13px; }
+  .lh b { font-weight: 600; } .lh span { color: var(--fg3); }
+  [role=option] { position: relative; display: grid; grid-template-columns: 36px 1fr auto; column-gap: 10px; padding: 9px 14px 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  [role=option]:hover { background: var(--pane2); }
+  [role=option].unread::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
+  .av { grid-row: 1 / span 3; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 12px; font-weight: 600; }
+  .fr { font-weight: 400; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .unread .fr, .unread .sb { font-weight: 600; }
+  .dt { color: var(--fg3); font-size: 12px; text-align: right; }
+  .sb { grid-column: 2; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+  .unread .sb { color: var(--accent); }
+  .pv { grid-column: 2 / span 2; color: var(--fg3); font-size: 12px; line-height: 16px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .clip { grid-column: 3; grid-row: 2; justify-self: end; }
+  .clip svg { width: 14px; height: 14px; fill: var(--fg3); }
+  #none { padding: 40px 16px; text-align: center; color: var(--fg3); }
+  #reading { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 6px; color: var(--fg3); padding: 24px; }
+  #reading .env { width: 120px; height: 90px; border-radius: 12px; background: linear-gradient(135deg, #3a96dd 0%, #8764b8 100%); opacity: .55; margin-bottom: 10px; }
+  #reading.open { align-items: stretch; justify-content: flex-start; color: var(--fg); }
+  #reading h2 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+  #reading .meta { color: var(--fg3); font-size: 13px; margin-bottom: 14px; }
+</style></head>
+<body>
+<div id="app">
+  <header>
+    <span class="waffle"><svg viewBox="0 0 20 20"><path d="M3 3h3v3H3zm5.5 0h3v3h-3zM14 3h3v3h-3zM3 8.5h3v3H3zm5.5 0h3v3h-3zm5.5 0h3v3h-3zM3 14h3v3H3zm5.5 0h3v3h-3zm5.5 0h3v3h-3z"/></svg></span>
+    <span class="app">Mail</span>
+    <div class="srch"><div role="search"><svg viewBox="0 0 20 20"><path d="M13.73 14.44a6.5 6.5 0 1 1 .7-.7l3.42 3.4a.5.5 0 0 1-.63.77l-.07-.06zm-.71-.71A5.5 5.5 0 0 0 15 9.5a5.5 5.5 0 1 0-1.98 4.23"/></svg><input id="topSearchInput" aria-label="Search" placeholder="Search"></div></div>
+    <span class="spacer"></span>
+    <span class="ico"><svg viewBox="0 0 20 20"><path d="M10 2a5 5 0 0 1 5 5v3.6l1.5 2.9a.5.5 0 0 1-.45.75h-12.1a.5.5 0 0 1-.45-.75L5 10.6V7a5 5 0 0 1 5-5m0 16a2 2 0 0 1-2-2h4a2 2 0 0 1-2 2"/></svg></span>
+    <span class="ico"><svg viewBox="0 0 20 20"><path d="M10 6.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7M8.6 1.6h2.8l.5 2.3 1.2.7 2.2-.8 1.4 2.4-1.7 1.6v1.4l1.7 1.6-1.4 2.4-2.2-.8-1.2.7-.5 2.3H8.6l-.5-2.3-1.2-.7-2.2.8-1.4-2.4L5 10.6V9.2L3.3 7.6l1.4-2.4 2.2.8 1.2-.7z"/></svg></span>
+    <div id="owa-me-control-container"><button type="button" aria-label="Alex Morgan">AM</button></div>
+  </header>
+  <div class="ribbon"><span class="on">Home</span><span>View</span><span>Help</span><span style="width:24px"></span><span class="btn">✉ New mail</span><span>Delete</span><span>Archive</span><span>Move to</span><span>Reply</span><span>Reply all</span><span>Forward</span></div>
+  <main id="MainModule">
+    <div class="rail"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+    <nav>
+      <h4>Favorites</h4>
+      <div class="on">Inbox <b id="inboxCount">6</b></div><div>Sent Items</div><div>Drafts</div>
+      <h4>alex.morgan@lakeside.example</h4>
+      <div>Inbox</div><div>Drafts</div><div>Sent Items</div><div>Deleted Items</div><div>Archive</div>
+      <div>Finance</div><div>Grants</div><div>Lab</div><div>Teaching</div>
+    </nav>
+    <div id="list"><div class="lh"><b id="listTitle">Inbox</b><span>Focused</span><span>Other</span></div><div role="listbox" id="lb" aria-label="Message list"></div><div id="none" hidden>We didn't find anything. Try other words.</div></div>
+    <div id="reading"><div class="env"></div><div style="font-weight:600;color:var(--fg2)">Select an item to read</div><div>Nothing is selected</div></div>
+  </main>
+</div>
+<script>
+document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") === "light" ? "light" : "dark";
+const ME = "Alex Morgan";
+const P = {
+  "Priya Nair": "#0078d4", "Marie Tremblay": "#c239b3", "Bob Martin": "#498205", "Jordan Lee": "#ca5010",
+  "Camille Roy": "#8764b8", "Sam Okafor": "#038387", "Finance Office": "#4f6bed", "Alex Morgan": "#8764b8",
+  "Lena Fischer": "#e3008c", "Diego Alvarez": "#986f0b", "Research Office": "#004e8c", "Hannah Kim": "#00b7c3",
+  "Facilities": "#69797e", "Omar Haddad": "#a4262c"
+};
+// d = days ago. att = text inside the attachments (searched, never shown in the list).
+const MAIL = [
+  { f: "Priya Nair", to: "Alex Morgan", s: "Q3 budget forecast: final numbers", b: "Hi team, the final budget forecast for Q3 is attached. Marketing moved up 4% and travel is down; the forecast still lands under the cap.", d: 2, att: "Q3 forecast workbook budget lines", folder: "Inbox", unread: true },
+  { f: "Marie Tremblay", to: "Alex Morgan", s: "Budget forecast review on Thursday", b: "Can we go over the budget forecast before Thursday's meeting? I left comments on the hiring line and the equipment budget.", d: 4, folder: "Inbox" },
+  { f: "Alex Morgan", to: "Marie Tremblay", s: "Re: Budget forecast review on Thursday", b: "Thursday works. I'll bring the updated forecast and the travel budget so we can close the open questions.", d: 4, folder: "Sent Items" },
+  { f: "Bob Martin", to: "Alex Morgan", s: "Forecasting the 2027 budgets", b: "First pass at the 2027 budgets. The forecasting model now includes the two new hires and the cloud contract.", d: 9, folder: "Finance" },
+  { f: "Jordan Lee", to: "Alex Morgan", s: "Budjet forcast draft for the lab", b: "Sorry for the typos in the title! Here is the draft budjet forcast for the lab, with the consumables split by month.", d: 13, folder: "Lab" },
+  { f: "Camille Roy", to: "Alex Morgan", s: "Grant renewal package", b: "Everything for the renewal is attached: CVs, support letters and the financial plan. Deadline is the 15th.", d: 16, att: "renewal application budget forecast personnel equipment 2027 2028", folder: "Grants" },
+  { f: "Sam Okafor", to: "Alex Morgan", s: "Board slides for Monday", b: "Slides for Monday are attached. Page 6 has the forecast you asked for, the rest is unchanged since last time.", d: 20, att: "board update budget variance", folder: "Inbox" },
+  { f: "Finance Office", to: "Alex Morgan", s: "Monthly budget report: November", b: "The November budget report is ready. Spending is on track against the forecast; two cost centres need a note.", d: 24, folder: "Finance" },
+  { f: "Marie Tremblay", to: "Alex Morgan", s: "Estimate for the new microscope", b: "The vendor's estimate came in under budget, so we can order before year end if you approve.", d: 31, folder: "Lab" },
+  { f: "Priya Nair", to: "Alex Morgan", s: "Prévision budgétaire 2027", b: "Voici la prévision budgétaire pour 2027, avec les hypothèses de recrutement et le budget de déplacement.", d: 38, folder: "Finance" },
+  { f: "Lena Fischer", to: "Alex Morgan", s: "Travel budget for the conference", b: "Is there budget left for two students to attend the conference in May? Flights are cheaper if we book now.", d: 45, folder: "Inbox" },
+  { f: "Diego Alvarez", to: "Alex Morgan", s: "Updated sales forecast", b: "Attached is the updated sales forecast. Q1 looks slower than planned but Q2 should catch up.", d: 52, att: "sales forecast regions", folder: "Inbox" },
+  { f: "Alex Morgan", to: "Finance Office", s: "Question about the forecast template", b: "Which tab of the forecast template should the grant budget go in? The instructions mention both.", d: 58, folder: "Sent Items" },
+  { f: "Research Office", to: "Alex Morgan", s: "Reminder: annual reports due", b: "Annual reports are due at the end of the month. Please include spending to date and a short narrative.", d: 63, att: "report template budget section", folder: "Inbox" },
+  { f: "Hannah Kim", to: "Alex Morgan", s: "Lunch on Friday?", b: "Free for lunch on Friday? The new place across the street opened this week.", d: 3, folder: "Inbox", unread: true },
+  { f: "Facilities", to: "Alex Morgan", s: "Building maintenance this weekend", b: "Power will be off on the third floor on Saturday from 8 to 12. Please shut down lab computers on Friday.", d: 5, folder: "Inbox" },
+  { f: "Omar Haddad", to: "Alex Morgan", s: "Seminar speaker confirmed", b: "Our speaker for the January seminar confirmed. I booked the large room and will send the poster next week.", d: 7, folder: "Inbox" },
+  { f: "Lena Fischer", to: "Alex Morgan", s: "Student project ideas", b: "Here are five project ideas for the winter term. Happy to discuss which ones fit the lab best.", d: 11, folder: "Teaching" },
+  { f: "Jordan Lee", to: "Alex Morgan", s: "Instrument booking", b: "I booked the instrument for Tuesday and Wednesday next week. Let me know if you need a slot.", d: 18, folder: "Lab" },
+  { f: "Hannah Kim", to: "Alex Morgan", s: "Paper draft comments", b: "I went through the paper draft and left comments in the methods section. Mostly small things.", d: 27, folder: "Inbox" },
+  { f: "Omar Haddad", to: "Alex Morgan", s: "Course schedule for winter", b: "The winter course schedule is out. Your lectures are on Tuesdays and Thursdays at 10.", d: 34, folder: "Teaching" },
+  { f: "Bob Martin", to: "Alex Morgan", s: "Server upgrade done", b: "The lab server upgrade is done. Everything should be faster now; tell me if something breaks.", d: 41, folder: "Lab" }
+];
+const NOW = new Date(2026, 11, 12, 10, 0);
+MAIL.forEach((m, i) => { m.id = i; m.date = new Date(NOW.getTime() - m.d * 864e5 - (i % 5) * 3.1e6); });
+
+const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+const words = (s) => norm(s).split(/[^a-z0-9]+/).filter(Boolean);
+const FIELDS = {
+  from: (m) => m.f, to: (m) => m.to, subject: (m) => m.s, body: (m) => m.b,
+  "": (m) => [m.f, m.to, m.s, m.b, m.att || ""].join(" ")
+};
+// Tiny KQL: OR binds loosest, AND (or juxtaposition) next, then NOT / -.
+function tokenize(q) {
+  const out = []; const re = /\s*(\(|\)|-?[a-z]+:"[^"]*"|-?"[^"]*"|[a-z]+(?:>=|<=|<|>)[^\s()]+|-?[^\s()"]+)/giy; let m;
+  while ((m = re.exec(q))) out.push(m[1]);
+  return out;
+}
+function parse(tokens) {
+  let i = 0;
+  const peek = () => tokens[i];
+  function orE() { let n = andE(); while (peek() === "OR") { i++; const r = andE(); const l = n; n = (m) => l(m) || r(m); } return n; }
+  function andE() {
+    let n = unary();
+    while (i < tokens.length && peek() !== ")" && peek() !== "OR") {
+      if (peek() === "AND") { i++; continue; }
+      const r = unary(); const l = n; n = (m) => l(m) && r(m);
+    }
+    return n;
+  }
+  function unary() {
+    if (peek() === "NOT") { i++; const x = unary(); return (m) => !x(m); }
+    return primary();
+  }
+  function primary(field) {
+    let t = tokens[i++] || "";
+    if (t === "(") { const n = orE(); if (peek() === ")") i++; return field ? n : n; }
+    let neg = false;
+    if (t.length > 1 && t[0] === "-") { neg = true; t = t.slice(1); }
+    let fld = "";
+    const fm = t.match(/^([a-z]+):(.*)$/i);
+    if (fm) {
+      fld = fm[1].toLowerCase(); t = fm[2];
+      if (!t) { const inner = scoped(fld); return neg ? (m) => !inner(m) : inner; }
+    }
+    const dm = t.match(/^received(>=|<=|<|>)(\d{4}-\d{2}-\d{2})$/i);
+    if (dm) { const d = new Date(dm[2]); const op = dm[1]; return (m) => op === ">=" ? m.date >= d : op === "<" ? m.date < d : op === ">" ? m.date > d : m.date <= d; }
+    const term = leaf(fld, t);
+    return neg ? (m) => !term(m) : term;
+  }
+  function scoped(fld) { // from:( ... ) applies the field to every word inside
+    const saveI = i; const toks = []; let depth = 0;
+    if (tokens[i] !== "(") return leaf(fld, tokens[i++] || "");
+    do { const t = tokens[i++]; if (t === "(") depth++; else if (t === ")") depth--; toks.push(t); } while (depth > 0 && i < tokens.length);
+    const sub = parse(toks.map((t) => (t === "(" || t === ")" || t === "AND" || t === "OR" || t === "NOT") ? t : fld + ":" + t));
+    return sub;
+  }
+  return orE();
+}
+function leaf(fld, t) {
+  if (["hasattachments", "isread", "isflagged", "importance", "participants", "cc", "kind", "folder"].includes(fld)) {
+    if (fld === "hasattachments") return (m) => /^(yes|true)$/i.test(t) === !!m.att;
+    if (fld === "participants" || fld === "cc") fld = "to";
+    else return () => true;
+  }
+  if (fld && !FIELDS[fld]) return () => false;           // unknown field: nothing (like category:)
+  const get = FIELDS[fld] || FIELDS[""];
+  const phrase = /^".*"$/.test(t);
+  const ws = words(t.replace(/^"|"$/g, "").replace(/\*$/, ""));
+  if (!ws.length) return () => true;
+  return (m) => {
+    const w = words(get(m));
+    if (!phrase || ws.length === 1) return ws.every((x) => w.some((y) => phrase ? y === x : y.startsWith(x)));
+    for (let k = 0; k + ws.length <= w.length; k++) if (ws.every((x, j) => w[k + j] === x)) return true;
+    return false;
+  };
+}
+function search(q) {
+  q = q.trim();
+  if (!q) return MAIL.filter((m) => m.folder === "Inbox");
+  let fn; try { fn = parse(tokenize(q)); } catch (e) { return []; }
+  return MAIL.filter((m) => { try { return fn(m); } catch (e) { return false; } });
+}
+
+const fmt = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const full = (d) => DAYS[d.getDay()] + " " + (d.getMonth() + 1) + "/" + d.getDate() + "/" + d.getFullYear() + " " + ((d.getHours() % 12) || 12) + ":" + String(d.getMinutes()).padStart(2, "0") + (d.getHours() < 12 ? " AM" : " PM");
+const initials = (n) => n.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+const CLIP = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10.5V6a4 4 0 0 1 8 0v7a2.5 2.5 0 0 1-5 0V7a1 1 0 0 1 2 0v6a.5.5 0 0 0 1 0V6a2 2 0 0 0-4 0v4.5a3.5 3.5 0 0 0 7 0V7h1v3.5a4.5 4.5 0 0 1-9 0"/></svg>';
+let all = [], shown = 0, inSearch = false;
+const lb = document.getElementById("lb"), none = document.getElementById("none"), list = document.getElementById("list");
+function row(m) {
+  const el = document.createElement("div");
+  el.setAttribute("role", "option");
+  el.setAttribute("data-convid", "C" + m.id);
+  el.setAttribute("data-folder", m.folder);
+  el.setAttribute("aria-label", (m.unread ? "Unread " : "") + (m.att ? "Has attachments " : "") + m.f + " " + m.s);
+  if (m.unread) el.classList.add("unread");
+  const name = m.folder === "Sent Items" ? m.to : m.f;
+  el.innerHTML = '<div class="av" style="background:' + (P[name] || "#69797e") + '">' + initials(name) + '</div>' +
+    '<div class="fr">' + (m.folder === "Sent Items" ? m.f : m.f) + '</div>' +
+    '<div class="dt"><span title="' + full(m.date) + '">' + fmt(m.date) + '</span></div>' +
+    '<div class="sb">' + m.s + '</div>' + (m.att ? '<span class="clip">' + CLIP + '</span>' : '') +
+    '<div class="pv">' + m.b + '</div>';
+  el.onclick = () => {
+    const r = document.getElementById("reading"); r.className = "open";
+    r.innerHTML = "<h2></h2><div class=meta></div><div class=body></div>";
+    r.querySelector("h2").textContent = m.s; r.querySelector(".meta").textContent = m.f + " to " + m.to + " · " + full(m.date);
+    r.querySelector(".body").textContent = m.b;
+  };
+  return el;
+}
+function more() { const n = Math.min(all.length, shown + 20); for (let i = shown; i < n; i++) lb.appendChild(row(all[i])); shown = n; }
+function show(res, title) {
+  lb.innerHTML = ""; shown = 0; none.hidden = true;
+  document.getElementById("listTitle").textContent = title;
+  all = res.slice().sort((a, b) => b.date - a.date);
+  if (!all.length) { none.hidden = false; return; }
+  more();
+}
+show(search(""), "Inbox");
+const inp = document.getElementById("topSearchInput");
+window.queries = [];
+inp.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const q = inp.value; window.queries.push(q);
+  lb.innerHTML = ""; shown = 0; none.hidden = true;
+  setTimeout(() => show(search(q), q.trim() ? "Results" : "Inbox"), 350);
+});
+list.addEventListener("scroll", () => { if (list.scrollTop + list.clientHeight >= list.scrollHeight - 50) setTimeout(more, 150); });
+</script>
+</body></html>

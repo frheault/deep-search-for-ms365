@@ -19,6 +19,9 @@
     historyYears: 3,          // "Split by date": how far back to go
     sliceBy: "year",          // "Split by date": one search per year | quarter | month
     cache: true,              // remember searches (hashes on disk, text in memory only)
+    dimOutlook: true,
+    checkAttachments: true,   // after the search, ask Outlook which hidden words are in attachments         // grey out the Outlook page while a search is driving it
+    serverFilters: false,     // Has attachment / Unread / Flagged / Important go to Outlook's search (true) or filter the results page (false)
     cacheDays: 30,            // days to retain hashed cache and encrypted search history
     theme: "system",          // system | light | dark
     // reportMode: dock (bottom panel in the Outlook tab, the default) | window | tab. Not listed here
@@ -787,7 +790,9 @@
   function splitList(v) {
     return String(v || "").split(/[,;]+/).map((w) => w.trim()).filter(Boolean);
   }
-  function formToQuery(f) {
+  // o.flags === false leaves Has attachment / Unread / Flagged / Important out of the query: the results
+  // page applies them instead (the default), so they can be removed again without searching twice.
+  function formToQuery(f, o) {
     f = f || {};
     const pre = f.where === "subject" ? "subject:" : f.where === "body" ? "body:" : "";
     const parts = [];
@@ -850,10 +855,12 @@
     } else if (f.date) {
       parts.push("received:" + (/\s/.test(f.date) ? '"' + f.date + '"' : f.date));
     }
-    if (f.attachments) parts.push("hasattachments:yes");
-    if (f.unread) parts.push("isread:no");
-    if (f.flagged) parts.push("isflagged:yes");
-    if (f.important) parts.push("importance:high");
+    if (!o || o.flags !== false) {
+      if (f.attachments) parts.push("hasattachments:yes");
+      if (f.unread) parts.push("isread:no");
+      if (f.flagged) parts.push("isflagged:yes");
+      if (f.important) parts.push("importance:high");
+    }
     splitWords(f.exclude).forEach((w) => parts.push("-" + w));
     return parts.join(" ").trim();
   }
