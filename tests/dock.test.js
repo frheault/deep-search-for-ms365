@@ -16,7 +16,7 @@ async function test(name, fn) {
 }
 
 (async () => {
-  const args = [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`];
+  const args = ["--disable-dev-shm-usage", `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`];
   if (process.env.CI) args.unshift("--no-sandbox");
   else if (!process.env.HEADED) args.unshift("--headless=new");
   const ctx = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(os.tmpdir(), "ds-dock-")), {
@@ -24,8 +24,9 @@ async function test(name, fn) {
     args
   });
   let csp = null; // a page rule that forbids framing anything but Outlook itself
+  const swPromise = ctx.waitForEvent("serviceworker", { timeout: 60000 });
   await ctx.route("https://outlook.office.com/**", (r) => r.fulfill({ contentType: "text/html", body: MOCK, headers: csp ? { "Content-Security-Policy": csp } : {} }));
-  const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent("serviceworker");
+  const sw = ctx.serviceWorkers()[0] || await swPromise;
   const errors = [];
   const ol = await ctx.newPage();
   ol.on("pageerror", (e) => errors.push("outlook: " + e.message));

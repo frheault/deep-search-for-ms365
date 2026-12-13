@@ -21,7 +21,7 @@ async function test(name, fn) {
 
 (async () => {
   const chromeBin = process.env.CHROME_BIN || undefined;
-  const args = [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`];
+  const args = ["--disable-dev-shm-usage", `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`];
   if (process.env.CI) args.unshift("--no-sandbox");
   else if (!process.env.HEADED) args.unshift("--headless=new");
   const ctx = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(os.tmpdir(), "ds-profile-")), {
@@ -29,8 +29,9 @@ async function test(name, fn) {
     executablePath: chromeBin,
     args
   });
+  const swPromise = ctx.waitForEvent("serviceworker", { timeout: 60000 });
   await ctx.route("https://outlook.office.com/**", (r) => r.fulfill({ contentType: "text/html", body: MOCK }));
-  const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent("serviceworker");
+  const sw = ctx.serviceWorkers()[0] || await swPromise;
   const extId = sw.url().split("/")[2];
   await sw.evaluate(() => chrome.storage.sync.set({ historyYears: 3, maxResults: 150, reportMode: "window" }));
   // Shorter built-in pauses make the run several times faster. FULL_SPEED=1 keeps the real timings (use before a release).
