@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Support link (buymeacoffee.com/frheault) in the README, the Settings page and GitHub's Sponsor button. README: states that word variants (forms, roots, synonyms, typos) are built for you.
+
 ## 3.9.0
 - Advanced form: a short note under Has attachment / Unread / Flagged / Important: tick only if sure, they can also be filtered after the search.
 - Results page: new "Only show" toggles (Has attachment, Unread, Flagged, Important) that filter the results without searching again. When Outlook finds nothing with your filters and the search is retried as plain words (which ignores them), emails that don't match the filters in your search are now hidden, with a "Show N plain-word emails that aren't ..." toggle and a count in the summary. Importance is now read from Outlook's rows (best effort: English and French labels) and added, with Flagged, to the CSV export.

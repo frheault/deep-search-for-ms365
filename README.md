@@ -6,6 +6,7 @@
 [![License: MIT](https://img.shields.io/github/license/frheault/deep-search-for-ms365)](LICENSE)
 ![Manifest V3](https://img.shields.io/badge/Manifest-V3-blue)
 [![Privacy: 100% Local](https://img.shields.io/badge/Privacy-100%25%20Local-brightgreen)](docs/PRIVACY.md)
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-FFDD00?logoColor=black)](https://buymeacoffee.com/frheault)
 
 Chrome, Edge and Firefox extension for searching Outlook on the web (Microsoft 365 work/school accounts and Outlook.com).
 
@@ -17,7 +18,7 @@ Outlook search requires exact prefixes, prioritizes "Top results" over date orde
 
 - **Advanced form and syntax**: `Must have (AND)`, `Any of (OR)`, `Exact phrase ("")`, `Exclude`, `From`, `To`, `Folders`, `Date`, checkboxes (`Has attachment`, `Unread`, `Flagged`, `Important`), `Include older mail`, and `More options` (`Look in`, `CC`, `Category`, `Attachment name`).
 - **Folder filtering**: filter results to All folders, Inbox only, Deleted / Archived, or User-created folders.
-- **Typo and word-form handling**: ~50,000-word English/French dictionary for spelling suggestions, plural/singular forms, root prefixes, custom synonyms, code splitting (`INV-2024-0457`), and client-side substring filtering (`*w65`).
+- **Typo and word-form handling, done for you**: no wildcards or regular expressions to write. From the plain words you type, the extension builds the matching patterns itself: a ~50,000-word English/French dictionary for spelling suggestions, plural/singular forms, root prefixes (`meet` finds `meeting`), custom synonyms, likely typos, code splitting (`INV-2024-0457`), and client-side substring filtering (`*w65`). Each is its own search pass, so exact matches come first.
 - **Wide-search splitting** ("Split by date"): Outlook returns at most ~1,000 results per search, so a very wide search can silently miss mail. This runs one search per year (default), quarter or month, newest first, each with its own ~1,000 limit, and merges them. Choose the period and how far back in Settings.
 - **Live-filtered search history**: past searches are encrypted locally (AES-GCM), sorted by most recently used, and filtered as you type in form fields.
 - **One search at a time**: while searching, the Outlook tab shows a status banner with a Stop button and a temporary magnifying glass favicon. Starting a new search, or closing the results panel, cancels the one still running; finished passes stay remembered. An identical finished search is simply shown again.
@@ -65,6 +66,10 @@ Repository layout: `extension/` (the extension), `tests/` (unit, end-to-end and 
 - Scores use sender, subject, and preview text. Outlook also matches full message bodies and attachments, which the extension does not open or read; a word found only there is credited by how strict the pass that found it was, so body-only matches score lower than visible ones.
 - Search boxes and buttons are found by English and French labels; other Outlook languages may need selector updates.
 - Folder filtering runs client-side on the folder label exposed by each Outlook result row.
+
+## Support
+
+Deep Search is free and open source. If it saves you time, you can [buy me a coffee ☕](https://buymeacoffee.com/frheault).
 
 ## License
 
