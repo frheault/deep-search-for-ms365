@@ -116,7 +116,7 @@
       <tr><td><code>cc:alice</code> <code>category:Finance</code></td><td>Also <code>importance:high</code>, <code>attachment:report.xlsx</code></td></tr>
     </table>
     <p>Typos are forgiven: misspelled words are matched to the closest common word.
-      Tick <b>Include older mail</b> when results seem to stop at recent months.</p>`;
+      Tick <b>Split by year</b> on wide searches when results hit Outlook&rsquo;s ~1,000-result limit.</p>`;
 
   function el(tag, attrs, kids) {
     const e = document.createElement(tag);
@@ -232,7 +232,7 @@
     // Include older mail toggle sits above More options.
     inputs.history = el("input", { type: "checkbox" });
     const historyRow = el("label", { class: "dsf-history", title: "Searches one quarter at a time to get past Outlook's limit of about 1,000 results. Slower." },
-      [inputs.history, el("span", { html: "Include older mail <small>(searches each quarter separately, slower)</small>" })]);
+      [inputs.history, el("span", { html: "Split by year to bypass ~1,000-result limit <small>(wide searches, slower)</small>" })]);
 
     // Less common fields, folded away (Look in is now inside More options).
     const more = el("details", { class: "dsf-more" });

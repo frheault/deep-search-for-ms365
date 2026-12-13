@@ -110,7 +110,7 @@ async function test(name, fn) {
   await r.rp.close();
 
   r = await run("budget", true);
-  await test("older mail gets past the per-search limit", () => { assert.ok(r.foundBy["Older mail"] > 0, JSON.stringify(r.foundBy)); assert.ok(n(r.summary) > 80, r.summary); });
+  await test("older mail gets past the per-search limit", () => { assert.ok(r.foundBy["Split by year"] > 0, JSON.stringify(r.foundBy)); assert.ok(n(r.summary) > 80, r.summary); });
   await r.rp.click("th[data-sort=date] button");
   const ts = await r.rp.$$eval("#tbody td.date", (t) => t.map((x) => Number(x.dataset.ts) || Date.parse(x.title)));
   await test("sorting by date uses real dates", () => assert.ok(ts.length > 0 && ts.every((v, i) => !Number.isNaN(v) && (i === 0 || v <= ts[i - 1]))));

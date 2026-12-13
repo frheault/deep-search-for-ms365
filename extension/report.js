@@ -115,7 +115,7 @@
       for (let k = l.first; k <= l.last; k++) states.push(stateOf(k));
       const state = states.every((x) => x === "done") ? "done" : states.some((x) => x === "active") ? "active" : states.some((x) => x === "done") ? "active" : "todo";
       const label = l.slice
-        ? "Older mail, quarter by quarter" + (state === "active" ? " (" + (states.filter((x) => x === "done").length + 1) + " of " + states.length + ")" : "")
+        ? "Year by year" + (state === "active" ? " (" + (states.filter((x) => x === "done").length + 1) + " of " + states.length + ")" : "")
         : l.label;
       const iconHtml = state === "done" ? I.checkCircle : state === "active" ? '<span class="spinner"></span>' : I.circle;
       let count = "";
@@ -276,7 +276,7 @@
       searches + (searches === 1 ? " search" : " searches") + " covering " +
       covered + (covered === 1 ? " email" : " emails") + " (" + cached + " were cached) in " + secs + " seconds";
   }
-  const PASS_SHORT = { quoted: "Exact (quoted)", exact: "Exact", unquoted: "Exact (unquoted)", forms: "Word forms", root: "Same root", typos: "Typo", any: "Any word", slice: "Older mail" };
+  const PASS_SHORT = { quoted: "Exact (quoted)", exact: "Exact", unquoted: "Exact (unquoted)", forms: "Word forms", root: "Same root", typos: "Typo", any: "Any word", slice: "Split by year" };
   const DF_TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
   const DF_DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
   const DF_FULL = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
@@ -415,7 +415,7 @@
     }
     if (job.status === "done" && !job.history && (job.truncated || scored.length >= 250)) {
       msgs.push(I.history + '<span>Outlook returns about 1,000 results per search at most, so older emails may be missing. ' +
-        '<button type="button" class="linkbtn" id="digOlder">Search again including older mail</button></span>');
+        '<button type="button" class="linkbtn" id="digOlder">Search again split by year (bypass ~1,000-result limit)</button></span>');
     }
     $("dym").innerHTML = msgs.map((m) => '<div class="msg">' + m + "</div>").join("");
     $("dym").hidden = !msgs.length;

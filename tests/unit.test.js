@@ -85,12 +85,12 @@ test("passes go strict to loose and skip duplicates", () => {
     [["quoted", '"annual review"']]
   );
 });
-test("older mail: one pass per quarter, newest first", () => {
+test("older mail: one pass per year, newest first", () => {
   const now = new Date(2026, 11, 12).getTime();
-  const sl = D.buildPasses("budget", {}, { history: 1, now }).filter((p) => p.id === "slice");
-  assert.strictEqual(sl.length, 4);
-  assert.ok(sl[0].kql.endsWith("received>=2026-10-01 AND received<2027-01-01"), sl[0].kql);
-  assert.ok(sl[3].kql.endsWith("received>=2026-01-01 AND received<2026-04-01"), sl[3].kql);
+  const sl = D.buildPasses("budget", {}, { history: 3, now }).filter((p) => p.id === "slice");
+  assert.strictEqual(sl.length, 3);
+  assert.ok(sl[0].kql.endsWith("received>=2026-01-01 AND received<2027-01-01"), sl[0].kql);
+  assert.ok(sl[2].kql.endsWith("received>=2024-01-01 AND received<2025-01-01"), sl[2].kql);
 });
 test("no older-mail passes when the query already has a date", () => {
   assert.strictEqual(D.buildPasses("budget received:\"last week\"", {}, { history: 3 }).filter((p) => p.id === "slice").length, 0);
@@ -98,16 +98,16 @@ test("no older-mail passes when the query already has a date", () => {
 });
 test("older mail with custom date range slices within those bounds, newest first", () => {
   const sl = D.buildPasses("budget received>=2015-01-01 received<=2020-12-31", {}, { history: 3 }).filter((p) => p.id === "slice");
-  assert.strictEqual(sl.length, 24);
-  assert.ok(sl[0].kql.endsWith("received>=2020-10-01 AND received<2021-01-01"), sl[0].kql);
-  assert.ok(sl[23].kql.endsWith("received>=2015-01-01 AND received<2015-04-01"), sl[23].kql);
+  assert.strictEqual(sl.length, 6);
+  assert.ok(sl[0].kql.endsWith("received>=2020-01-01 AND received<2021-01-01"), sl[0].kql);
+  assert.ok(sl[5].kql.endsWith("received>=2015-01-01 AND received<2016-01-01"), sl[5].kql);
   assert.ok(!/2021-01-02|2026-/.test(sl[0].kql), sl[0].kql);
 
   const now = new Date(2026, 11, 12).getTime();
-  const open = D.buildPasses("budget received>=2026-01-01", {}, { history: 3, now }).filter((p) => p.id === "slice");
-  assert.strictEqual(open.length, 4);
-  assert.ok(open[0].kql.endsWith("received>=2026-10-01 AND received<2026-12-13"), open[0].kql);
-  assert.ok(open[3].kql.endsWith("received>=2026-01-01 AND received<2026-04-01"), open[3].kql);
+  const open = D.buildPasses("budget received>=2025-06-01", {}, { history: 3, now }).filter((p) => p.id === "slice");
+  assert.strictEqual(open.length, 2);
+  assert.ok(open[0].kql.endsWith("received>=2026-01-01 AND received<2026-12-13"), open[0].kql);
+  assert.ok(open[1].kql.endsWith("received>=2025-06-01 AND received<2026-01-01"), open[1].kql);
 });
 test("plain-word fallback only for queries with syntax", () => {
   assert.strictEqual(D.buildPasses("budget q3")[0].fallback, undefined);

@@ -95,7 +95,7 @@
     const when = entry.lastUsed || entry.at;
     return '<li><button type="button" class="q-run" data-q="' + esc(entry.q) + '" data-h="' + (entry.history ? 1 : 0) + '" data-z="' + (entry.fuzzy === false ? 0 : 1) + '" data-f="' + esc(entry.folder || "all") + '" title="Run this search">' +
       DSIcons.search + '<span class="q-text">' + esc(entry.q) + "</span>" +
-      (entry.history ? '<span class="q-tag">older mail</span>' : "") +
+      (entry.history ? '<span class="q-tag">by year</span>' : "") +
       (when ? '<span class="q-when">' + ago(when) + "</span>" : "") + "</button>" +
       '<button type="button" class="icon-btn q-act" data-act="' + (kind === "saved" ? "unsave" : "save") + '" data-q="' + esc(entry.q) +
       '" data-h="' + (entry.history ? 1 : 0) + '" data-f="' + esc(entry.folder || "all") + '" title="' + (kind === "saved" ? "Remove from saved" : "Save this search") + '" aria-label="' +
