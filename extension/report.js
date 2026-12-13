@@ -431,7 +431,7 @@
         '<td class="num"><div class="score' + band + '"><span class="meter"><i style="width:' + scoreNum + '%"></i></span>' + scoreNum + "</div></td>" +
         '<td class="date" data-ts="' + esc(r.ts || "") + '" title="' + esc(r.ts ? new Date(r.ts).toLocaleString() : r.date) + '">' + esc(fmtDate(r)) + "</td>" +
         '<td class="from" title="' + esc(r.from) + (isMe ? " (you)" : "") + '">' + (isMe ? '<span class="me">Me</span>' : DeepScore.highlight(r.from, ai)) + "</td>" +
-        '<td><span class="subj">' + badge + (DeepScore.highlight(r.subject || "(no subject)", ai)) +
+        '<td><span class="subj">' + badge + '<span class="subjtext">' + DeepScore.highlight(r.subject || "(no subject)", ai) + "</span>" +
         icons + "</span>" +
         '<span class="prev">' + DeepScore.highlight(r.preview || (r.subject ? "" : r.text), ai) + "</span></td>" +
         '<td><div class="hits">' + hitsHtml(r.hits, r) + "</div></td>" +

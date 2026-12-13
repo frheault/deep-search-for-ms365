@@ -134,6 +134,8 @@ tbody tr:focus { outline: none; background: var(--ds-bg-selected); }
 tr.unread .from, tr.unread .subj { font-weight: 600; }
 tr.unread td:first-child, tbody tr:focus td:first-child { box-shadow: inset 3px 0 0 var(--ds-brand-fg); }
 .subj { display: flex; align-items: center; gap: 6px; }
+/* One flex item: highlighted words flow inline with the rest of the subject instead of becoming columns */
+.subj .subjtext { min-width: 0; overflow-wrap: anywhere; }
 .subj .ic { width: 16px; height: 16px; color: var(--ds-fg3); }
 .subj .flag { color: var(--ds-danger); }
 .prev { overflow-wrap: anywhere;
