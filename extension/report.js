@@ -32,10 +32,20 @@
   let job = null, info = null, scored = [], sort = { key: "score", dir: -1 }, shownDone = false, doneScheduled = false, lastHidden = false;
   const off = new Set(); // search terms switched off in the report (by normalized text)
 
-  // Inside Outlook, "system" theme means Outlook's own theme (passed by the dock as ot=dark|light).
-  const OT = new URLSearchParams(location.search).get("ot");
+  // Inside Outlook, "system" theme means Outlook's own theme (passed by the dock as ot=dark|light,
+  // and updated live via postMessage when Outlook's theme changes while the dock is open).
+  let outlookTheme = new URLSearchParams(location.search).get("ot") || "";
   DSTheme.apply(document.documentElement, { inject: document, selector: ":root",
-    system: EMBED && /^(dark|light)$/.test(OT || "") ? () => OT : null });
+    system: EMBED ? () => (/^(dark|light)$/.test(outlookTheme) ? outlookTheme : "") : null });
+  if (EMBED && DOCK_ORIGIN) {
+    window.addEventListener("message", (e) => {
+      if (e.origin !== DOCK_ORIGIN || !e.data || e.data.dsDock !== true || e.data.type !== "theme") return;
+      if (/^(dark|light)$/.test(e.data.shade || "")) {
+        outlookTheme = e.data.shade;
+        if ((settings.theme || "system") === "system") document.documentElement.setAttribute("data-theme", outlookTheme);
+      }
+    });
+  }
   const I = DSIcons;
   $("newSearch").innerHTML = I.add + "<span>New search</span>";
   $("settings").innerHTML = I.settings;
@@ -60,7 +70,10 @@
   $("legendAttach").innerHTML = I.attach + "in an attachment";
   $("filterIcon").outerHTML = I.filter;
   $("helpSlot").appendChild(DeepSearchForm.helpButton());
-  $("settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
+  $("settings").addEventListener("click", () => {
+    if (chrome.runtime.openOptionsPage) chrome.runtime.openOptionsPage();
+    else chrome.runtime.sendMessage({ type: "openOptions" });
+  });
   $("focusOutlookBtn").addEventListener("click", () => chrome.runtime.sendMessage({ type: "focusOutlook", jobId }));
 
   // ---------- messages under the progress bar ----------
@@ -70,7 +83,7 @@
     "Leave a word out with a minus: <code>-newsletter</code>",
     "Use <code>OR</code> in capitals for either word: <code>q3 OR q4</code>",
     "Quotes find an exact phrase: <code>\"annual review\"</code> (separate multiple with commas or <code>OR</code>)",
-    "In Must have or Exact phrase, commas mean <code>AND</code> and <code>OR</code> means either",
+    "In Must be exact or Must be similar, commas mean <code>AND</code> and <code>OR</code> means either",
     "Star a search with <b>Save search</b> to pin it at the top of Outlook\u2019s <code>\u25be</code> menu",
     "<code>subject:budget</code> looks only in subject lines",
     "<code>from:marie</code> and <code>to:bob</code> narrow by people",
@@ -211,7 +224,7 @@
     info.terms.forEach((t) => chips.push('<span class="tag' + (t.must ? " must" : "") + '" title="' +
       (t.must ? "Must have" : "Search word") + '">' + esc(t.phrase ? "“" + t.text + "”" : t.text) + "</span>"));
     info.nots.forEach((t) => chips.push('<span class="tag not" title="Excluded">' + esc(t.text) + "</span>"));
-    q.explain.filter((e) => e.kind === "filter" && !/^(from|to):/.test(e.text))
+    q.explain.filter((e) => e.kind === "filter" && !/^from:/i.test(e.text))
       .forEach((e) => chips.push('<span class="tag filter">' + esc(e.text) + "</span>"));
     $("chips").innerHTML = chips.join("");
     document.title = job.raw + " - Deep Search";
@@ -260,15 +273,23 @@
     const okGroups = new Set(hits.filter((h) => h.kind).map((h) => h.group));
     return hits.filter((h) => (seen.has(h.term) ? false : seen.add(h.term)))
       .filter((h) => h.kind || !okGroups.has(h.group)) // an OR already satisfied
-      .map((h) => h.kind
-      ? '<span class="hit ' + h.kind + (off.has(h.norm) ? " off" : "") + '" title="' + esc(DeepScore.KIND_LABEL[h.kind]) +
-        (h.count > 1 ? ", " + h.count + " times" : "") + (off.has(h.norm) ? " (switched off)" : "") + '">' + esc(h.term) + "</span>"
-      : h.attach
-      ? '<span class="hit attach" title="In an attachment: Outlook found this word in one of the email\u2019s attachments.">' + I.attach + esc(h.term) + "</span>"
-      : clip
-      ? '<span class="hit miss clip" title="Not in the sender, subject or preview. This email has an attachment: the word may be in it (or further down the email).">' + I.attach + esc(h.term) + "?</span>"
-      : '<span class="hit miss" title="Not in the sender, subject or preview. It may be further down the email, so it counts for little.">' + esc(h.term) + "?</span>"
-    ).join("");
+      .map((h) => {
+        const label = h.phrase ? "\u201c" + h.term + "\u201d" : h.term;
+        if (h.kind) {
+          return '<span class="hit ' + h.kind + (off.has(h.norm) ? " off" : "") + '" title="' +
+            esc((h.phrase ? "Exact phrase, " : "") + DeepScore.KIND_LABEL[h.kind]) +
+            (h.count > 1 ? ", " + h.count + " times" : "") + (off.has(h.norm) ? " (switched off)" : "") + '">' + esc(label) + "</span>";
+        }
+        if (h.attach) {
+          return '<span class="hit attach" title="In an attachment: Outlook found this in one of the email\u2019s attachments.">' + I.attach + esc(label) + "</span>";
+        }
+        if (h.phrase) {
+          return '<span class="hit miss" title="Exact phrase not shown in the sender, subject or preview (may be further down the email body, or not present).">' + esc(label) + " (not shown)</span>";
+        }
+        return clip
+          ? '<span class="hit miss clip" title="Not in the sender, subject or preview. This email has an attachment: the word may be in it (or further down the email).">' + I.attach + esc(label) + "?</span>"
+          : '<span class="hit miss" title="Not in the sender, subject or preview. It may be further down the email, so it counts for little.">' + esc(label) + "?</span>";
+      }).join("");
   }
   // Attachment, unread, flagged and important filters. Outlook applies the ones typed in the search;
   // these also work on the results page. A plain-word retry ignores them, so those emails are checked
@@ -394,7 +415,6 @@
     // Emails whose words are only in attachments (see below). Whether their box shows is decided
     // before the plain-word rows are dropped, so ticking one box never makes the other appear or go.
     const attachOnly = (r) => hasWords && Array.isArray(r.hits) && !r.hits.some((h) => h.kind) && (r.hits.some((h) => h.attach) || !!r.attachment);
-    const anyAttachOnly = list.some(attachOnly);
     if (!showMismatch && mismatch.length) { const drop = new Set(mismatch); list = list.filter((r) => !drop.has(r)); }
     $("mismatchWrap").hidden = !mismatch.length;
     // Same words ticked or not: the line must not change length (and wrap) when toggled.
@@ -948,9 +968,9 @@
       if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
       return '"' + t.replace(/"/g, '""') + '"';
     };
+    if (!lastRenderedList.length) { toast("No visible rows to export."); return; }
     const lines = [["Score", "Hits", "Date", "From", "Subject", "Preview", "Matched", "Found by", "New", "Unread", "Attachment", "Flagged", "Important"].map(cell).join(",")];
-    const exportRows = lastRenderedList.length ? lastRenderedList : scored.slice().sort((a, b) => b.score - a.score);
-    exportRows.forEach((r) => lines.push([
+    lastRenderedList.forEach((r) => lines.push([
       r.score, r.occ || 0, r.ts ? new Date(r.ts).toISOString().slice(0, 16).replace("T", " ") : r.date, r.from, r.subject, r.preview,
       r.hits.filter((h) => h.kind).map((h) => h.term + " (" + DeepScore.KIND_LABEL[h.kind] + ")").join("; "),
       (r.gone ? "Not found now" : r.cached && !r.confirmed ? "Earlier search (not confirmed)" : r.fallback ? "Plain words (filters not applied)" : ((job.passes || [])[r.pass] || {}).label || ""),

@@ -9,7 +9,7 @@
   .dsf, .dsh { font-family: var(--ds-font); font-size: 14px; line-height: 20px; color: var(--ds-fg1); }
   .dsf-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; }
   .dsf-head h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
-  .dsf-grid { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 8px 10px; align-items: center; }
+  .dsf-grid { display: grid; grid-template-columns: 164px minmax(0, 1fr); gap: 8px 10px; align-items: center; }
   .dsf-grid > label { color: var(--ds-fg2); font-size: 12px; line-height: 16px; white-space: nowrap; }
   .dsf-op { color: var(--ds-fg3); font-size: 11px; font-weight: 400; }
   @media (max-width: 380px) {
@@ -194,12 +194,18 @@
   }
 
   const FIELDS = [
-    ["must", "Must have", "(AND)", "budget, contract · a OR b"],
-    ["any", "Any of", "(OR)", "q3 q4"],
-    ["phrase", "Exact phrase", '("")', "annual review, q3 · a OR b"],
-    ["exclude", "Exclude", "", "draft newsletter"],
-    ["from", "From", "", "alice, bob = either · -name = not"],
-    ["to", "To", "", "alice AND bob = both"]
+    ["phrase", "Must be exact", '("")', "annual review (exact text)",
+      "Exact text required as written — no typos, plurals, or word forms. Heavily weighted when matched; for codes or names with - or _ (e.g. PR-1337, file_v2), use 'Must be similar' instead."],
+    ["must", "Must be similar", "(AND)", "contract, invoice (typos, plurals & -/_ codes)",
+      "Every word is required (never dropped), while allowing typos, plurals, word roots, partial words, synonyms, and codes with - or _ (e.g. INV-2024, PR-1337). Supports OR for either."],
+    ["words", "Could be present", "(AND→OR)", "budget q3 (all first, then any)",
+      "Flexible words: tries matching all first (AND), then relaxes to any (OR), allowing typos, plurals, and roots. Emails matching more words rank higher."],
+    ["exclude", "Exclude", "", "draft newsletter",
+      "Leave out emails containing any of these words."],
+    ["from", "From", "", "alice, bob = either · -name = not",
+      "Sender name or email. Commas or OR = either, AND = both, -name = exclude."],
+    ["to", "To", "(CC/BCC)", "alice AND bob = both · alice, bob = either",
+      "Matches any recipient in To, CC, or BCC. Commas or OR = either, AND = both, -name = exclude."]
   ];
 
   function mount(container, opts) {
@@ -209,10 +215,10 @@
       [opts.title === false ? el("span") : el("h2", { text: opts.title || "Advanced search" }), helpButton()]);
     const grid = el("div", { class: "dsf-grid" });
     const inputs = {};
-    FIELDS.forEach(([name, label, op, ph]) => {
+    FIELDS.forEach(([name, label, op, ph, tip]) => {
       const id = "dsf-" + name + "-" + ++uid;
-      inputs[name] = el("input", { type: "text", id, placeholder: ph });
-      const lbl = el("label", { for: id });
+      inputs[name] = el("input", { type: "text", id, placeholder: ph, title: tip || "" });
+      const lbl = el("label", { for: id, title: tip || "" });
       lbl.append(document.createTextNode(label + (op ? " " : "")));
       if (op) lbl.append(el("span", { class: "dsf-op", text: op }));
       grid.append(lbl, inputs[name]);
@@ -266,7 +272,7 @@
     more.appendChild(el("summary", { text: "More options" }));
     const moreGrid = el("div", { class: "dsf-grid" });
     selectRow(moreGrid, "where", "Look in", [["all", "Anywhere"], ["subject", "Subject only"], ["body", "Body only"]]);
-    [["cc", "CC", "alice, bob"], ["category", "Category", "Finance, Red category"],
+    [["category", "Category", "Finance, Red category"],
      ["attachName", "Attachment name", "report.xlsx"]].forEach(([name, label, ph]) => {
       const id = "dsf-" + name + "-" + ++uid;
       inputs[name] = el("input", { type: "text", id, placeholder: ph });
@@ -336,22 +342,32 @@
       inputs.inAttach.checked = true; // older saved searches don't have it
       if (entry.form && typeof entry.form === "object") {
         Object.entries(entry.form).forEach(([k, val]) => {
+          if (k === "cc" && val) {
+            inputs.to.value = inputs.to.value ? inputs.to.value + ", " + String(val) : String(val);
+            return;
+          }
+          if (k === "any" && !entry.form.words && val) {
+            const s = String(val).trim();
+            const toks = s.match(/"[^"]+"|[^\s,]+/g) || [];
+            inputs.words.value = toks.length > 1 && !/\bOR\b/.test(s) ? toks.join(" OR ") : s;
+            return;
+          }
           if (!inputs[k]) return;
           if (inputs[k].type === "checkbox") inputs[k].checked = !!val;
           else inputs[k].value = val == null ? "" : String(val);
         });
-        if (entry.form.where && entry.form.where !== "all" || entry.form.cc || entry.form.category || entry.form.attachName || entry.form.fuzzy === false || entry.form.inAttach === false) {
+        if (entry.form.where && entry.form.where !== "all" || entry.form.category || entry.form.attachName || entry.form.fuzzy === false || entry.form.inAttach === false) {
           more.open = true;
         }
       } else if (entry.q) {
-        inputs.must.value = entry.q;
+        inputs.words.value = entry.q;
       }
       update();
-      inputs.must.focus();
+      inputs.words.focus();
     }
     function filterTokens() {
       const v = values();
-      const raw = [v.must, v.any, v.phrase, v.exclude, v.from, v.to, v.cc, v.category, v.attachName].join(" ").trim().toLowerCase();
+      const raw = [v.words, v.must, v.phrase, v.exclude, v.from, v.to, v.category, v.attachName].join(" ").trim().toLowerCase();
       return raw ? raw.split(/\s+/).filter(Boolean) : [];
     }
     function renderRecent() {
@@ -423,7 +439,7 @@
       inputs.inAttach.checked = true;
       warn.hidden = true;
       update();
-      inputs.must.focus();
+      inputs.words.focus();
     });
     let submitting = false;
     form.addEventListener("submit", (e) => {
@@ -433,7 +449,7 @@
       const q = fq(v);
       if (!root.DeepSearch.hasMinChars(q)) {
         warn.hidden = false;
-        inputs.must.focus();
+        inputs.words.focus();
         return;
       }
       if (opts.onSubmit) {
@@ -446,7 +462,7 @@
     form.addEventListener("keydown", (e) => e.stopPropagation()); // keep Outlook's shortcuts out
     update();
     loadHistory();
-    return { focus: () => inputs.must.focus(), values, reloadHistory: loadHistory };
+    return { focus: () => inputs.words.focus(), values, reloadHistory: loadHistory };
   }
 
   root.DeepSearchForm = { mount, helpButton, CSS };

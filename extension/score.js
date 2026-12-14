@@ -31,8 +31,8 @@
         return walk(n.child, !neg, group, scoped || compoundNeg);
       }
       if (n.type === "group") return walk(n.child, neg, group, scoped);
-      // Alternatives joined by OR count as one requirement.
-      if (n.type === "or") { const g = group || "g" + ++groupSeq; return n.items.forEach((x) => walk(x, neg, g, true)); }
+      // Alternatives joined by OR count as one requirement; under NOT, NOT (a OR b) = (NOT a) AND (NOT b).
+      if (n.type === "or") { const g = group || "g" + ++groupSeq; return n.items.forEach((x) => walk(x, neg, g, scoped || !neg)); }
       if (n.type === "implicit") return n.items.forEach((x) => walk(x, neg, group, scoped));
       let text = null, phrase = false, field = null;
       if (n.type === "local") {
@@ -43,13 +43,15 @@
       else if (n.type === "phrase") { text = n.value; phrase = true; }
       else if (n.type === "field" && /^(subject|body|attachment|attachments|filename|title)$/.test(n.field) && !n.op) {
         field = n.field; text = n.value.replace(/\*$/, ""); phrase = !!n.quoted && /\s/.test(n.value);
-      } else if (n.type === "field" && /^(from|to|cc)$/.test(n.field)) {
+      } else if (n.type === "field" && n.field === "from") {
+        // Outlook list rows expose From, but never To or Cc — treat to:/cc: as server filters, not missing words.
         field = n.field; text = n.value.replace(/^\*+|\*+$/g, ""); phrase = /\s/.test(text);
       }
       if (!text) return;
       const t = norm(text);
       if (!phrase && t.length < 2) return;
-      const entry = { text, norm: t, phrase, field, topLevel: !scoped, must: !!n.must || !!n.required, words: t.split(/\s+/),
+      const entry = { text, norm: t, phrase, field, topLevel: !scoped, must: !!n.must || !!n.required,
+        words: tokens(t).filter((x) => x.word).map((x) => x.n),
         group: group || "t" + ++groupSeq };
       if (!phrase) {
         entry.forms = new Set(DS.wordForms(t));
@@ -77,8 +79,8 @@
     if (term.forms && term.forms.has(w)) return "form";
     // The correctly spelled word counts almost like an exact match.
     if (term.fix && (w === term.fix || DS.wordForms(term.fix).includes(w))) return "fix";
-    // An ordinary ending (weight -> weighted, weights, weighting) is another form of the word.
-    if (w.length > t.length && w.startsWith(t) && /^(s|es|e|d|ed|ing|er|ers|ly|ment|ments|é|ée|és|ées|ent|ant|ation|ations)$/.test(w.slice(t.length))) return "form";
+    // An ordinary ending (weight -> weighted, weights, weighting; année -> années) is another form of the word.
+    if (w.length > t.length && w.startsWith(t) && /^(s|es|e|ee|ees|d|ed|ing|er|ers|ly|ment|ments|ent|ant|ation|ations)$/.test(w.slice(t.length))) return "form";
     if (w.length > t.length && w.startsWith(t)) return "stem";
     if (term.stem && w.startsWith(term.stem) && w.length >= term.stem.length) return "stem";
     const k = maxTypos(t);
@@ -88,7 +90,7 @@
     return null;
   }
 
-  const WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}'’_.@-]*[\p{L}\p{N}]|[\p{L}\p{N}]/gu;
+  const WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}_.@-]*[\p{L}\p{N}]|[\p{L}\p{N}]/gu;
   function tokens(text) {
     const out = [];
     let m, last = 0;
@@ -107,9 +109,9 @@
   function annotate(text, info) {
     const toks = tokens(text);
     const words = toks.filter((t) => t.word);
-    // phrases: consecutive words
-    info.terms.filter((t) => t.phrase || t.partWords).forEach((term) => {
-      const seq = term.phrase ? term.words : term.partWords;
+    // phrases and multi-token words (e.g. aujourd'hui, O'Brien, INV-2024-0457): consecutive tokens
+    info.terms.filter((t) => t.phrase || t.partWords || (t.words && t.words.length > 1)).forEach((term) => {
+      const seq = term.partWords ? term.partWords : term.words;
       for (let i = 0; i + seq.length <= words.length; i++) {
         if (seq.every((pw, j) => words[i + j].n === pw)) {
           for (let j = 0; j < seq.length; j++) {
@@ -154,7 +156,7 @@
   //              only MAY be in the rest of the email (Outlook also matches attachments and other
   //              forms), so it gets little: .12 (body weight) x how strict the pass was
   //              (exact 1, forms .8, typos .45, any-word .15). What shows is proof; this isn't.
-  //   row      = 100 x sum(weight x term) / sum(weight)       phrases weigh 1.5, other terms 1
+  //   row      = 100 x sum(weight x term) / sum(weight)       phrases weigh 2, other terms 1
   //   coverage x (.7 + .3 x share of the terms you can see)   like Lucene's classic "coord": an
   //              email showing all your words beats one showing a single word, even in the subject
   //   nearness + up to 6 points when different terms sit close together in one field (the
@@ -179,15 +181,16 @@
     const annotated = {};
     fields.forEach((f) => (annotated[f] = annotate(row[f], info).filter((t) => t.word)));
     const passW = row.fallback ? PASS_W.any : (PASS_W[passId] != null ? PASS_W[passId] : 0.5);
-    let total = 0, max = 0, missingMust = 0, matchedWords = 0, seenW = 0;
+    let total = 0, max = 0, missingMust = 0, missingPhrase = 0, matchedWords = 0, seenW = 0;
     const hits = [];
     const groups = new Map();
     const inAttach = new Set((row.attachTerms || []).map(norm));
     info.terms.forEach((t) => { if (!groups.has(t.group)) groups.set(t.group, []); groups.get(t.group).push(t); });
     groups.forEach((members) => {
-      const weight = members.every((t) => t.phrase) ? 1.5 : 1;
+      const isPhraseGroup = members.every((t) => t.phrase);
+      const weight = isPhraseGroup ? 2 : 1;
       max += weight;
-      let groupBest = 0, groupSeen = false;
+      let groupBest = 0, groupSeen = false, groupAltsHit = 0;
       const groupMust = members.some((t) => t.must);
       members.forEach((term) => {
         let base = 0, bestKind = null, bestWord = null, fieldsHit = 0, count = 0, early = 0, left = 1;
@@ -205,10 +208,11 @@
           if (v > base) { base = v; bestKind = fk; bestWord = fw; }
         });
         base = 1 - left; // pooled over fields: subject and preview together count more than either
-        hits.push({ term: term.text, norm: term.norm, kind: bestKind, matched: bestWord, group: term.group, count });
+        hits.push({ term: term.text, norm: term.norm, phrase: !!term.phrase, kind: bestKind, matched: bestWord, group: term.group, count });
         let ts;
         if (count) {
           groupSeen = true;
+          groupAltsHit++;
           matchedWords += count;
           const occ = Math.min(1, Math.log2(count) / 3);
           const spread = Math.min(1, (fieldsHit - 1) / 2);
@@ -218,6 +222,11 @@
         }
         groupBest = Math.max(groupBest, ts);
       });
+      if (groupAltsHit > 1 && members.length > 1) {
+        // Matching multiple alternatives of an OR group earns a bonus without penalizing single matches.
+        const extra = (groupAltsHit - 1) / (members.length - 1);
+        groupBest = Math.min(1, groupBest + (1 - groupBest) * 0.5 * extra);
+      }
       if (groupSeen) seenW += weight;
       const attached = !groupSeen && members.some((t) => inAttach.has(t.norm));
       if (attached) {
@@ -227,13 +236,15 @@
       } else if (!groupSeen) {
         // Not visible in sender/subject/preview: it must be in the body (or an attachment).
         groupBest = 0.9 * BODY_W * passW;
-        if (groupMust && (passId === "any" || row.fallback)) missingMust++;
+        if (isPhraseGroup && (passId === "any" || row.fallback)) missingPhrase++;
+        else if (groupMust && (passId === "any" || row.fallback)) missingMust++;
       }
       total += weight * groupBest;
     });
     let score = max ? (total / max) * 100 : 0;
     if (max) score *= COVER_MIN + (1 - COVER_MIN) * (seenW / max);
     score += NEAR_PTS * nearness(annotated, info);
+    if (missingPhrase) score *= 0.35;
     if (missingMust) score *= row.fallback ? 0.45 : 0.6;
     if (hasExcluded(row, info)) score *= 0.3;
     // Found only by the plain-word retry: the search's filters were not applied.
@@ -292,7 +303,7 @@
       return cache[key];
     };
     const matchIn = (words, n) => {
-      if (n.phrase && n.words && n.words.length > 1) {
+      if (n.words && n.words.length > 1) {
         const seq = n.words;
         for (let i = 0; i + seq.length <= words.length; i++) {
           if (seq.every((pw, j) => words[i + j] === pw)) return true;
@@ -306,7 +317,8 @@
       if (n.field === "from") return matchIn(wordsOf("from", row.from || ""), n);
       if (n.field === "subject") return matchIn(wordsOf("subject", row.subject || ""), n);
       if (n.field) return false; // to, cc, body, attachment, etc. are not reliably visible in Outlook rows
-      return matchIn(wordsOf("all", [row.subject, row.from, row.preview, row.text].join(" ")), n);
+      const visible = [row.from, row.subject, row.preview].filter(Boolean).join(" ") || row.text || "";
+      return matchIn(wordsOf("all", visible), n);
     });
   }
 

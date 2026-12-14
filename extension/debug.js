@@ -61,15 +61,20 @@
     const header = ["Deep Search debug log", "saved " + new Date().toISOString(),
       "extension " + (chrome.runtime.getManifest().version), "UA " + (self.navigator && navigator.userAgent), ""].join("\n");
     const text = header + buf.map(fmt).join("\n") + "\n";
-    const url = "data:text/plain;charset=utf-8," + encodeURIComponent(text);
+    const isBlob = typeof URL !== "undefined" && typeof URL.createObjectURL === "function";
+    const url = isBlob
+      ? URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }))
+      : "data:text/plain;charset=utf-8," + encodeURIComponent(text);
     const safe = String(label || "latest").replace(/[^\w.-]+/g, "_").slice(0, 60);
     const name = "deep-search-" + safe + ".txt";
     try {
-      await chrome.downloads.download({ url, filename: "deep-search-debug/" + name, conflictAction: "overwrite", saveAs: false });
+      await chrome.downloads.download({ url, filename: name, conflictAction: "uniquify" });
       return { ok: true, filename: name };
     } catch (e) {
       console.warn("Deep Search debug: could not write log", e);
       return { ok: false, error: String((e && e.message) || e) };
+    } finally {
+      if (isBlob) setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 10000);
     }
   }
   root.DSLog = {

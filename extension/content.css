@@ -1,5 +1,4 @@
-/* Button group in Outlook's header. Outlook's header is brand blue in light mode and dark grey in
-   dark mode, so the buttons use translucent white, like Outlook's own header buttons. */
+/* Button group in Outlook's header (or on a light surface via .m365ds-light). */
 .m365ds-group {
   display: inline-flex;
   align-items: center;
@@ -29,6 +28,19 @@
 .m365ds-btn:hover, .m365ds-menu:hover { background: rgba(255, 255, 255, .24); }
 .m365ds-btn:active, .m365ds-menu:active { background: rgba(255, 255, 255, .32); }
 .m365ds-btn:focus-visible, .m365ds-menu:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.m365ds-group.m365ds-light .m365ds-btn,
+.m365ds-group.m365ds-light .m365ds-menu {
+  background: rgba(0, 0, 0, .06);
+  color: #242424;
+  border: 1px solid rgba(0, 0, 0, .14);
+}
+.m365ds-group.m365ds-light .m365ds-menu { border-left: 0; }
+.m365ds-group.m365ds-light .m365ds-btn:hover,
+.m365ds-group.m365ds-light .m365ds-menu:hover { background: rgba(0, 0, 0, .12); }
+.m365ds-group.m365ds-light .m365ds-btn:active,
+.m365ds-group.m365ds-light .m365ds-menu:active { background: rgba(0, 0, 0, .18); }
+.m365ds-group.m365ds-light .m365ds-btn:focus-visible,
+.m365ds-group.m365ds-light .m365ds-menu:focus-visible { outline-color: #242424; }
 /* Highlighted row briefly after opening from the results panel */
 .m365ds-opened { box-shadow: inset 0 0 0 2px #0f6cbd !important; }
 

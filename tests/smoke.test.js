@@ -53,19 +53,18 @@ async function test(name, fn) {
     };
   };
 
-  for (const [file, selector] of [
-    ["popup.html", "#qHistory"],
-    ["options.html", "#sliceBy"],
-    ["report.html", "#tbody"],
-    ["report.html", "#flag_important"]
+  for (const [file, selectors] of [
+    ["popup.html", ["#qHistory"]],
+    ["options.html", ["#sliceBy"]],
+    ["report.html", ["#tbody", "#flag_important"]]
   ]) {
-    await test(`extension/${file} loads and renders ${selector} without page errors`, async () => {
+    await test(`extension/${file} loads and renders ${selectors.join(", ")} without page errors`, async () => {
       const p = await ctx.newPage();
       const errs = [];
       p.on("pageerror", (e) => errs.push(e.message));
       await p.addInitScript(chromeStub, manifestVersion);
       await p.goto("file://" + path.join(extDir, file));
-      await p.waitForSelector(selector, { state: "attached", timeout: 5000 });
+      for (const selector of selectors) await p.waitForSelector(selector, { state: "attached", timeout: 5000 });
       if (file === "popup.html") {
         await p.click('#adv button[type="submit"]');
         await p.waitForSelector(".dsf-warn:not([hidden])", { timeout: 2000 });

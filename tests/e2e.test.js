@@ -112,7 +112,7 @@ async function test(name, fn) {
   await r.rp.close();
 
   // A narrow search that no pass cut short has nothing to split: the date passes are skipped.
-  r = await run("budget 12", true);
+  r = await run('+"budget" +"12"', true);
   await test("a narrow search skips the date split and says why", async () => {
     assert.ok(n(r.summary) > 0 && n(r.summary) < 36, r.summary);
     assert.ok(!r.foundBy["Split by date"], JSON.stringify(r.foundBy));
@@ -136,7 +136,7 @@ async function test(name, fn) {
   await test("codes are found", async () => assert.ok(/<b>INV-2024-0457<\/b>/.test(await r.rp.$eval("#tbody tr .subj", (e) => e.innerHTML))));
   r = await run("*w65 order");
   await test("text inside words filters the results", async () => {
-    assert.ok(/without .w65. hidden/.test(r.summary), r.summary);
+    assert.ok(/hidden.*without .w65./i.test(r.summary), r.summary);
     assert.ok(/k-part/.test(await r.rp.$eval("#tbody tr .subj", (e) => e.innerHTML)));
   });
   r = await run("*w65");

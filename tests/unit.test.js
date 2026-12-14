@@ -18,8 +18,14 @@ test("plain words are ANDed with forms", () => {
   assert.strictEqual(D.buildQuery("budget q3", { includeSynonyms: false, stemming: false }).kql, "(budget OR budgets) AND q3");
 });
 test("+must with optional word", () => {
-  const k = D.buildQuery("+budget report", { includeSynonyms: false, stemming: false, wordForms: false }).kql;
-  assert.strictEqual(k, "budget AND (report OR budget)");
+  const opts = { includeSynonyms: false, stemming: false, wordForms: false };
+  assert.strictEqual(D.buildQuery("+budget report", opts).kql, "budget AND report");
+  assert.strictEqual(D.buildQuery("+budget report", Object.assign({ relaxOn: true }, opts)).kql, "budget AND (report OR budget)");
+  const passes = D.buildPasses("+budget report", opts);
+  assert.deepStrictEqual(passes.map((p) => p.id), ["quoted", "exact", "typos", "any"]);
+  assert.strictEqual(passes[0].kql, '"budget" AND "report"');
+  assert.strictEqual(passes[1].kql, "budget AND report");
+  assert.ok(passes[passes.length - 1].kql.includes(" OR "), passes[passes.length - 1].kql);
 });
 test("OR groups and parentheses", () => {
   const k = D.buildQuery("(contract OR agreement) signed", { includeSynonyms: false, stemming: false, wordForms: false }).kql;
@@ -54,9 +60,11 @@ test("date comparisons pass through", () => {
 console.log("advanced form");
 test("people: either, both, not, wildcard multi-word, quoted exact", () => {
   assert.strictEqual(D.formToQuery({ from: "alice, bob" }), "(from:alice OR from:bob)");
-  assert.strictEqual(D.formToQuery({ to: "alice AND bob" }), "(to:alice AND to:bob)");
+  assert.strictEqual(D.formToQuery({ to: "alice" }), "(to:alice OR cc:alice OR bcc:alice)");
+  assert.strictEqual(D.formToQuery({ to: "alice AND bob" }), "((to:alice OR cc:alice OR bcc:alice) AND (to:bob OR cc:bob OR bcc:bob))");
+  assert.strictEqual(D.formToQuery({ to: "-noreply" }), "-to:noreply -cc:noreply -bcc:noreply");
   assert.strictEqual(D.formToQuery({ from: "alex example" }), "(from:*alex* AND from:*example*)");
-  assert.strictEqual(D.formToQuery({ to: "alex example" }), "(to:*alex* AND to:*example*)");
+  assert.strictEqual(D.formToQuery({ to: "alex example" }), "((to:*alex* AND to:*example*) OR (cc:*alex* AND cc:*example*) OR (bcc:*alex* AND bcc:*example*))");
   assert.strictEqual(D.formToQuery({ from: '"Marie Tremblay" -newsletter' }), 'from:"Marie Tremblay" -from:newsletter');
 });
 test("form filters can be left out of the query (the results page applies them)", () => {
@@ -163,6 +171,7 @@ test("minimum search length counts typed words, not operators", () => {
 test("plain-word fallback only for queries with syntax", () => {
   assert.strictEqual(D.buildPasses("budget q3")[0].fallback, undefined);
   assert.strictEqual(D.buildPasses("+budget from:marie -draft")[0].fallback, "budget marie");
+  assert.strictEqual(D.plainQuery("bradipho from:laurent AND (to:francois OR cc:francois OR bcc:francois)"), "bradipho laurent francois");
 });
 
 console.log("typos and did-you-mean");
@@ -212,12 +221,25 @@ test("regex, and invalid regex reports an error", () => {
 });
 
 console.log("scoring");
-test("OR alternatives count as one requirement", () => {
+test("OR alternatives count as one requirement, with a bonus when multiple match", () => {
   const info = S.extractTerms("+budget (q3 OR q4)");
   const a = S.scoreRow({ from: "x", subject: "Q3 budget", preview: "" }, info).score;
   const b = S.scoreRow({ from: "x", subject: "Q4 budget", preview: "" }, info).score;
   assert.strictEqual(a, b);
   assert.ok(a >= 90 && a < 100, "both terms in subject, one occurrence: " + a);
+  const infoOr = S.extractTerms("q3 OR q4");
+  const one = S.scoreRow({ from: "x", subject: "notes", preview: "q3 update" }, infoOr).sortScore;
+  const both = S.scoreRow({ from: "x", subject: "notes", preview: "q3 and q4 update" }, infoOr).sortScore;
+  assert.ok(both > one, "matching both OR alternatives (" + both + ") should beat one (" + one + ")");
+});
+test("exact phrases are heavily weighted when present and clearly penalized when absent", () => {
+  const info = S.extractTerms('+"annual review" budget');
+  const withPhrase = S.scoreRow({ from: "x", subject: "annual review notes", preview: "" }, info, "exact").score;
+  const withoutPhrase = S.scoreRow({ from: "x", subject: "budget notes", preview: "" }, info, "exact").score;
+  const absentAny = S.scoreRow({ from: "x", subject: "budget notes", preview: "" }, info, "any").score;
+  assert.ok(withPhrase > withoutPhrase + 20, "present phrase (" + withPhrase + ") should heavily beat absent (" + withoutPhrase + ")");
+  assert.ok(absentAny < withoutPhrase, "absent phrase in any pass (" + absentAny + ") should drop even further");
+  assert.strictEqual(S.scoreRow({ from: "x", subject: "budget notes", preview: "" }, info, "exact").hits[0].phrase, true);
 });
 test("score ranks exact over stem, subject over preview, and more occurrences higher", () => {
   const info = S.extractTerms("budget");
@@ -248,6 +270,20 @@ test("plain-word fallback rows are capped lower", () => {
 });
 test("occurrence counts", () => {
   assert.strictEqual(S.scoreRow({ from: "M", subject: "Q3 budget and budgets", preview: "budget for q3" }, S.extractTerms("budget q3")).occ, 5);
+});
+test("French elisions and apostrophes do not block exact or phrase matches", () => {
+  const info = S.extractTerms('+"imagerie360" from:rejean');
+  const res = S.scoreRow({ from: "Réjean Lebel", subject: "Discussion", preview: "faire la promotion d'Imagerie360 en disant" }, info, "quoted");
+  assert.strictEqual(res.hits[0].kind, "exact");
+  assert.ok(res.score > 50, "expected strong score when exact phrase matches after d', got " + res.score);
+  assert.ok(S.highlight("promotion d'Imagerie360", info).includes("<b>Imagerie360</b>"));
+});
+test("to: and cc: filters are not scored as missing content words, while from: is scored", () => {
+  const withTo = S.extractTerms('+"bradipho" from:laurent to:francois cc:paolo');
+  assert.deepStrictEqual(withTo.terms.map((t) => t.norm), ["bradipho", "laurent"]);
+  const scWithTo = S.scoreRow({ from: "Laurent Petit", subject: "BraDiPho v3", preview: "" }, withTo, "exact").score;
+  const scWithoutTo = S.scoreRow({ from: "Laurent Petit", subject: "BraDiPho v3", preview: "" }, S.extractTerms('+"bradipho" from:laurent'), "exact").score;
+  assert.strictEqual(scWithTo, scWithoutTo);
 });
 test("typo hits record the matched word", () => {
   const res = S.scoreRow({ from: "M", subject: "Re: viseau", preview: "" }, S.extractTerms("Vizeau"), "typos");
@@ -343,6 +379,16 @@ test("plain-word fallback missing a +must term ranks below a structured match", 
   assert.ok(fb < real, "fallback (" + fb + ") must rank below real match (" + real + ")");
   assert.ok(fb <= 25, "fallback missing +must should be heavily penalized: " + fb);
 });
+test("formToQuery Words field emits unmarked terms and combines with Must have", () => {
+  assert.strictEqual(D.formToQuery({ words: "budget contract" }), "budget contract");
+  assert.strictEqual(D.formToQuery({ words: "budget, contract" }), "budget contract");
+  assert.strictEqual(D.formToQuery({ words: "budget OR forecast" }), "(budget OR forecast)");
+  assert.strictEqual(D.formToQuery({ words: "q3 contract", must: "budget" }), "q3 contract +budget");
+  const passes = D.buildPasses(D.formToQuery({ words: "q3 contract", must: "budget" }), { includeSynonyms: false, stemming: false, wordForms: false, typos: 0 });
+  assert.strictEqual(passes[0].kql, '"q3" AND "contract" AND "budget"');
+  assert.strictEqual(passes[passes.length - 1].id, "any");
+  assert.strictEqual(passes[passes.length - 1].kql, "budget AND (q3 OR contract OR budget)");
+});
 test("formToQuery supports AND/OR and commas in Must have and Exact phrase", () => {
   assert.strictEqual(D.formToQuery({ must: "budget, contract" }), "+budget +contract");
   assert.strictEqual(D.formToQuery({ must: "budget OR forecast" }), "(budget OR forecast)");
@@ -391,6 +437,58 @@ test("part-of-word highlight uses k-part class", () => {
   const info = S.extractTerms("+recobundle");
   const html = S.highlight("BoctiAging_recobundle_output", info);
   assert.ok(html.includes('<mark class="k-part"'), html);
+});
+test("review regressions: quoted commas, minus-paren, multi-word negated people, +relax, apostrophes, NOT-OR, folder exclusion", () => {
+  // #2: commas/AND inside quotes are preserved
+  assert.strictEqual(D.formToQuery({ phrase: '"Smith, John"' }), '+"Smith, John"');
+  assert.strictEqual(D.formToQuery({ must: '"annual review, 2024"' }), '+"annual review, 2024"');
+  // #8 & #10: -(...) and multi-word negated people become NOT (...)
+  assert.strictEqual(D.buildQuery("budget -(draft OR newsletter)", { includeSynonyms: false, stemming: false, wordForms: false }).kql,
+    "budget AND NOT (draft OR newsletter)");
+  assert.strictEqual(D.formToQuery({ from: "-alex example" }), "NOT (from:*alex* AND from:*example*)");
+  assert.strictEqual(D.formToQuery({ to: "-alex example" }),
+    "NOT (to:*alex* AND to:*example*) NOT (cc:*alex* AND cc:*example*) NOT (bcc:*alex* AND bcc:*example*)");
+  // #7: +must with optional word still relaxes even when fuzzy=false
+  const noFuzzy = D.buildPasses("+budget q3", {}, { fuzzy: false });
+  assert.strictEqual(noFuzzy[noFuzzy.length - 1].id, "any");
+  assert.strictEqual(noFuzzy[noFuzzy.length - 1].kql, "budget AND (q3 OR budget)");
+  // #3: words containing apostrophes match exact
+  const apo = S.scoreRow({ from: "O'Brien", subject: "Réunion aujourd'hui avec l'équipe", preview: "" },
+    S.extractTerms("aujourd'hui O'Brien l'équipe"), "exact");
+  assert.ok(apo.hits.every((h) => h.kind === "exact"), JSON.stringify(apo.hits));
+  assert.ok(apo.score >= 85, "expected high score for apostrophe words, got " + apo.score);
+  // #4: NOT (draft OR newsletter) excludes both alternatives
+  const notOr = S.extractTerms("budget NOT (draft OR newsletter)");
+  assert.strictEqual(S.hasExcluded({ from: "x", subject: "draft budget", preview: "" }, notOr), true);
+  assert.strictEqual(S.hasExcluded({ from: "x", subject: "newsletter update", preview: "" }, notOr), true);
+  assert.strictEqual(S.hasExcluded({ from: "x", subject: "final budget", preview: "" }, notOr), false);
+  // #9: folder names / dates in row.text do not trigger exclusions
+  const notSent = S.extractTerms("budget -sent -mon");
+  assert.strictEqual(S.hasExcluded({ from: "Alice", subject: "Budget Q3", preview: "Final numbers", text: "Alice\nSent Items\nMon 12/14\nBudget Q3" }, notSent), false);
+});
+test("EN/FR audit regressions: accented synonyms, apostrophe exclusions, French plurals & dates, words+must OR", () => {
+  // Accented French synonyms score and expand cleanly (both accented and unaccented)
+  const synScore = S.scoreRow({ from: "x", subject: "Team meeting", preview: "" }, S.extractTerms("réunion"), "forms");
+  assert.strictEqual(synScore.hits[0].kind, "form");
+  assert.ok(synScore.score >= 70, "expected synonym score for réunion -> meeting, got " + synScore.score);
+  assert.ok(D.buildQuery("reunion").kql.includes("meeting"), "unaccented reunion should expand to meeting");
+  // Apostrophe exclusions in hasExcluded
+  assert.strictEqual(S.hasExcluded({ from: "O'Brien", subject: "Réunion aujourd'hui", preview: "" }, S.extractTerms("réunion -aujourd'hui")), true);
+  assert.strictEqual(S.hasExcluded({ from: "O'Brien", subject: "Budget", preview: "" }, S.extractTerms("budget -from:O'Brien")), true);
+  // French -é / -ée plurals
+  assert.ok(D.wordForms("comité").includes("comités"));
+  assert.ok(D.wordForms("année").includes("années"));
+  assert.ok(D.wordForms("résumé").includes("résumés"));
+  // French dates: Reçu le, à 14:05, 14 h 05, juill.
+  const now = new Date(2026, 11, 14, 15, 0).getTime();
+  assert.strictEqual(new Date(D.parseOutlookDate("Reçu le 14 déc. 2026 à 14:05", now, "fr-CA")).getHours(), 14);
+  assert.strictEqual(new Date(D.parseOutlookDate("14 h 05", now, "fr-CA")).getMinutes(), 5);
+  assert.strictEqual(new Date(D.parseOutlookDate("1er juill. 2026", now, "fr-CA")).getMonth(), 6);
+  // Words + Must OR keeps all Words optional in relaxed pass
+  const q = D.formToQuery({ words: "q3 q4", must: "budget OR forecast" });
+  assert.strictEqual(q, "q3 q4 +(budget OR forecast)");
+  const anyPass = D.buildPasses(q, { includeSynonyms: false, stemming: false, wordForms: false, typos: 0 }).find((p) => p.id === "any");
+  assert.ok(anyPass && anyPass.kql.includes("q3 OR q4"), anyPass && anyPass.kql);
 });
 
 console.log("\n" + passed + " passed, " + failed + " failed");

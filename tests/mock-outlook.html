@@ -10,7 +10,7 @@
 const subj=["Q3 budget forecast","Budgets for Q4","Invoice INV-2024-0457","Part ABCW65XYZ order","Lunch Friday?","Budget review","Team offsite","Finance update"];
 const prev=["Attached is the budget","Please review the budgets","Payment due on receipt","Order for part ABCW65XYZ, ref 45210","Free for lunch?","Notes from the budget review","Agenda inside","Monthly finance numbers"];
 const folders=["Inbox","Inbox","Archive","Deleted Items","Project Alpha","Finance Folder","Sent Items","Inbox"];
-const now=new Date(2026,11,12,10,0); const mail=[];
+const now=new Date(); const mail=[];
 for(let k=0;k<300;k++){const d=new Date(now.getTime()-k*3.6*864e5); mail.push({id:k,f:["Marie Tremblay","Bob Martin","Finance","ACME Billing"][k%4],s:subj[k%8]+' #'+k,p:prev[k%8],folder:folders[k%folders.length],d});}
 const fmt=d=>(d.getMonth()+1)+'/'+d.getDate()+'/'+d.getFullYear();
 let all=[],shown=0;

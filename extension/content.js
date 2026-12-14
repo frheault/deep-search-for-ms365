@@ -20,8 +20,8 @@
     "input[aria-label='Search']",
     "input[aria-label^='Search' i]",
     "input[placeholder^='Search' i]",
-    "input[aria-label^='Rechercher' i]",
-    "input[placeholder^='Rechercher' i]",
+    "input[aria-label^='Recherch' i]",
+    "input[placeholder^='Recherch' i]",
     "[role='search'] input",
     "input[type='search']"
   ];
@@ -80,9 +80,9 @@
     if (!input) return null;
     const sels = [
       "button[aria-label='Search']",
-      "button[aria-label='Rechercher']",
+      "button[aria-label^='Recherch' i]",
       "button[title='Search']",
-      "button[title='Rechercher']",
+      "button[title^='Recherch' i]",
       "[role='search'] button[type='submit']"
     ];
     // The search box's own button: look in the nearest enclosing containers first, so a "Search"
@@ -117,18 +117,29 @@
     // Prefer clicking Outlook's Search button once when already present, avoiding a double-submit
     // (Enter followed 500 ms later by a button click that cancels the in-flight request).
     let submitBtn = findSearchSubmit(input);
-    let moved = false;
+    let clickedButton = false, moved = false;
+    const didMove = () => {
+      const rowsNow = findRows().map(rowKey).join("|");
+      return (/\/search\b/i.test(location.pathname) && location.pathname + location.search !== pathBefore) ||
+        (!!rowsNow && rowsNow !== rowsBefore);
+    };
     if (submitBtn) {
       submitBtn.click();
+      clickedButton = true;
+      await sleep(700);
+      moved = didMove();
+      const anyBusy = !!document.querySelector('[role="progressbar"], [aria-busy="true"]');
+      if (!moved && !anyBusy && !inSearchMode()) {
+        input.focus();
+        pressEnter(input);
+      }
     } else {
       pressEnter(input);
       // Submit once: click the button only if Enter visibly did nothing.
       await sleep(500);
       // Focusing the search box often hides the message list behind suggestions, so "no rows" is not
       // proof the search ran. Only a search page, or a different non-empty list, counts.
-      const rowsNow = findRows().map(rowKey).join("|");
-      moved = (/\/search\b/i.test(location.pathname) && location.pathname + location.search !== pathBefore) ||
-        (!!rowsNow && rowsNow !== rowsBefore);
+      moved = didMove();
       submitBtn = moved ? null : findSearchSubmit(input);
       // A freshly opened Outlook tab (open in tab/window) shows the search button a moment after the
       // box is used, and the synthetic Enter rarely submits: wait for the button instead of giving up.
@@ -136,7 +147,7 @@
         await sleep(300);
         submitBtn = findSearchSubmit(input);
       }
-      if (submitBtn) submitBtn.click();
+      if (submitBtn) { submitBtn.click(); clickedButton = true; }
       else if (!moved) {
         // Last resort: submit the form around the box, and press Enter again.
         try { input.form && input.form.requestSubmit && input.form.requestSubmit(); } catch (e) { /* ignore */ }
@@ -144,7 +155,7 @@
         pressEnter(input);
       }
     }
-    dlog("submitted", { enterWorked: moved, clickedButton: !!submitBtn, buttonFound: !!submitBtn, path: location.pathname });
+    dlog("submitted", { enterWorked: moved && !clickedButton, clickedButton, buttonFound: !!submitBtn, path: location.pathname });
     return true;
   }
   // Deep search = open the report tab; this Outlook tab collects the results.
@@ -247,6 +258,7 @@
   function openPanel() {
     loadPanelWidth(); // picks up a changed option for the next time the window opens
     if (!panel) panel = buildPanel();
+    if (themeSetting === "system") panel.host.setAttribute("data-theme", outlookShade() || "system");
     if (dock && dock.setMin) dock.setMin(true); // the results panel must not cover the form
     const anchor = document.getElementById(MENU_ID) || document.getElementById(BTN_ID);
     const r = anchor ? anchor.getBoundingClientRect() : { left: 20, bottom: 60, right: 400 };
@@ -277,8 +289,39 @@
   }, true);
 
   // ---------- buttons ----------
+  function surfaceShade(el) {
+    for (let n = el; n && n !== document.documentElement; n = n.parentElement) {
+      const s = self.DSTheme && self.DSTheme.shade(getComputedStyle(n).backgroundColor);
+      if (s) return s;
+    }
+    return outlookShade() || "";
+  }
+  function syncButtonShade() {
+    const btn = document.getElementById(BTN_ID);
+    const group = btn && btn.parentElement;
+    if (group && group.isConnected) {
+      group.classList.toggle("m365ds-light", surfaceShade(group.parentElement) === "light");
+    }
+    if (themeSetting === "system") {
+      const sh = outlookShade();
+      if (sh) {
+        if (panel && panel.host) panel.host.setAttribute("data-theme", sh);
+        if (dock && dock.host) {
+          dock.host.setAttribute("data-theme", sh);
+          try { dock.frame && dock.frame.contentWindow && dock.frame.contentWindow.postMessage({ dsDock: true, type: "theme", shade: sh }, extOrigin()); } catch (e) { /* ignore */ }
+        }
+        const b = document.getElementById(BANNER_ID);
+        if (b) b.classList.toggle("m365ds-dark", sh === "dark");
+      }
+    }
+  }
+  let shadeTimer = null;
+  function scheduleShadeSync() {
+    if (shadeTimer) return;
+    shadeTimer = setTimeout(() => { shadeTimer = null; syncButtonShade(); }, 150);
+  }
   function injectButtons() {
-    if (document.getElementById(BTN_ID)) return;
+    if (document.getElementById(BTN_ID)) { syncButtonShade(); return; }
     const input = findSearchInput();
     if (!input) return;
     const host = input.closest("[role='search'], form, div") || input.parentElement;
@@ -307,12 +350,14 @@
     group.className = "m365ds-group";
     group.append(btn, menu);
     host.insertAdjacentElement("afterend", group);
+    syncButtonShade();
+    setTimeout(syncButtonShade, 1500);
   }
 
 
   // ---------- collecting results for the report ----------
-  const MONTHS = "jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|janv(ier)?|f\u00e9vr?(ier)?|mars|avr(il)?|mai|juin|juil(let)?|ao\u00fbt|sept(embre)?|octobre|nov(embre)?|d\u00e9c(embre)?";
-  const DATE_RE = new RegExp(String.raw`^(\d{1,2}[:h]\d{2}(\s?[AaPp]\.?[Mm]\.?)?|(mon|tue|wed|thu|fri|sat|sun|lun|mar|mer|jeu|ven|sam|dim)[a-z.]*(\s+\d{1,2}[:/.-]\d{1,2}([:/.-]\d{2,4})?)?(\s+\d{1,2}:\d{2}.*)?|yesterday|today|hier|aujourd.hui|\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?|\d{4}-\d{2}-\d{2}|(?:${MONTHS})\.?\s+\d{1,2}(,\s*\d{4})?|\d{1,2}\s+(?:${MONTHS})\.?(\s+\d{4})?)$`, "i");
+  const MONTHS = "jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|janv(ier)?|f\u00e9vr?(ier)?|mars|avr(il)?|mai|juin|juill?(et)?|ao\u00fbt|sept(embre)?|octobre|nov(embre)?|d\u00e9c(embre)?";
+  const DATE_RE = new RegExp(String.raw`^(\d{1,2}\s*[:h]\s*\d{2}(\s?[AaPp]\.?[Mm]\.?)?|(mon|tue|wed|thu|fri|sat|sun|lun|mar|mer|jeu|ven|sam|dim)[a-z.]*,?(\s+(?:\d{1,2}(?:er)?\s+(?:${MONTHS})\.?|(?:${MONTHS})\.?\s+\d{1,2}|\d{1,2}[:/.-]\d{1,2}([:/.-]\d{2,4})?))?(\s+\d{1,2}\s*[:h]\s*\d{2}.*)?|yesterday|today|hier|aujourd.hui|\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?|\d{4}-\d{2}-\d{2}|(?:${MONTHS})\.?\s+\d{1,2}(,\s*\d{4})?|\d{1,2}(?:er)?\s+(?:${MONTHS})\.?(\s+\d{4})?)$`, "i");
   function hashText(t) {
     let h = 5381;
     for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0;
@@ -349,7 +394,7 @@
   // jointes") or its paperclip icon (not class names such as .av-container, which change).
   // Not the preview text: an email that says
   // "see the attached file" or "voir la pièce jointe" in its text has no attachment for that.
-  const ATTACH_LABEL = /\b(has|with|contains?) attachments?\b|\b(comporte|contient|avec) (des |une )?pi[eè]ces? jointes?\b/i;
+  const ATTACH_LABEL = /\b(has|with|contains?) attachments?\b|\b(a|comporte|contient|avec) (des |une )?pi[eè]ces? jointes?\b/i;
   function hasAttachment(r, aria) {
     if (ATTACH_LABEL.test(aria)) return true;
     return !!r.querySelector('[data-icon-name*="Attach" i], [aria-label*="attachment" i]:not([role=option]), [aria-label*="pièce jointe" i], [aria-label*="pièces jointes" i]');
@@ -398,7 +443,7 @@
     if (plain && ok(plain.getAttribute("aria-label"))) return ok(plain.getAttribute("aria-label"));
     const btn = document.querySelector('#O365_MainLink_Me, button[aria-label*="ccount manager" i], button[aria-label*="estionnaire de compte" i], [data-automation-id="meControl"] button');
     const label = btn ? (btn.getAttribute("aria-label") || btn.getAttribute("title") || "") : "";
-    const m = label.match(/(?:account manager for|gestionnaire de compte (?:de|pour)|compte de|for|pour)\s+(.+)$/i);
+    const m = label.match(/(?:account manager for\s+|gestionnaire de compte (?:de\s+|pour\s+|d['’])|compte (?:de\s+|d['’])|(?:for|pour)\s+)(.+)$/i);
     return m ? ok(m[1]) : "";
   }
   // Outlook's own theme ("dark" / "light"), read from the colour of its page, so our panels match
@@ -438,7 +483,11 @@
     return /fermer\s*l.?\s*recherche|close search|outils de recherche|search tools/i.test(text);
   }
   function isLoadingBusy() {
-    const el = document.querySelector('[role="progressbar"], [aria-busy="true"]');
+    const first = findRows()[0];
+    const scope = (first && (first.closest("[role='listbox'], [role='grid']") || scrollParent(first))) ||
+      document.querySelector("[role='listbox'], [role='grid']");
+    if (!scope) return false;
+    const el = scope.querySelector('[role="progressbar"], [aria-busy="true"]');
     return !!(el && el.offsetParent !== null && !el.closest("#" + HOST_ID) && !el.closest("#" + DOCK_ID));
   }
   function noResultsShown() {
@@ -701,7 +750,7 @@
     // Outlook needs 5-8 s after a search is sent before its list appears. An empty list with no
     // "no results" message is therefore "still loading", not "empty": give it time (the log showed
     // results arriving a second after we had given up at 5 s).
-    const sameWaitMs = requireChange ? 15000 : before.size === 0 ? 12000 : 2500;
+    const sameWaitMs = requireChange ? 15000 : before.size === 0 ? 12000 : 3500;
     let visibleMs = 0, lastTick = Date.now(), sawBusy = false;
     let lastSig = beforeSig, lastSame = true, stableSince = Date.now(), retried = false;
     // Outlook lazily renders more of the list it already shows (the Inbox on a fresh page): that is
@@ -731,7 +780,7 @@
       if (busy) sawBusy = true;
       if (!same && keys.length && stable > 800) return { ok: true, unchanged: false }; // new list settled
       if (noResultsShown() && visibleMs > 1200) return { ok: true, unchanged: false };       // nothing found
-      if (same && !requireChange && sawBusy && !busy && visibleMs > 1000 && stable > 600) {
+      if (same && !requireChange && sawBusy && !busy && visibleMs > 1500 && stable > 600) {
         return { ok: true, unchanged: true };
       }
       if (requireChange && !retried && same && visibleMs > 5000 && opts.retrySubmit) {
@@ -947,7 +996,7 @@
       if (pass.fallback && noResultsShown()) {
         if (!sinceMs && !deferredFallback) deferredFallback = { i, plain: pass.fallback, meta };
         const incOldest = sinceMs ? new Date(ymdLocal(sinceMs) + "T00:00:00").getTime() : null;
-        report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: 1, complete: true, earlyStop: !!sinceMs, oldest: incOldest, fallback: false } });
+        report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: 1, complete: !!sinceMs, earlyStop: !!sinceMs, oldest: incOldest, fallback: !sinceMs } });
         flushEmpty(i, meta);
         continue;
       }
@@ -1017,7 +1066,10 @@
           const rowsBefore = findRows().length, heightBefore = scroller.scrollHeight;
           scroller.scrollTop += Math.max(200, scroller.clientHeight * 0.85);
           const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
-          const waitEnd = Date.now() + scaled(atBottom ? 2000 : 350);
+          // Outlook pages results in chunks of 20-50: when a pass has < 15 total rows at the bottom,
+          // it already returned the full set — use a brief settle check instead of a 3.7s lazy-load nudge.
+          const shortEnd = atBottom && passKeys.size < 15;
+          const waitEnd = Date.now() + scaled(atBottom ? (shortEnd ? 400 : 2000) : 350);
           while (Date.now() < waitEnd && !document.hidden) {
             await sleep(scaled(150));
             grab();
@@ -1029,6 +1081,7 @@
           const nowBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
           idleAtBottom = found.size === nBefore && atBottom && nowBottom ? idleAtBottom + 1 : 0;
           if (idleAtBottom === 1) {
+            if (shortEnd && passKeys.size < 15) { idleAtBottom = 2; break; }
             // Before concluding this is the end, nudge the list: some lists only load more
             // when they see a fresh scroll.
             scroller.scrollTop -= 120;
@@ -1263,7 +1316,7 @@
       if (sig !== lastSig) { lastSig = sig; stableSince = now; }
       const stable = now - stableSince;
       if (noResultsShown() && now - t0 > 1500) break;
-      if (keys.length && ((sig !== beforeSig && stable > 900) || (now - t0 > 2500 && stable > 1200))) break;
+      if (keys.length && sig !== beforeSig && stable > 900) break;
       if (!retried && now - t0 > 7000 && !keys.length && !inSearchMode()) { retried = true; await runInOutlook(query); }
     }
     if (!el) el = await scrollFindRow(key, row, 25);
@@ -1344,5 +1397,10 @@
     requestAnimationFrame(() => { injectScheduled = false; injectButtons(); });
   });
   obs.observe(document.documentElement, { childList: true, subtree: true });
+  // Live theme switches in Outlook Settings update class/style attributes or <style> tags without recreating the header.
+  const themeObs = new MutationObserver(scheduleShadeSync);
+  themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
+  if (document.body) themeObs.observe(document.body, { attributes: true, attributeFilter: ["class", "style", "data-theme"] });
+  if (document.head) themeObs.observe(document.head, { childList: true });
   injectButtons();
 })();

@@ -142,7 +142,7 @@
     else if (/s$/.test(lw) && !/(ss|is|us)$/.test(lw)) out.add(lw.slice(0, -1)); // reports -> report
 
     // singular -> plural
-    if (!/s$|x$/.test(lw) && !IRREGULAR_REV[lw] && !/(ed|ing|ly|ée|é)$/.test(lw)) {
+    if (!/s$|x$/.test(lw) && !IRREGULAR_REV[lw] && !/(ed|ing|ly)$/.test(lw)) {
       if (/[^aeiou]y$/.test(lw)) out.add(lw.slice(0, -1) + "ies");
       else if (/(s|x|z|ch|sh)$/.test(lw)) out.add(lw + "es");
       else if (/eau$/.test(lw)) out.add(lw + "x");
@@ -175,11 +175,15 @@
 
   function parseSynonyms(text) {
     const map = new Map();
+    const put = (k, others) => map.set(k, Array.from(new Set([...(map.get(k) || []), ...others])));
     String(text || "").split(/\n+/).forEach((line) => {
       const group = line.split(",").map((w) => w.trim().toLowerCase()).filter(Boolean);
       group.forEach((w) => {
         const others = group.filter((o) => o !== w);
-        if (others.length) map.set(w, Array.from(new Set([...(map.get(w) || []), ...others])));
+        if (!others.length) return;
+        put(w, others);
+        const plain = deaccent(w);
+        if (plain !== w) put(plain, others);
       });
     });
     return map;
@@ -330,10 +334,12 @@
     s = s.replace(/\b(received|sent):(this|last|next)\s+(week|month|year)\b/gi,
       (_m, f, a, b) => f + ':"' + a + " " + b + '"');
     const toks = [];
-    const re = /\s*([()]|[+-]?\w+(?:>=|<=|>|<)[^\s()]+|[+-]?\w+:"[^"]*"|[+-]?\w+:[^\s()]+|[+-]?"[^"]*"|[^\s()]+)/gy;
+    const re = /\s*([+-](?=\()|[()]|[+-]?\w+(?:>=|<=|>|<)[^\s()]+|[+-]?\w+:"[^"]*"|[+-]?\w+:[^\s()]+|[+-]?"[^"]*"|[^\s()]+)/gy;
     let m;
     while ((m = re.exec(s))) {
       let t = m[1];
+      if (t === "-") { toks.push({ type: "NOT" }); continue; }
+      if (t === "+") { toks.push({ type: "MUST" }); continue; }
       if (t === "(" || t === ")") { toks.push({ type: t }); continue; }
       if (/^(AND|&&)$/.test(t)) { toks.push({ type: "AND" }); continue; }
       if (/^(OR|\|\|)$/.test(t)) { toks.push({ type: "OR" }); continue; }
@@ -421,6 +427,7 @@
       const t = peek();
       if (!t) return null;
       if (t.type === "NOT") { i++; const c = parseUnary(); return c ? { type: "not", child: c } : null; }
+      if (t.type === "MUST") { i++; const c = parseUnary(); if (c) c.must = true; return c; }
       if (t.type === "(") {
         i++;
         const e = parseOr();
@@ -452,7 +459,9 @@
     const w = word.toLowerCase();
     if (w.endsWith("*") || /@/.test(w)) return { all: [word], forms: [], stem: null, syn: [] }; // prefixes, email addresses
     const forms = s.wordForms ? wordForms(w) : [w];
-    const synonyms = s.includeSynonyms ? (syn.get(w) || forms.map((f) => syn.get(f)).find(Boolean) || []) : [];
+    const synonyms = s.includeSynonyms
+      ? (syn.get(w) || syn.get(deaccent(w)) || forms.map((f) => syn.get(f) || syn.get(deaccent(f))).find(Boolean) || [])
+      : [];
     const st = s.stemming ? stem(w) : null;
     const all = [word, ...forms.filter((f) => f !== w)];
     // Short numbers are often not matched on their own (4521 inside 45210): add a prefix form.
@@ -527,8 +536,8 @@
           return parts.length > 1 ? "(" + parts.join(" OR ") + ")" : parts[0] || null;
         }
         case "implicit": {
-          // Words next to each other. If any is marked +, the + ones are required
-          // and the rest are "nice to have" (they rank results higher).
+          // Words next to each other. Strict passes AND all words so common terms can't crowd out
+          // multi-word hits; the relaxed pass (relaxOn) keeps + terms strict and relaxes the rest to OR.
           const hasMust = n.items.some((x) => x.must);
           const start = explain.length;
           const musts = [], opts = [], nots = [];
@@ -537,7 +546,7 @@
             if (!c) return;
             const isFilter = x.type === "field" && !TEXT_FIELD_RE.test(x.field);
             if (x.type === "not") nots.push(c);
-            else if (isFilter || x.must || x.required || (!hasMust && !s.relaxOn)) musts.push(c);
+            else if (isFilter || x.must || x.required || !s.relaxOn) musts.push(c);
             else opts.push(c);
           });
           if (!hasMust && s.relaxOn && opts.length) {
@@ -546,10 +555,10 @@
             musts.push(opts.length > 1 ? "(" + opts.join(" OR ") + ")" : opts[0]);
             opts.length = 0;
           }
-          if (hasMust && opts.length) {
+          if (hasMust && s.relaxOn && opts.length) {
             explain.slice(start).forEach((e) => { if (e.kind === "word") e.kind = "optional"; });
-            // Every result has the + words; adding the optional words to the query
-            // lets Outlook's "Top results" favour messages that also contain them.
+            // Every result has the + words; adding the optional words lets Outlook's ranking
+            // favour messages that also contain them while still returning + matches alone.
             musts.push("(" + opts.join(" OR ") + " OR " + musts[0] + ")");
           }
           const all = [...musts, ...nots];
@@ -588,7 +597,8 @@
       else if (n.type === "phrase") words.push('"' + n.value + '"');
       else if (n.type === "field" && /^(subject|body|from|to|cc)$/.test(n.field)) words.push(n.quoted ? '"' + n.value + '"' : n.value);
     })(parse(raw).tree, false);
-    return words.join(" ").trim();
+    const seen = new Set();
+    return words.filter((w) => { const k = w.toLowerCase(); return seen.has(k) ? false : seen.add(k); }).join(" ").trim();
   }
 
   function explainText(explain) {
@@ -700,13 +710,17 @@
       { id: "exact", label: "Exact words", o: { wordForms: false, stemming: false, includeSynonyms: false } },
       { id: "forms", label: "Word forms, roots and synonyms", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming }, when: s.wordForms || s.includeSynonyms || s.stemming },
       { id: "typos", label: "Likely typos", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming, typosOn: true }, when: s.typos > 0 },
-      { id: "any", label: "Any of your words", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming, typosOn: s.typos > 0, relaxOn: true }, when: s.relax }
+      { id: "any", label: "Any of your words", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming, typosOn: s.typos > 0, relaxOn: true }, when: s.relax || /(?:^|\s)\+\S/.test(raw) }
     ];
     const passes = [];
     steps.forEach((st) => {
       if (st.when === false) return;
       const q = buildQuery(raw, Object.assign({}, s, st.o));
-      if (st.id === "any" && q.explain.filter((e) => e.kind === "optional").length < 2) return; // one word only
+      if (st.id === "any") {
+        const nOpt = q.explain.filter((e) => e.kind === "optional").length;
+        const nMust = q.explain.filter((e) => e.kind === "must").length;
+        if (nOpt === 0 || (nOpt === 1 && !nMust) || (!s.relax && !nMust)) return; // nothing to relax
+      }
       const dup = passes.find((p) => p.kql === q.kql);
       if (dup) {
         // Nothing was quoted, so the "quoted" pass is really the exact one: say so.
@@ -807,6 +821,38 @@
   function splitList(v) {
     return String(v || "").split(/[,;]+/).map((w) => w.trim()).filter(Boolean);
   }
+  // Quote-aware split on commas, semicolons, or AND (never splits inside "quoted phrases").
+  function splitClauses(v) {
+    const s = cleanInput(v), out = [];
+    let cur = "", inQ = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === '"') { inQ = !inQ; cur += ch; continue; }
+      if (!inQ && (ch === "," || ch === ";")) { if (cur.trim()) out.push(cur.trim()); cur = ""; continue; }
+      if (!inQ && /\s/.test(ch)) {
+        const m = s.slice(i).match(/^\s+AND\s+/);
+        if (m) { if (cur.trim()) out.push(cur.trim()); cur = ""; i += m[0].length - 1; continue; }
+      }
+      cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+  function splitOr(v) {
+    const s = String(v || ""), out = [];
+    let cur = "", inQ = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === '"') { inQ = !inQ; cur += ch; continue; }
+      if (!inQ && /\s/.test(ch)) {
+        const m = s.slice(i).match(/^\s+OR\s+/);
+        if (m) { if (cur.trim()) out.push(cur.trim()); cur = ""; i += m[0].length - 1; continue; }
+      }
+      cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
   // o.flags === false leaves Has attachment / Unread / Flagged / Important out of the query: the results
   // page applies them instead (the default), so they can be removed again without searching twice.
   function formToQuery(f, o) {
@@ -821,13 +867,28 @@
       if (parts.length && parts[parts.length - 1].startsWith("(")) parts.push("AND");
       parts.push(tok);
     };
-    // Must have: commas/semicolons/AND mean all; OR means either.
-    cleanInput(f.must).split(/[,;]+|\s+AND\s+/).map((x) => x.trim()).filter(Boolean).forEach((clause) => {
-      if (/\s+OR\s+/.test(clause)) {
-        const alts = clause.split(/\s+OR\s+/).map((a) => splitWords(a).map((w) => stripLead(w, "+")).filter(Boolean).map((w) => pre + w)).filter((a) => a.length)
+    // Words: tries AND first, then relaxes to OR; explicit OR is preserved.
+    splitClauses(f.words).forEach((clause) => {
+      const orAlts = splitOr(clause);
+      if (orAlts.length > 1) {
+        const alts = orAlts.map((a) => splitWords(a).map((w) => stripLead(w, "+")).filter(Boolean).map((w) => pre + w)).filter((a) => a.length)
           .map((a) => a.length > 1 ? "(" + a.join(" AND ") + ")" : a[0]);
         if (alts.length > 1) pushGroup("(" + alts.join(" OR ") + ")");
-        else if (alts.length === 1) pushRequired("+" + alts[0]);
+        else if (alts.length === 1) pushRequired(alts[0]);
+      } else {
+        splitWords(clause).map((w) => stripLead(w, "+")).filter((w) => w && !/^(AND|OR)$/.test(w)).forEach((w) => pushRequired(pre + w));
+      }
+    });
+    // Must have: strict required words (never relaxed to OR); commas/semicolons/AND mean all; OR means either.
+    splitClauses(f.must).forEach((clause) => {
+      const orAlts = splitOr(clause);
+      if (orAlts.length > 1) {
+        const alts = orAlts.map((a) => splitWords(a).map((w) => stripLead(w, "+")).filter(Boolean).map((w) => pre + w)).filter((a) => a.length)
+          .map((a) => a.length > 1 ? "(" + a.join(" AND ") + ")" : a[0]);
+        if (alts.length > 1) {
+          if (parts.length && !parts[parts.length - 1].startsWith("+") && !parts[parts.length - 1].startsWith("(")) parts.push("+(" + alts.join(" OR ") + ")");
+          else pushGroup("(" + alts.join(" OR ") + ")");
+        } else if (alts.length === 1) pushRequired("+" + alts[0]);
       } else {
         splitWords(clause).map((w) => stripLead(w, "+")).filter((w) => w && !/^(AND|OR)$/.test(w)).forEach((w) => pushRequired("+" + pre + w));
       }
@@ -837,13 +898,15 @@
     if (phraseRaw) {
       const stripQ = (s) => s.replace(/"/g, "").trim();
       const fmtPhrase = (s) => pre + '"' + stripQ(s) + '"';
-      // Split on commas, semicolons, or AND (outside or between quotes).
-      const clauses = phraseRaw.split(/[,;]+|\s+AND\s+/).map((x) => x.trim()).filter(Boolean);
-      clauses.forEach((clause) => {
-        if (/\s+OR\s+/.test(clause)) {
-          const alts = clause.split(/\s+OR\s+/).map(stripQ).filter(Boolean).map(fmtPhrase);
-          if (alts.length > 1) pushGroup("(" + alts.join(" OR ") + ")");
-          else if (alts.length === 1) pushRequired("+" + alts[0]);
+      // Split on commas, semicolons, or AND (outside quotes).
+      splitClauses(phraseRaw).forEach((clause) => {
+        const orAlts = splitOr(clause);
+        if (orAlts.length > 1) {
+          const alts = orAlts.map(stripQ).filter(Boolean).map(fmtPhrase);
+          if (alts.length > 1) {
+            if (parts.length && !parts[parts.length - 1].startsWith("+") && !parts[parts.length - 1].startsWith("(")) parts.push("+(" + alts.join(" OR ") + ")");
+            else pushGroup("(" + alts.join(" OR ") + ")");
+          } else if (alts.length === 1) pushRequired("+" + alts[0]);
         } else {
           const quoted = [];
           const rem = clause.replace(/"([^"]+)"/g, (_m, p) => { if (p.trim()) quoted.push(p.trim()); return ","; });
@@ -858,7 +921,8 @@
     // People fields: "a, b" or "a OR b" = either; "a AND b" or "a + b" = both; "-c" = not c.
     // Unquoted multi-word input like "alex example" becomes (from:*alex* AND from:*example*);
     // quoted "Marie Tremblay" stays an exact phrase from:"Marie Tremblay".
-    const person = (field, rawName) => {
+    // Passing an array of fields (e.g. ["to", "cc", "bcc"]) matches any of those headers.
+    const personOne = (field, rawName) => {
       const trimmed = String(rawName || "").trim();
       if (!trimmed) return "";
       if (/^".*"$/.test(trimmed)) {
@@ -874,26 +938,34 @@
       }
       return field + ":" + unquoted;
     };
-    const people = (field, v) => {
+    const person = (fields, rawName) => {
+      const list = Array.isArray(fields) ? fields : [fields];
+      const exprs = list.map((fl) => personOne(fl, rawName)).filter(Boolean);
+      return exprs.length > 1 ? "(" + exprs.join(" OR ") + ")" : (exprs[0] || "");
+    };
+    const people = (fields, v) => {
       const text = String(v || "").trim();
       if (!text) return;
+      const list = Array.isArray(fields) ? fields : [fields];
       const nots = [];
       const kept = text.replace(/(^|[,;]|\s)-\s*("[^"]+"|[^,;+&\s][^,;+&]*?)(?=\s*(?:[,;+&]|\s(?:AND|OR)\s|$))/g,
         (_m, lead, name) => { nots.push(name.trim()); return lead; });
       const alts = kept.split(/\s*[,;]\s*|\s+OR\s+/).map((x) => x.trim()).filter(Boolean).map((alt) => {
         const names = alt.split(/\s*[+&]\s*|\s+AND\s+/).map((x) => x.trim()).filter(Boolean);
-        const terms = names.map((n) => person(field, n)).filter(Boolean);
+        const terms = names.map((n) => person(list, n)).filter(Boolean);
         return terms.length > 1 ? "(" + terms.join(" AND ") + ")" : terms[0];
       }).filter(Boolean);
       if (alts.length === 1) parts.push((parts.length && alts[0][0] === "(" ? "AND " : "") + alts[0]);
       else if (alts.length > 1) parts.push((parts.length ? "AND " : "") + "(" + alts.join(" OR ") + ")");
       nots.forEach((n) => {
-        const p = person(field, n);
-        if (p) parts.push("-" + p);
+        list.forEach((fl) => {
+          const p = personOne(fl, n);
+          if (p) parts.push(p.startsWith("(") ? "NOT " + p : "-" + p);
+        });
       });
     };
     people("from", f.from);
-    people("to", f.to);
+    people(["to", "cc", "bcc"], f.to);
     people("cc", f.cc);
     splitList(f.category).forEach((c, i, all) => {
       const t = "category:" + (/\s/.test(c) ? '"' + c + '"' : c);
@@ -996,7 +1068,7 @@
   // "Dec 3", "December 3, 2025", "3 déc.", "3 décembre 2025", "Hier"... Returns a timestamp or null.
   const MONTHS_RE = [
     "jan(uary|vier|v)?", "feb(ruary)?|f[eé]v(rier|r)?", "mar(ch|s)?", "apr(il)?|avr(il)?", "may|mai",
-    "june?|juin", "july?|juil(let)?", "aug(ust)?|ao[uû]t?", "sep(t(ember|embre)?)?", "oct(ober|obre)?",
+    "june?|juin", "july?|juill?(et)?", "aug(ust)?|ao[uû]t?", "sep(t(ember|embre)?)?", "oct(ober|obre)?",
     "nov(ember|embre)?", "dec(ember)?|d[eé]c(embre)?"
   ];
   const DAYS_RE = ["sun(day)?|dim(anche)?", "mon(day)?|lun(di)?", "tue(s(day)?)?|mar(di)?", "wed(nesday)?|mer(credi)?",
@@ -1007,18 +1079,18 @@
     return -1;
   }
   function parseOutlookDate(text, nowMs, locale) {
-    let t = String(text || "").trim().replace(/\s+/g, " ").replace(/^(received|sent|reçu|envoyé)\s*:?\s*/i, "");
+    let t = String(text || "").trim().replace(/\s+/g, " ").replace(/^(?:received|sent|re[cç]ue?|envoy[ée]e?)(?:\s+le)?\s*:?\s*/i, "");
     if (!t || t.length > 60) return null;
     const now = new Date(nowMs || Date.now());
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const usOrder = /^en-us/i.test(locale || (typeof navigator !== "undefined" ? navigator.language : "en-US"));
     let hours = 0, mins = 0, hasTime = false;
-    // time part
-    t = t.replace(/\b(\d{1,2})[:h](\d{2})(?::\d{2})?\s*([ap])?\.?\s*m?\.?(?=$|\s)/i, (_m, h, mi, ap) => {
+    // time part (including fr-CA "14 h 05" and "14 déc. 2026 à 14:05")
+    t = t.replace(/(?:\s+[àa]\s+)?\b(\d{1,2})\s*[:h]\s*(\d{2})(?::\d{2})?\s*([ap])?\.?\s*m?\.?(?=$|\s)/i, (_m, h, mi, ap) => {
       hours = Number(h) % (ap ? 12 : 24); mins = Number(mi); hasTime = true;
       if (ap && /p/i.test(ap)) hours += 12;
       return "";
-    }).trim().replace(/[,\s]+$/, "");
+    }).trim().replace(/[,\s]+$/, "").replace(/\s+[àa]$/i, "").trim();
     const at = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), hours, mins).getTime();
     if (!t) return hasTime ? at(today) : null;
     if (/^(today|aujourd.hui)$/i.test(t)) return at(today);
@@ -1065,7 +1137,7 @@
   ];
   const INBOX_FOLDER_RE = /^(inbox|bo[îi]te de r[ée]ception)$/i;
   const DELETED_ARCHIVED_RE = /^(deleted items|deleted|trash|corbeille|[ée]l[ée]ments supprim[ée]s|archive|archives|archived)$/i;
-  const SYSTEM_FOLDER_RE = /^(sent items|sent|[ée]l[ée]ments envoy[ée]s|drafts|brouillons|junk email|junk|spam|courrier ind[ée]sirable|outbox|bo[îi]te d['’]envoi|conversation history|historique des conversations|clutter|rss feeds|flux rss|notes|sync issues|probl[èe]mes de synchronisation|scheduled|snoozed)$/i;
+  const SYSTEM_FOLDER_RE = /^(sent items|sent|[ée]l[ée]ments envoy[ée]s|drafts|brouillons|junk email|junk|spam|courriers? ind[ée]sirables?|ind[ée]sirables|outbox|bo[îi]te d['’]envoi|conversation history|historique des conversations|clutter|rss feeds|flux rss|notes|sync issues|probl[èe]mes de synchronisation|scheduled|planifi[ée]s?|snoozed|en attente|report[ée]s?)$/i;
 
   function classifyFolder(name) {
     const f = String(name || "").trim();
@@ -1101,7 +1173,7 @@
   // Outlook's rows put extra short lines in front of the sender: avatar initials ("ES"), tags
   // ("Externe", "Non lu", "Réduit"). Taking the first two lines by position then gives the wrong
   // From and Subject, so drop them. `lines` are the row's text lines with the date already removed.
-  const ROW_TAG = /^(externe|external|expéditeur externe|external sender|non lu|unread|réduit|collapsed|développé|expanded)$/i;
+  const ROW_TAG = /^(externe|external|expéditeur externe|external sender|non lu|unread|réduit|collapsed|développé|expanded|brouillon|draft|[ée]pingl[ée]|pinned)$/i;
   // avatar: the initials Outlook drew in the sender's avatar, when the row shows them (optional).
   function cleanRowLines(lines, avatar) {
     const out = [];
@@ -1135,7 +1207,7 @@
   // When Outlook finds nothing it may silently search a "corrected" query and say so in the list pane:
   // "Showing results for learn to track. We didn't find any results for learn2trakc." (also in French).
   // Those rows are not matches for what was typed. Returns the correction, or "" when there is none.
-  const CORRECTED_RE = /(?:Affichage des r[ée]sultats pour|Showing results for)\s+([^\n]{1,120}?)\s*[.\n]\s*(?:Nous n.avons trouv[ée] aucun r[ée]sultat pour|We didn.t find any results for)/i;
+  const CORRECTED_RE = /(?:Affichage des r[ée]sultats pour|Showing results for)\s+([^\n]{1,120}?)\s*[.\n]\s*(?:Nous n.avons trouv[ée] aucun r[ée]sultat pour|Aucun r[ée]sultat trouv[ée] pour|We didn.t find any results for)/i;
   function outlookCorrection(text) {
     const m = CORRECTED_RE.exec(String(text || ""));
     return m ? m[1].trim() : "";
