@@ -698,8 +698,7 @@
     const steps = [
       { id: "quoted", label: "Exact words (quoted)", o: { quoteWords: true, wordForms: false, stemming: false, includeSynonyms: false } },
       { id: "exact", label: "Exact words", o: { wordForms: false, stemming: false, includeSynonyms: false } },
-      { id: "forms", label: "Plural, singular and synonyms", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: false }, when: s.wordForms || s.includeSynonyms },
-      { id: "root", label: "Same root (meet, meeting\u2026)", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: true }, when: s.stemming },
+      { id: "forms", label: "Word forms, roots and synonyms", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming }, when: s.wordForms || s.includeSynonyms || s.stemming },
       { id: "typos", label: "Likely typos", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming, typosOn: true }, when: s.typos > 0 },
       { id: "any", label: "Any of your words", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming, typosOn: s.typos > 0, relaxOn: true }, when: s.relax }
     ];
@@ -790,8 +789,20 @@
   // f: { must, any, exclude, phrase, from, to, where: "all"|"subject"|"body",
   //      date: ""|"today"|"yesterday"|"this week"|"last week"|"this month"|"last month"|"this year"|"custom",
   //      after, before, attachments: bool, unread: bool, flagged: bool }
+  // Quote-aware word splitter: keeps "quoted phrases" together as one token.
   function splitWords(v) {
-    return String(v || "").split(/[,\s]+/).map((w) => w.trim()).filter(Boolean);
+    const out = [];
+    const s = cleanInput(v);
+    const re = /"[^"]+"|[^\s,]+/g;
+    let m;
+    while ((m = re.exec(s))) {
+      const tok = m[0].trim();
+      if (tok && tok !== '""') out.push(tok);
+    }
+    return out;
+  }
+  function stripLead(tok, ch) {
+    return tok.startsWith('"') ? tok : tok.replace(new RegExp("^\\" + ch + "+"), "");
   }
   function splitList(v) {
     return String(v || "").split(/[,;]+/).map((w) => w.trim()).filter(Boolean);
@@ -811,18 +822,18 @@
       parts.push(tok);
     };
     // Must have: commas/semicolons/AND mean all; OR means either.
-    String(f.must || "").split(/[,;]+|\s+AND\s+/).map((x) => x.trim()).filter(Boolean).forEach((clause) => {
+    cleanInput(f.must).split(/[,;]+|\s+AND\s+/).map((x) => x.trim()).filter(Boolean).forEach((clause) => {
       if (/\s+OR\s+/.test(clause)) {
-        const alts = clause.split(/\s+OR\s+/).map((a) => splitWords(a).map((w) => pre + w)).filter((a) => a.length)
+        const alts = clause.split(/\s+OR\s+/).map((a) => splitWords(a).map((w) => stripLead(w, "+")).filter(Boolean).map((w) => pre + w)).filter((a) => a.length)
           .map((a) => a.length > 1 ? "(" + a.join(" AND ") + ")" : a[0]);
         if (alts.length > 1) pushGroup("(" + alts.join(" OR ") + ")");
         else if (alts.length === 1) pushRequired("+" + alts[0]);
       } else {
-        splitWords(clause).filter((w) => !/^(AND|OR)$/.test(w)).forEach((w) => pushRequired("+" + pre + w));
+        splitWords(clause).map((w) => stripLead(w, "+")).filter((w) => w && !/^(AND|OR)$/.test(w)).forEach((w) => pushRequired("+" + pre + w));
       }
     });
     // Exact phrase: commas/semicolons/AND mean all phrases; OR means either phrase.
-    const phraseRaw = String(f.phrase || "").trim();
+    const phraseRaw = cleanInput(f.phrase).trim();
     if (phraseRaw) {
       const stripQ = (s) => s.replace(/"/g, "").trim();
       const fmtPhrase = (s) => pre + '"' + stripQ(s) + '"';
@@ -841,7 +852,7 @@
         }
       });
     }
-    const any = splitWords(f.any).map((w) => pre + w);
+    const any = splitWords(f.any).map((w) => stripLead(w, "+")).filter((w) => w && !/^(AND|OR)$/.test(w)).map((w) => pre + w);
     if (any.length === 1) parts.push((parts.length ? "AND " : "") + any[0]);
     else if (any.length > 1) parts.push((parts.length ? "AND " : "") + "(" + any.join(" OR ") + ")");
     // People fields: "a, b" or "a OR b" = either; "a AND b" or "a + b" = both; "-c" = not c.
@@ -904,7 +915,7 @@
       if (f.flagged) parts.push("isflagged:yes");
       if (f.important) parts.push("importance:high");
     }
-    splitWords(f.exclude).forEach((w) => parts.push("-" + w));
+    splitWords(f.exclude).map((w) => stripLead(w, "-")).filter(Boolean).forEach((w) => parts.push("-" + w));
     return parts.join(" ").trim();
   }
 

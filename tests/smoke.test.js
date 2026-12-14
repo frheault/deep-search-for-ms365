@@ -37,11 +37,12 @@ async function test(name, fn) {
   });
 
   // Minimal chrome.* stub so popup.html / options.html / report.html initialize cleanly over file://.
-  const chromeStub = () => {
+  const manifestVersion = JSON.parse(fs.readFileSync(path.join(extDir, "manifest.json"), "utf8")).version;
+  const chromeStub = (ver) => {
     const noop = () => {};
     const asyncEmpty = () => Promise.resolve({});
     window.chrome = {
-      runtime: { id: "smoke-test", getManifest: () => ({ version: "3.9.0" }), sendMessage: () => Promise.resolve({}), onMessage: { addListener: noop } },
+      runtime: { id: "smoke-test", getManifest: () => ({ version: ver }), sendMessage: () => Promise.resolve({}), onMessage: { addListener: noop } },
       storage: {
         sync: { get: (_k, cb) => { if (cb) cb({}); return asyncEmpty(); }, set: (_v, cb) => { if (cb) cb(); return Promise.resolve(); } },
         local: { get: (_k, cb) => { if (cb) cb({}); return asyncEmpty(); }, set: (_v, cb) => { if (cb) cb(); return Promise.resolve(); } },
@@ -62,7 +63,7 @@ async function test(name, fn) {
       const p = await ctx.newPage();
       const errs = [];
       p.on("pageerror", (e) => errs.push(e.message));
-      await p.addInitScript(chromeStub);
+      await p.addInitScript(chromeStub, manifestVersion);
       await p.goto("file://" + path.join(extDir, file));
       await p.waitForSelector(selector, { state: "attached", timeout: 5000 });
       if (file === "popup.html") {

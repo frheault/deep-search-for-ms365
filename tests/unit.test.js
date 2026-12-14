@@ -73,11 +73,11 @@ test("cc, category, attachment name, importance", () => {
 
 console.log("passes");
 test("passes go strict to loose and skip duplicates", () => {
-  assert.deepStrictEqual(D.buildPasses("budget q3").map((p) => p.id), ["quoted", "exact", "forms", "root", "typos", "any"]);
+  assert.deepStrictEqual(D.buildPasses("budget q3").map((p) => p.id), ["quoted", "exact", "forms", "typos", "any"]);
   assert.strictEqual(D.buildPasses("budget q3")[0].kql, '"budget" AND "q3"');
   assert.strictEqual(D.buildPasses("budget q3")[1].kql, "budget AND q3");
   assert.deepStrictEqual(D.buildPasses("budget q3", {}, { fuzzy: false }).map((p) => p.id), ["quoted", "exact"]);
-  assert.deepStrictEqual(D.buildPasses("invoice").map((p) => p.id), ["quoted", "exact", "forms", "root", "typos"]);
+  assert.deepStrictEqual(D.buildPasses("invoice").map((p) => p.id), ["quoted", "exact", "forms", "typos"]);
   assert.deepStrictEqual(
     D.buildPasses('+"bradipho"').map((p) => [p.id, p.kql]),
     [["quoted", '"bradipho"'], ["unquoted", "bradipho"]]
@@ -226,7 +226,7 @@ test("score ranks exact over stem, subject over preview, and more occurrences hi
   assert.ok(sc({ subject: "budget" }) > sc({ preview: "the budget" }));
   assert.ok(sc({ preview: "the budget and the budget again" }) > sc({ preview: "the budget" }));
   assert.ok(sc({ subject: "budget", preview: "budget" }) > sc({ subject: "budget" }));
-  assert.ok(sc({ subject: "hello" }, "exact") > sc({ subject: "hello" }, "root"), "body-only credit follows the pass");
+  assert.ok(sc({ subject: "hello" }, "exact") > sc({ subject: "hello" }, "typos"), "body-only credit follows the pass");
 });
 test("did-you-mean spelling scores near exact", () => {
   const info = S.extractTerms("bugdet", {}, [{ word: "bugdet", fix: "budget" }]);
@@ -353,6 +353,44 @@ test("formToQuery supports AND/OR and commas in Must have and Exact phrase", () 
   assert.strictEqual(D.formToQuery({ phrase: "connectome OR tractography" }), '("connectome" OR "tractography")');
   assert.strictEqual(D.formToQuery({ phrase: "connectome OR tractography", from: "sami, guillaume" }), '("connectome" OR "tractography") AND (from:sami OR from:guillaume)');
   assert.strictEqual(D.formToQuery({ phrase: "annual review" }), '+"annual review"');
+});
+test("formToQuery preserves quoted phrases and strips redundant +/- in Must, Any, Exclude", () => {
+  assert.strictEqual(D.formToQuery({ must: '"annual review"' }), '+"annual review"');
+  assert.strictEqual(D.formToQuery({ must: "+budget", where: "subject" }), "+subject:budget");
+  assert.strictEqual(D.formToQuery({ any: '"q3 budget" "q4 budget"' }), '("q3 budget" OR "q4 budget")');
+  assert.strictEqual(D.formToQuery({ exclude: '"out of office" -draft' }), '-"out of office" -draft');
+});
+test("hasExcluded is field-aware, uses word-prefix matching, and ignores scoped negations", () => {
+  const info = S.extractTerms("+recobundle AND (to:francois OR to:maxime) -elef");
+  assert.strictEqual(S.hasExcluded({ subject: "Recobundle", from: "Maxime", preview: "Eleftherios wrote..." }, info), true);
+  assert.strictEqual(S.hasExcluded({ subject: "Recobundle", from: "Maxime", preview: "Updated results" }, info), false);
+  // Word-prefix only: -art must not match "Martin", "Quarterly", or "Department"
+  const infoSub = S.extractTerms("budget -art");
+  assert.strictEqual(S.hasExcluded({ subject: "Quarterly budget", from: "Martin", preview: "Department part 1" }, infoSub), false);
+  assert.strictEqual(S.hasExcluded({ subject: "Art budget", from: "Martin", preview: "Article review" }, infoSub), true);
+  // Field-scoped exclusions: -from: only checks From; -subject: only checks Subject; -to: is not hard-filtered
+  const infoFrom = S.extractTerms("budget -from:alex");
+  assert.strictEqual(S.hasExcluded({ subject: "Budget for Alex", from: "Marie", preview: "Hi Alex" }, infoFrom), false);
+  assert.strictEqual(S.hasExcluded({ subject: "Budget", from: "Alex Smith", preview: "See attached" }, infoFrom), true);
+  const infoSubj = S.extractTerms("budget -subject:draft");
+  assert.strictEqual(S.hasExcluded({ subject: "Final Budget", from: "Marie", preview: "Replaces earlier draft" }, infoSubj), false);
+  assert.strictEqual(S.hasExcluded({ subject: "Draft Budget", from: "Marie", preview: "Final" }, infoSubj), true);
+  const infoTo = S.extractTerms("budget -to:alex");
+  assert.strictEqual(S.hasExcluded({ subject: "Budget", from: "Alex Smith", preview: "From Alex" }, infoTo), false);
+  // Phrase exclusion
+  const infoPh = S.extractTerms('budget -"out of office"');
+  assert.strictEqual(S.hasExcluded({ subject: "Out of Office: Budget", from: "Marie", preview: "" }, infoPh), true);
+  assert.strictEqual(S.hasExcluded({ subject: "Office budget", from: "Marie", preview: "Out soon" }, infoPh), false);
+  // Scoped OR / compound NOT must not hard-exclude globally
+  const infoOr = S.extractTerms("(budget -draft) OR forecast");
+  assert.strictEqual(S.hasExcluded({ subject: "Forecast draft", from: "Marie", preview: "" }, infoOr), false);
+  const infoCompound = S.extractTerms("budget NOT (draft internal)");
+  assert.strictEqual(S.hasExcluded({ subject: "Budget draft", from: "Marie", preview: "" }, infoCompound), false);
+});
+test("part-of-word highlight uses k-part class", () => {
+  const info = S.extractTerms("+recobundle");
+  const html = S.highlight("BoctiAging_recobundle_output", info);
+  assert.ok(html.includes('<mark class="k-part"'), html);
 });
 
 console.log("\n" + passed + " passed, " + failed + " failed");

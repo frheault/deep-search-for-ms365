@@ -28,7 +28,7 @@
     </div>
     <ol class="steps" id="steps"></ol>
     <div class="hidden-notice" id="hiddenNotice" hidden>
-      <span><b>Paused:</b> Chrome pauses Outlook when its tab is hidden or covered by another window.</span>
+      <span><b>Paused:</b> Your browser pauses Outlook when its tab is hidden or covered by another window.</span>
       <button type="button" class="ds-btn primary" id="focusOutlookBtn">Show Outlook to continue</button>
     </div>
     <p class="message" id="tip"></p>
@@ -80,12 +80,13 @@
       <input type="search" id="filter" placeholder="Filter results" aria-label="Filter results (typos allowed)">
       <kbd title="Press / to filter">/</kbd>
     </label>
+    <button type="button" class="ds-btn" id="filtersToggle" aria-expanded="true" aria-controls="filtersPanel" hidden title="Show or hide word-scoring chips and email flag filters."></button>
     <button type="button" class="ds-btn" id="refresh" title="Search Outlook again from scratch, the whole mailbox, ignoring what was remembered."></button>
     <button type="button" class="ds-btn" id="save" aria-pressed="false" title="Pin this search to the top of Recent searches so it is easy to run again."></button>
     <button type="button" class="ds-btn" id="csv" title="Download every result as a CSV file for a spreadsheet (score, date, sender, subject, preview, matches)."></button>
   </div>
   <div class="messagebar" id="dym" hidden></div>
-  <div class="filters">
+  <div class="filters" id="filtersPanel">
   <div class="termbar" id="termbar" hidden>
     <span class="termbar-label has-tip" tabindex="0" aria-describedby="scoreUsingTip">Score using<span class="tip-q" aria-hidden="true">?</span><span class="tip-pop" id="scoreUsingTip" role="tooltip">Click a word chip to leave it out of the score without searching again. Emails matching only turned-off words turn grey.</span></span>
     <span id="termChips" class="term-chips"></span>
@@ -106,6 +107,7 @@
     <span title="The corrected spelling suggested in the Did you mean note."><mark class="k-fix">did you mean</mark></span>
     <span title="Another form of your word (budgets, weighted, invoicing) or a synonym from Settings."><mark class="k-form">other form or synonym</mark></span>
     <span title="A longer word that starts with the same root (segment for segmentation). Counts less."><mark class="k-stem">same root</mark></span>
+    <span title="Your word inside a longer word or filename (recobundle inside BoctiAging_recobundle_output)."><mark class="k-part">part of word</mark></span>
     <span title="A word one or two letters away from yours (bugdet for budget). Counts least."><mark class="k-fuzzy">typo</mark></span>
     <span title="Found by Outlook in one of the email's attachments, not in its text. Counts less than a word you can see."><span class="hit attach legend-chip" id="legendAttach"></span></span>
     <span class="legend-hint">Select a row to open it in Outlook</span>

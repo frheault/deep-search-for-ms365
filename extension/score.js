@@ -23,14 +23,18 @@
     const { tree } = DS.parse(raw);
     const terms = [], nots = [], locals = [];
     let groupSeq = 0;
-    (function walk(n, neg, group) {
+    (function walk(n, neg, group, scoped) {
       if (!n) return;
-      if (n.type === "not") return walk(n.child, !neg, group);
-      if (n.type === "group") return walk(n.child, neg, group);
+      if (n.type === "not") {
+        const inner = n.child && n.child.type === "group" ? n.child.child : n.child;
+        const compoundNeg = !neg && inner && inner.type === "implicit" && inner.items && inner.items.length > 1;
+        return walk(n.child, !neg, group, scoped || compoundNeg);
+      }
+      if (n.type === "group") return walk(n.child, neg, group, scoped);
       // Alternatives joined by OR count as one requirement.
-      if (n.type === "or") { const g = group || "g" + ++groupSeq; return n.items.forEach((x) => walk(x, neg, g)); }
-      if (n.type === "implicit") return n.items.forEach((x) => walk(x, neg, group));
-      let text = null, phrase = false;
+      if (n.type === "or") { const g = group || "g" + ++groupSeq; return n.items.forEach((x) => walk(x, neg, g, true)); }
+      if (n.type === "implicit") return n.items.forEach((x) => walk(x, neg, group, scoped));
+      let text = null, phrase = false, field = null;
       if (n.type === "local") {
         if (!neg) locals.push({ text: n.value, norm: norm(n.value), local: true, words: [norm(n.value)], group: "l" + ++groupSeq, must: true });
         return;
@@ -38,14 +42,14 @@
       if (n.type === "word") text = n.value.replace(/\*$/, "");
       else if (n.type === "phrase") { text = n.value; phrase = true; }
       else if (n.type === "field" && /^(subject|body|attachment|attachments|filename|title)$/.test(n.field) && !n.op) {
-        text = n.value.replace(/\*$/, ""); phrase = !!n.quoted && /\s/.test(n.value);
+        field = n.field; text = n.value.replace(/\*$/, ""); phrase = !!n.quoted && /\s/.test(n.value);
       } else if (n.type === "field" && /^(from|to|cc)$/.test(n.field)) {
-        text = n.value.replace(/^\*+|\*+$/g, ""); phrase = /\s/.test(text);
+        field = n.field; text = n.value.replace(/^\*+|\*+$/g, ""); phrase = /\s/.test(text);
       }
       if (!text) return;
       const t = norm(text);
       if (!phrase && t.length < 2) return;
-      const entry = { text, norm: t, phrase, must: !!n.must || !!n.required, words: t.split(/\s+/),
+      const entry = { text, norm: t, phrase, field, topLevel: !scoped, must: !!n.must || !!n.required, words: t.split(/\s+/),
         group: group || "t" + ++groupSeq };
       if (!phrase) {
         entry.forms = new Set(DS.wordForms(t));
@@ -55,7 +59,7 @@
         if (n.code) entry.partWords = n.parts.map(norm); // INV-2024-0457 written as "INV 2024 0457"
       }
       (neg ? nots : terms).push(entry);
-    })(tree, false, null);
+    })(tree, false, null, false);
     const seen = new Set();
     return {
       terms: terms.filter((t) => (seen.has(t.norm) ? false : seen.add(t.norm))).concat(locals),
@@ -149,7 +153,7 @@
   //   unseen   = Outlook also searches the full body, which we can't read. A term we cannot see
   //              only MAY be in the rest of the email (Outlook also matches attachments and other
   //              forms), so it gets little: .12 (body weight) x how strict the pass was
-  //              (exact 1, forms .8, root .6, typos .45, any-word .15). What shows is proof; this isn't.
+  //              (exact 1, forms .8, typos .45, any-word .15). What shows is proof; this isn't.
   //   row      = 100 x sum(weight x term) / sum(weight)       phrases weigh 1.5, other terms 1
   //   coverage x (.7 + .3 x share of the terms you can see)   like Lucene's classic "coord": an
   //              email showing all your words beats one showing a single word, even in the subject
@@ -166,7 +170,7 @@
   // A word Outlook found in an attachment (attachment:"word"): proof it is in the email, but not in
   // its text, so it counts less than a visible word and far more than "may be in the body".
   const ATTACH_W = 0.4;
-  const PASS_W = { quoted: 1, exact: 1, unquoted: 1, forms: 0.8, slice: 0.8, root: 0.6, typos: 0.45, any: 0.15 };
+  const PASS_W = { quoted: 1, exact: 1, unquoted: 1, forms: 0.8, slice: 0.8, typos: 0.45, any: 0.15 };
 
   // row: { from, subject, preview, text }
   function scoreRow(row, info, passId) {
@@ -231,8 +235,7 @@
     if (max) score *= COVER_MIN + (1 - COVER_MIN) * (seenW / max);
     score += NEAR_PTS * nearness(annotated, info);
     if (missingMust) score *= row.fallback ? 0.45 : 0.6;
-    const all = norm([row.subject, row.from, row.preview, row.text].join(" "));
-    if (info.nots.some((n) => all.includes(n.norm))) score *= 0.3;
+    if (hasExcluded(row, info)) score *= 0.3;
     // Found only by the plain-word retry: the search's filters were not applied.
     if (row.fallback) score *= 0.6;
     // Density: a match in a short subject/preview says more than one in a long preview.
@@ -278,7 +281,36 @@
     return info.locals.every((l) => all.includes(l.norm));
   }
 
-  const api = { extractTerms, highlight, scoreRow, annotate, passesLocal, KIND_LABEL };
+  // Words the person excluded (-word, -from:name, -subject:word): true if any top-level exclusion
+  // matches in the relevant visible field(s) at a word boundary (prefix match, matching Outlook KQL).
+  // Exclusions on fields Outlook rows do not expose (to:, cc:, body:, attachment:) are not enforced here.
+  function hasExcluded(row, info) {
+    if (!info || !info.nots || !info.nots.length) return false;
+    const cache = {};
+    const wordsOf = (key, text) => {
+      if (!cache[key]) cache[key] = tokens(text).filter((t) => t.word).map((t) => t.n);
+      return cache[key];
+    };
+    const matchIn = (words, n) => {
+      if (n.phrase && n.words && n.words.length > 1) {
+        const seq = n.words;
+        for (let i = 0; i + seq.length <= words.length; i++) {
+          if (seq.every((pw, j) => words[i + j] === pw)) return true;
+        }
+        return false;
+      }
+      return words.some((w) => w === n.norm || w.startsWith(n.norm));
+    };
+    return info.nots.some((n) => {
+      if (n.topLevel === false) return false;
+      if (n.field === "from") return matchIn(wordsOf("from", row.from || ""), n);
+      if (n.field === "subject") return matchIn(wordsOf("subject", row.subject || ""), n);
+      if (n.field) return false; // to, cc, body, attachment, etc. are not reliably visible in Outlook rows
+      return matchIn(wordsOf("all", [row.subject, row.from, row.preview, row.text].join(" ")), n);
+    });
+  }
+
+  const api = { extractTerms, highlight, scoreRow, annotate, passesLocal, hasExcluded, KIND_LABEL };
   root.DeepScore = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof self !== "undefined" ? self : globalThis);

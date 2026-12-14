@@ -12,14 +12,14 @@ When you run a search, the extension enters your query into Outlook on the web i
 
 | Data | Storage area | Protection | Retention |
 |---|---|---|---|
-| Current search results (sender, subject, date, preview, folder) | `chrome.storage.session` (RAM) | Memory only | Cleared when Chrome closes (max 5 searches) |
-| Recently seen email rows for instant repeats | `chrome.storage.session` (RAM) | Memory only | Cleared when Chrome closes (max 3,000 rows) |
+| Current search results (sender, subject, date, preview, folder) | `chrome.storage.session` (RAM) | Memory only | Cleared when the browser closes (max 5 searches) |
+| Recently seen email rows for instant repeats | `chrome.storage.session` (RAM) | Memory only | Cleared when the browser closes (max 3,000 rows) |
 | Repeat-search index (email IDs and query parts) | `chrome.storage.local` (disk) | Keyed HMAC-SHA-256 hashes (no plaintext) | 7, 30, or 90 days (configurable) or until cleared |
 | Past search history and saved searches | `chrome.storage.local` (disk) | AES-GCM-256 encrypted with a local key | History expires after 7/30/90 days; saved until removed |
 | Local crypto keys (`dc.secret`, `dc.enc`) | `chrome.storage.local` (disk) | Random 256-bit keys stored alongside the blobs in browser storage (obfuscates data at rest against casual inspection; does not protect against an attacker with full read access to your browser profile directory) | Rotated/erased when you click **Forget everything now** |
-| Extension settings (theme, options, synonyms, SharePoint host) | `chrome.storage.sync` | Chrome/browser profile sync | Until changed or uninstalled |
+| Extension settings (theme, options, synonyms, SharePoint host) | `chrome.storage.sync` | Browser profile sync | Until changed or uninstalled |
 
-**Clearing data:** Chrome's "Clear browsing data" dialog does not clear extension `chrome.storage.local` data. To erase local cache and search history at any time, open extension **Settings -> Speed and privacy -> Forget everything now**, or uninstall the extension.
+**Clearing data:** Your browser's "Clear browsing data" dialog does not clear extension `chrome.storage.local` data. To erase local cache and search history at any time, open extension **Settings -> Speed and privacy -> Forget everything now**, or uninstall the extension.
 
 ## Permissions
 

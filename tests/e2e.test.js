@@ -202,7 +202,7 @@ async function test(name, fn) {
   await test("form has (AND), (OR), (\"\") labels and live-filtered history", async () => {
     const html = await pop.innerHTML("#adv");
     assert.ok(html.includes("(AND)") && html.includes("(OR)") && html.includes('("")'), "missing operator hints");
-    await pop.fill('#adv input[placeholder="budget contract"]', "review");
+    await pop.fill('#adv input[id^="dsf-must-"]', "review");
     await pop.waitForTimeout(200);
     const items = await pop.$$eval("#adv .dsf-recent-fill", (els) => els.map((e) => e.textContent));
     assert.ok(items.some((t) => /budget review/i.test(t)), JSON.stringify(items));

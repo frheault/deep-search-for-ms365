@@ -4,16 +4,19 @@
   const jobId = new URLSearchParams(location.search).get("job");
   // Shown inside the bottom dock of the Outlook tab (iframe): tell the page around us what to do.
   const EMBED = new URLSearchParams(location.search).has("embed");
+  const OUTLOOK_ORIGIN_RE = /^https:\/\/outlook\.(office|office365|cloud|live)\.(com|microsoft)$/;
   const DOCK_ORIGIN = (() => {
     try {
+      const po = new URLSearchParams(location.search).get("po");
+      if (po && OUTLOOK_ORIGIN_RE.test(po)) return po;
       if (document.referrer) {
         const u = new URL(document.referrer);
-        if (/^https:\/\/outlook\.(office|office365|cloud|live)\.(com|microsoft)$/.test(u.origin)) return u.origin;
+        if (OUTLOOK_ORIGIN_RE.test(u.origin)) return u.origin;
       }
     } catch (e) { /* ignore */ }
-    return "*";
+    return "";
   })();
-  const toDock = (type) => { if (EMBED) { try { parent.postMessage({ dsDock: true, type }, DOCK_ORIGIN); } catch (e) { /* ignore */ } } };
+  const toDock = (type) => { if (EMBED && DOCK_ORIGIN) { try { parent.postMessage({ dsDock: true, type }, DOCK_ORIGIN); } catch (e) { /* ignore */ } } };
   if (EMBED) { document.documentElement.classList.add("embedded"); toDock("ready"); }
   // Debug builds only: tell the background logger what this page sees (it ignores this in release builds).
   const DBG = (() => { try { return /DEBUG/.test(chrome.runtime.getManifest().name); } catch (e) { return false; } })();
@@ -358,7 +361,8 @@
     const ai = activeInfo();
     const folderScope = $("folderFilter").value || "all";
     const keptLocal = scored.filter((r) => DeepScore.passesLocal(r, ai));
-    const kept = keptLocal.filter((r) => DeepSearch.matchesFolderScope(r, folderScope));
+    const keptNot = keptLocal.filter((r) => !DeepScore.hasExcluded(r, ai));
+    const kept = keptNot.filter((r) => DeepSearch.matchesFolderScope(r, folderScope));
     let list = kept.filter((r) => m.test([r.from, r.subject, r.preview, r.text].join(" ")));
     const textHidden = kept.length - list.length;
     // The form's filters arrive ticked (the search ran without them); the user can untick them any time.
@@ -491,12 +495,14 @@
     $("empty").textContent = filterOnly ? "No emails match these filters." : "No emails match. Try fewer must-have words, or check the From and date filters.";
     const secs = job.finished && job.started ? ((job.finished - job.started) / 1000).toFixed(1) : null;
     const hiddenLocal = scored.length - keptLocal.length;
-    const hiddenFolder = keptLocal.length - kept.length;
+    const hiddenExcluded = keptLocal.length - keptNot.length;
+    const hiddenFolder = keptNot.length - kept.length;
     const shownN = list.filter((r) => !r.gone).length, allN = scored.filter((r) => !r.gone).length;
     // "3 of 51 shown", with what hides the rest behind a toggle.
     const hidList = [];
     const add = (n, t) => { if (n > 0) hidList.push("<li>" + n + " " + t + "</li>"); };
     add(hiddenLocal, "without \u201c" + esc((info.locals || []).map((l) => l.text).join("\u201d, \u201c")) + "\u201d");
+    add(hiddenExcluded, "containing excluded \u201c" + esc((info.nots || []).map((n) => n.text).join("\u201d, \u201c")) + "\u201d");
     add(hiddenFolder, "outside the chosen folders");
     add(textHidden, "not matching the filter box");
     add(flagHidden, "hidden by Only show");
@@ -516,6 +522,7 @@
       (secs ? " <span>\u00b7 " + secs + " s</span>" : "");
     const hw = $("summary").querySelector(".hidwhy");
     if (hw) hw.addEventListener("toggle", () => { hidWhyOpen = hw.open; });
+    syncFiltersDrawer();
     renderQcStats(kept.filter((r) => !r.gone).length);
   }
   function renderQcStats(resultCount) {
@@ -530,7 +537,7 @@
       searches + (searches === 1 ? " search" : " searches") + " covering " +
       covered + (covered === 1 ? " email" : " emails") + " (" + cached + " were cached) in " + secs + " seconds";
   }
-  const PASS_SHORT = { quoted: "Exact (quoted)", exact: "Exact", unquoted: "Exact (unquoted)", forms: "Word forms", root: "Same root", typos: "Typo", any: "Any word", slice: "Split by date" };
+  const PASS_SHORT = { quoted: "Exact (quoted)", exact: "Exact", unquoted: "Exact (unquoted)", forms: "Word forms", typos: "Typo", any: "Any word", slice: "Split by date" };
   function passLabel(p, r) {
     if (p.id === "typos" && r && Array.isArray(r.hits)) {
       const typoHit = r.hits.find((h) => (h.kind === "fuzzy" || h.kind === "fix") && h.matched);
@@ -652,7 +659,7 @@
   function renderMessages() {
     const msgs = [];
     if (job.outlookHidden && job.status === "running") {
-      msgs.push(I.warning + '<span><b>Paused:</b> Chrome pauses Outlook when its tab is hidden or covered.' +
+      msgs.push(I.warning + '<span><b>Paused:</b> Your browser pauses Outlook when its tab is hidden or covered.' +
         (EMBED ? " It continues when you come back to this tab." : ' <button type="button" class="linkbtn" id="focusOutlookMsg">Show Outlook to continue</button>') + "</span>");
     }
     const sugg = liveSugg || job.suggestions || [];
@@ -881,6 +888,42 @@
   FLAG_KEYS.forEach((k) => { const l = $("flag_" + k).parentElement; l.dataset.tip = l.title || ""; });
   FLAG_KEYS.forEach((k) => $("flag_" + k).addEventListener("change", renderTable));
   $("showMismatch").addEventListener("change", renderTable);
+
+  // Auto-collapse the Filters drawer (Score using + Only show) on compact/narrow docked viewports
+  // so 4-5 email rows stay visible above the fold; keep expanded on spacious screens.
+  let filtersUserToggled = false;
+  let filtersOpen = !(EMBED && (window.innerWidth <= 1150 || window.innerHeight <= 620));
+  function isCompactDock() { return EMBED && (window.innerWidth <= 1150 || window.innerHeight <= 620); }
+  function activeFilterCount() {
+    let n = off.size;
+    if ($("hideGrey").checked) n++;
+    FLAG_KEYS.forEach((k) => { if ($("flag_" + k).checked) n++; });
+    if (!$("attachOnlyWrap").hidden && !$("includeAttach").checked) n++;
+    if (!$("mismatchWrap").hidden && $("showMismatch").checked) n++;
+    return n;
+  }
+  function syncFiltersDrawer() {
+    const panel = $("filtersPanel"), btn = $("filtersToggle");
+    if (!panel || !btn) return;
+    const hasContent = !$("termbar").hidden || !$("flagbar").hidden;
+    if (!hasContent) { btn.hidden = true; panel.hidden = true; return; }
+    if (!filtersUserToggled) filtersOpen = !isCompactDock();
+    const showBtn = EMBED || !filtersOpen;
+    btn.hidden = !showBtn;
+    panel.hidden = !filtersOpen;
+    btn.setAttribute("aria-expanded", String(filtersOpen));
+    const n = activeFilterCount();
+    btn.classList.toggle("active", n > 0);
+    btn.innerHTML = I.filter + "<span>Filters" + (n ? " (" + n + ")" : "") + "</span>";
+  }
+  $("filtersToggle").addEventListener("click", () => {
+    filtersUserToggled = true;
+    filtersOpen = !filtersOpen;
+    syncFiltersDrawer();
+  });
+  window.addEventListener("resize", () => {
+    if (!filtersUserToggled) syncFiltersDrawer();
+  });
 
   document.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.sort;

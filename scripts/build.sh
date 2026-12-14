@@ -84,7 +84,7 @@ build_firefox() {
     m.browser_specific_settings = {
       gecko: {
         id: "deep-search-for-ms365@local.extension",
-        strict_min_version: "121.0",
+        strict_min_version: "140.0",
         // Required by addons.mozilla.org for new add-ons: nothing is collected (sent off the device).
         data_collection_permissions: { required: ["none"] }
       }

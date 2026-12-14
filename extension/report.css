@@ -93,16 +93,16 @@ html.embedded .hidden-notice { display: none !important; } /* docked: this page 
 .search-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ds-fg1); font: inherit; }
 .search-box input::placeholder { color: var(--ds-fg3); }
 .search-box kbd { font: 11px/16px var(--ds-font); color: var(--ds-fg3); border: 1px solid var(--ds-stroke2); border-radius: 3px; padding: 0 5px; }
-.messagebar { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; margin: 8px 0;
-  background: var(--ds-brand-tint); border: 1px solid var(--ds-brand-stroke); border-radius: var(--ds-radius); font-size: 14px; }
+.messagebar { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; font-size: 14px; }
 .messagebar .ic { width: 16px; height: 16px; margin-top: 2px; color: var(--ds-brand-fg); }
 .messagebar b { font-weight: 600; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin: 8px 0 12px; color: var(--ds-fg3); font-size: 12px; line-height: 16px; }
 .legend b { color: var(--ds-fg1); }
 .legend-hint { margin-left: auto; }
-mark { color: inherit; padding: 0 1px; border-radius: 2px; }
+mark { background: var(--ds-hl-part); color: inherit; padding: 0 2px; border-radius: 2px; }
 mark.k-form { background: var(--ds-hl-form); }
 mark.k-stem { background: var(--ds-hl-stem); }
+mark.k-part { background: var(--ds-hl-part); }
 mark.k-fuzzy { background: var(--ds-hl-fuzzy); text-decoration: underline dotted; text-underline-offset: 3px; }
 mark.k-fix { background: var(--ds-hl-fix); }
 
@@ -147,6 +147,7 @@ tr.unread td:first-child, tbody tr:focus td:first-child { box-shadow: inset 3px 
 .hit.fix { background: var(--ds-hl-fix); }
 .hit.form { background: var(--ds-hl-form); }
 .hit.stem { background: var(--ds-hl-stem); }
+.hit.part { background: var(--ds-hl-part); }
 .hit.fuzzy { background: var(--ds-hl-fuzzy); }
 .hit.miss { border: 1px dashed var(--ds-stroke1); color: var(--ds-fg3); }
 .hit.attach { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--ds-stroke1); color: var(--ds-fg2); }
@@ -331,3 +332,20 @@ html.embedded .stepdots i.done, html.embedded .stepdots i.active { background: v
 /* The filter box gives way first, so the count and the buttons stay on one line */
 .search-box { width: auto; flex: 1 1 150px; min-width: 150px; max-width: 300px; }
 .summary { flex-grow: 0; margin-right: auto; }
+#filtersToggle.active { border-color: var(--ds-brand-stroke); background: var(--ds-brand-tint); color: var(--ds-brand-fg); }
+
+/* Compact docked toolbar + collapsible Filters drawer so 4-5 rows stay visible above the fold */
+html.embedded .results { padding: 10px 14px 48px; }
+html.embedded .commandbar { gap: 6px 8px; margin-bottom: 6px; }
+html.embedded .commandbar .ds-btn { height: 28px; padding: 0 8px; font-size: 13px; gap: 4px; }
+html.embedded .commandbar .ds-btn .ic { width: 15px; height: 15px; }
+html.embedded .sortby { font-size: 12px; gap: 4px; }
+html.embedded .sortby select { height: 28px; font-size: 12px; padding: 0 6px; }
+html.embedded .search-box { height: 28px; font-size: 13px; min-width: 120px; }
+html.embedded .messagebar { margin: 4px 0; gap: 3px; }
+html.embedded .messagebar .msg { padding: 4px 8px; font-size: 12px; line-height: 16px; }
+html.embedded .filters { margin: 4px 0 6px; padding: 6px 10px; background: var(--ds-bg2); border: 1px solid var(--ds-stroke2); border-radius: var(--ds-radius); }
+@media (max-width: 1150px) {
+  html.embedded #refresh span, html.embedded #save span, html.embedded #csv span { display: none; }
+  html.embedded #refresh, html.embedded #save, html.embedded #csv { padding: 0 6px; }
+}

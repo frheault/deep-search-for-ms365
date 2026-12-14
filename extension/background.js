@@ -22,7 +22,39 @@ async function getSettings() {
 
 // ---------- job state (kept in session storage so the report page can watch it) ----------
 const jobKey = (id) => "job:" + id;
+const ctxKey = (id) => "ctx:" + id;
 async function getJob(id) { return (await chrome.storage.session.get(jobKey(id)))[jobKey(id)]; }
+async function saveCacheCtx(id, ctx) {
+  if (!ctx) return;
+  const payload = {
+    mailbox: ctx.mailbox,
+    prep: { passes: ctx.prep.passes, priorAll: Array.from(ctx.prep.priorAll || []) },
+    seenThisRun: Array.from(ctx.seenThisRun || []),
+    passState: ctx.passState || {},
+    days: ctx.days
+  };
+  await chrome.storage.session.set({ [ctxKey(id)]: payload }).catch(() => {});
+}
+async function loadCacheCtx(id) {
+  if (cacheCtx.has(id)) return cacheCtx.get(id);
+  try {
+    const raw = (await chrome.storage.session.get(ctxKey(id)))[ctxKey(id)];
+    if (!raw) return null;
+    const ctx = {
+      mailbox: raw.mailbox,
+      prep: { passes: raw.prep && raw.prep.passes || [], priorAll: new Set((raw.prep && raw.prep.priorAll) || []) },
+      seenThisRun: new Set(raw.seenThisRun || []),
+      passState: raw.passState || {},
+      days: raw.days
+    };
+    cacheCtx.set(id, ctx);
+    return ctx;
+  } catch (e) { return null; }
+}
+function clearCacheCtx(id) {
+  cacheCtx.delete(id);
+  chrome.storage.session.remove(ctxKey(id)).catch(() => {});
+}
 const writeQueue = new Map();
 async function patchJob(id, patch) {
   // Serialize writes per job so progress updates never overwrite each other.
@@ -31,11 +63,12 @@ async function patchJob(id, patch) {
     const job = (await getJob(id)) || { id };
     // Late progress from a cancelled search is dropped (a restart sets `cancelled` explicitly).
     if (job.cancelled && !("cancelled" in patch)) return job;
-    if (patch.cancelled) { cacheCtx.delete(id); activeOutlookJobs.delete(job.outlookTabId); }
-    const ctx = patch.cancelled ? null : cacheCtx.get(id);
+    if (patch.cancelled) { clearCacheCtx(id); activeOutlookJobs.delete(job.outlookTabId); }
+    const ctx = patch.cancelled ? null : await loadCacheCtx(id);
+    let ctxDirty = false;
     patch = Object.assign({}, patch);
     if (patch.newRows) {
-      if (ctx) await annotateRows(ctx, patch.newRows);
+      if (ctx) { await annotateRows(ctx, patch.newRows); ctxDirty = true; }
       // Results stream in batches; keep the first copy of each email. An email shown from an
       // earlier search is replaced by the fresh copy, which confirms it still matches.
       const rows = job.rows || [];
@@ -84,6 +117,7 @@ async function patchJob(id, patch) {
         if (pd.earlyStop) (ctx.prep.passes[pd.i].knownKeys || []).forEach((k) => ctx.seenThisRun.add(k));
         delete pd.keys;
         ctx.passState[pd.i] = pd;
+        ctxDirty = true;
         const prior = ctx.prep.passes[pd.i] && ctx.prep.passes[pd.i].prior;
         // Stopped early: the rest of the list is last time's, so keep last time's IDs too.
         const merge = pd.earlyStop && prior ? prior.k : [];
@@ -119,8 +153,10 @@ async function patchJob(id, patch) {
         patch.newCount = patch.rows.filter((r) => r.isNew).length;
         self.DSCache.prune(ctx.days).catch(() => {});
       }
-      cacheCtx.delete(id);
+      clearCacheCtx(id);
+      ctxDirty = false;
     }
+    if (ctxDirty && ctx) await saveCacheCtx(id, ctx);
     Object.assign(job, patch, { updated: Date.now() });
     if (patch.status === "done" || patch.status === "error") job.outlookHidden = false;
     await chrome.storage.session.set({ [jobKey(id)]: job });
@@ -146,7 +182,7 @@ async function pruneJobs() {
   const jobs = Object.entries(all).filter(([k]) => k.startsWith("job:"))
     .sort((a, b) => (b[1].started || 0) - (a[1].started || 0));
   const old = jobs.slice(5).map(([k]) => k);
-  if (old.length) await chrome.storage.session.remove(old);
+  if (old.length) await chrome.storage.session.remove(old.concat(old.map((k) => ctxKey(k.slice(4)))));
 }
 
 // ---------- Outlook tab ----------
@@ -397,7 +433,8 @@ async function runCollect(id, sourceTabId, settings) {
     try {
       const mailbox = await resolveMailboxForId(sourceTabId, settings);
       const prep = await self.DSCache.prepare(mailbox, job.passes);
-      cacheCtx.set(id, { mailbox, prep, seenThisRun: new Set(), passState: {}, days: Number(settings.cacheDays) || 30 });
+      const ctx = { mailbox, prep, seenThisRun: new Set(), passState: {}, days: Number(settings.cacheDays) || 30 };
+      cacheCtx.set(id, ctx);
       // Incremental search: a pass read to the end last time only needs mail received since that
       // search ran (a day earlier, as Outlook filters by date, not time). Older mail comes from memory.
       const hasDate = /\b(received|sent)\s*(:|>|<|=)/i.test(job.raw);
@@ -416,6 +453,7 @@ async function runCollect(id, sourceTabId, settings) {
         prep.passes.forEach((p) => { p.knownKeys = []; p.canStop = false; p.prevNewest = null; p.prior = null; });
         passes = job.passes.map((p) => Object.assign({}, p, { known: [], canStop: false, prevNewest: null, since: 0 }));
       }
+      await saveCacheCtx(id, ctx);
       const shown = prep.cachedRows.concat(prep.relatedRows.filter((r) => !prep.cachedRows.some((c) => c.hk === r.hk)));
       // Show what we already know straight away; the search then confirms it and adds new mail.
       await patchJob(id, { rows: shown, count: shown.length,
@@ -545,6 +583,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       .then((id) => sendResponse({ ok: !!id, jobId: id }))
       .catch((e) => sendResponse({ ok: false, error: String(e) }));
     return true;
+  }
+  if (msg.type === "keepalive") {
+    sendResponse({ ok: true });
+    return;
   }
   if (msg.type === "openOptions") {
     chrome.runtime.openOptionsPage();

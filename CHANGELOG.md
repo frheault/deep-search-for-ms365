@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.0.2
+- Search passes & speed: merged the `Same root` stem pass into Pass 2 (`Word forms, roots and synonyms`) to save a round-trip per search; lowered duplicate-row early stop from 100 to 35 consecutive already-found emails (20 when Outlook's list did not change).
+- Exclusions & highlighting: client-side `-exclude` filtering (`hasExcluded`) now hides matching rows on the results page using field-aware, word-prefix matching on top-level exclusions (respecting `-from:` and `-subject:` without false substring collisions); added distinct purple highlight styling (`k-part` / `--ds-hl-part`) and legend entry for part-of-word matches.
+- Docked results UI: added a compact docked toolbar and auto-collapsing **Filters** drawer (`#filtersToggle`) on narrow/short viewports so 4–5 result rows stay visible above the fold; updated browser-neutral wording (`your browser` instead of `Chrome`) in Settings, report, and privacy policy.
+- Query form & MV3 reliability: made `formToQuery()` quote-aware and stripped redundant leading `+`/`-` in `Must have`, `Any of`, and `Exclude`; persisted repeat-search `cacheCtx` in `chrome.storage.session` with a 20 s keepalive heartbeat during `waitWhileHidden()` so MV3 service-worker suspension cannot drop cache tracking mid-search; hardened dock `postMessage` origin/source checks.
+- Packaging, Firefox & tests: bumped Firefox `strict_min_version` to `140.0` to match `data_collection_permissions`, fixed regex alternation precedence in `scripts/store-pack.sh`, fixed the stale placeholder selector in `tests/e2e.test.js`, fixed mis-spliced unit test blocks, and added marquee banner to `README.md`.
+
 ## 4.0.1
 - Search & fallback: plain-word fallback now runs only after all structured passes return zero results (never on Pass 0 while looser filtered passes remain, and never on incremental cached runs with zero new mail); 0-result structured passes are cached properly and incremental passes preserve cached rows.
 - Scoring & typos: plain-word fallback rows missing a `+must` term are properly penalized so they cannot outrank structured matches; dictionary suggestions no longer truncate compound/technical terms by 2+ trailing letters (e.g. `bundleseg` → `bundles`), and "Did you mean" only surfaces distance ≤ 1 corrections actually searched in Outlook.

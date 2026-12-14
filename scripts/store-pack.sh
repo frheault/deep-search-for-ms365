@@ -21,7 +21,7 @@ node -e '
   const fs = require("fs");
   const [out, ver] = [process.argv[1], process.argv[2]];
   const md = fs.readFileSync("docs/STORE-LISTING.md", "utf8");
-  const section = (h) => { const m = md.match(new RegExp("## " + h + "[^\\n]*\\n([\\s\\S]*?)(?=\\n## |$)")); if (!m) throw new Error("missing section " + h); return m[1].trim(); };
+  const section = (h) => { const m = md.match(new RegExp("## (?:" + h + ")[^\\n]*\\n([\\s\\S]*?)(?=\\n## |$)")); if (!m) throw new Error("missing section " + h); return m[1].trim(); };
   const desc = section("Detailed description");
   fs.writeFileSync(out + "/listing/description.txt", desc + "\n");
   fs.writeFileSync(out + "/listing/description-firefox.txt", desc +

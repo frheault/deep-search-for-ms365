@@ -18,7 +18,7 @@
     --ds-success: #107c10;    --ds-success-tint: #f1faf1;
     --ds-danger: #c50f1f;     --ds-danger-tint: #fdf3f4;
     --ds-score4: #107c10;     --ds-score3: #8a7400;  --ds-score2: #bc4b09;  --ds-score1: #c50f1f;
-    --ds-hl-form: #fff4ce;    --ds-hl-stem: #ebf3fc;  --ds-hl-fuzzy: #fdf3f4;  --ds-hl-fix: #e7f5e7;
+    --ds-hl-form: #fff4ce;    --ds-hl-stem: #ebf3fc;  --ds-hl-part: #f3edf7;  --ds-hl-fuzzy: #fdf3f4;  --ds-hl-fix: #e7f5e7;
     --ds-shadow4: 0 0 2px rgba(0,0,0,.12), 0 2px 4px rgba(0,0,0,.14);
     --ds-shadow16: 0 0 2px rgba(0,0,0,.12), 0 8px 16px rgba(0,0,0,.14);
     --ds-shadow28: 0 0 8px rgba(0,0,0,.12), 0 14px 28px rgba(0,0,0,.14);
@@ -36,7 +36,7 @@
     --ds-success: #54b054;    --ds-success-tint: #052505;
     --ds-danger: #dc626d;     --ds-danger-tint: #3f1011;
     --ds-score4: #54b054;     --ds-score3: #e9c700;  --ds-score2: #f7a35c;  --ds-score1: #ee6a75;
-    --ds-hl-form: #463100;    --ds-hl-stem: #0a2e4a;  --ds-hl-fuzzy: #3f1011;  --ds-hl-fix: #0e3a0e;
+    --ds-hl-form: #463100;    --ds-hl-stem: #0a2e4a;  --ds-hl-part: #332046;  --ds-hl-fuzzy: #3f1011;  --ds-hl-fix: #0e3a0e;
     --ds-shadow4: 0 0 2px rgba(0,0,0,.24), 0 2px 4px rgba(0,0,0,.28);
     --ds-shadow16: 0 0 2px rgba(0,0,0,.24), 0 8px 16px rgba(0,0,0,.28);
     --ds-shadow28: 0 0 8px rgba(0,0,0,.24), 0 14px 28px rgba(0,0,0,.28);

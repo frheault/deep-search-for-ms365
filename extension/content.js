@@ -557,14 +557,15 @@
         timer = setTimeout(() => { dlog("dock.timeout", { jobId, waitMs }); d.ready(false); }, waitMs);
         // ot = Outlook's theme, which the results page uses when the theme setting is "system".
         const ot = outlookShade();
-        d.frame.src = chrome.runtime.getURL("report.html?job=" + encodeURIComponent(jobId) + "&embed=1" + (ot ? "&ot=" + ot : ""));
+        d.frame.src = chrome.runtime.getURL("report.html?job=" + encodeURIComponent(jobId) + "&embed=1" +
+          (ot ? "&ot=" + ot : "") + "&po=" + encodeURIComponent(location.origin));
         dlog("dock.open", { jobId });
       };
       try { chrome.storage.local.get("dockTimeoutMs", (s) => { if (s && Number(s.dockTimeoutMs) > 0) waitMs = Number(s.dockTimeoutMs); start(); }); } catch (e) { start(); }
     });
   }
   window.addEventListener("message", (e) => {
-    if (!dock || e.origin !== extOrigin() || !e.data || e.data.dsDock !== true) return;
+    if (!dock || e.origin !== extOrigin() || e.source !== dock.frame.contentWindow || !e.data || e.data.dsDock !== true) return;
     if (e.data.type === "ready") { if (dock.ready) dock.ready(true); }
     else if (e.data.type === "collapse") dock.setMin(true);
     else if (e.data.type === "expand") dock.setMin(false);
@@ -673,7 +674,15 @@
       };
       const onVis = () => { if (!document.hidden || cancelled()) finish(); };
       document.addEventListener("visibilitychange", onVis);
-      const iv = setInterval(() => { if (!document.hidden || cancelled()) finish(); }, 500);
+      let lastPing = Date.now();
+      const iv = setInterval(() => {
+        if (!document.hidden || cancelled()) { finish(); return; }
+        // Keep the MV3 service worker alive while paused on a hidden tab.
+        if (Date.now() - lastPing >= 20000) {
+          lastPing = Date.now();
+          try { chrome.runtime.sendMessage({ type: "keepalive" }); } catch (e) { /* ignore */ }
+        }
+      }, 500);
     });
     if (onHidden) onHidden(false);
     if (!cancelled()) {
@@ -869,10 +878,11 @@
       if (v > 0 && v < 900) CAP_NEAR = v;
     } catch (e) { /* default */ }
     let mayBeCut = false;
-    let DUP_STOP = 100;
+    let DUP_STOP = 35;
+    let dupStopCustom = false;
     try {
       const v = await new Promise((res) => chrome.storage.local.get("dupStopAfter", (x) => res(Number(x && x.dupStopAfter))));
-      if (v > 0) DUP_STOP = v;
+      if (v > 0) { DUP_STOP = v; dupStopCustom = true; }
     } catch (e) { /* default */ }
     // The pass whose list had the most emails: Outlook is left showing it when the search ends.
     let best = null, lastQuery = "";
@@ -1001,7 +1011,8 @@
             continue;
           }
           if (reachedKnown()) { earlyStop = true; break; }
-          if (n > 0 && sinceNew >= DUP_STOP) { dupStop = true; dlog("pass.dupStop", { i, sinceNew, passRows: passKeys.size }); break; }
+          const dupLimit = !dupStopCustom && wr.unchanged ? Math.min(DUP_STOP, 20) : DUP_STOP;
+          if (n > 0 && sinceNew >= dupLimit) { dupStop = true; dlog("pass.dupStop", { i, sinceNew, dupLimit, unchanged: !!wr.unchanged, passRows: passKeys.size }); break; }
           const nBefore = found.size;
           const rowsBefore = findRows().length, heightBefore = scroller.scrollHeight;
           scroller.scrollTop += Math.max(200, scroller.clientHeight * 0.85);

@@ -8,6 +8,8 @@
 [![Privacy: 100% Local](https://img.shields.io/badge/Privacy-100%25%20Local-brightgreen)](docs/PRIVACY.md)
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-FFDD00?logoColor=black)](https://buymeacoffee.com/frheault)
 
+![Deep Search for Outlook](docs/promo/marquee-promo-tile-1400x560.png)
+
 Chrome, Edge and Firefox extension for searching Outlook on the web (Microsoft 365 work/school accounts and Outlook.com).
 
 Outlook search requires exact prefixes, prioritizes "Top results" over date order, and caps results near 1,000 per query. This extension runs a sequence of paced searches in your open Outlook tab (strictest pass first) and displays combined, scored results in a panel docked at the bottom of that tab (or in a window or tab, if you prefer). Everything runs locally in your browser with no external server.
@@ -18,7 +20,7 @@ Outlook search requires exact prefixes, prioritizes "Top results" over date orde
 
 - **Advanced form and syntax**: `Must have (AND)`, `Any of (OR)`, `Exact phrase ("")`, `Exclude`, `From`, `To`, `Folders`, `Date`, checkboxes (`Has attachment`, `Unread`, `Flagged`, `Important`; the search runs wide and the results page filters for you, so you can untick them afterwards), `Split by date`, and `More options` (`Look in`, `CC`, `Category`, `Attachment name`). Commas mean `AND` and `OR` means either in both `Must have` and `Exact phrase`.
 - **Folder filtering**: filter results to All folders, Inbox only, Deleted / Archived, or User-created folders.
-- **Typo and word-form handling, done for you**: no wildcards or regular expressions to write. From the plain words you type, the extension builds the matching patterns itself: a ~50,000-word English/French dictionary for spelling suggestions, plural/singular forms, root prefixes (`meet` finds `meeting`), custom synonyms, likely typos, code splitting (`INV-2024-0457`), and client-side substring filtering (`*w65`). Each is its own search pass, so exact matches come first.
+- **Typo and word-form handling, done for you**: no wildcards or regular expressions to write. From the plain words you type, the extension builds the matching patterns itself: a ~50,000-word English/French dictionary for spelling suggestions, plural/singular forms, root prefixes (`meet` finds `meeting`), custom synonyms, likely typos, code splitting (`INV-2024-0457`), and client-side substring filtering (`*w65`). Searches run in strict-to-loose passes, so exact matches come first.
 - **Wide-search splitting** ("Split by date"): Outlook returns at most ~1,000 results per search, so a very wide search can silently miss mail. This runs one search per year (default), quarter or month, newest first, each with its own ~1,000 limit, and merges them. Choose the period and how far back in Settings.
 - **Live-filtered search history**: past searches are encrypted locally (AES-GCM), sorted by most recently used, and filtered as you type in form fields.
 - **One search at a time**: while searching, the Outlook tab shows a status banner with a Stop button and a temporary magnifying glass favicon. Starting a new search, or closing the results panel, cancels the one still running; finished passes stay remembered. An identical finished search is simply shown again.
