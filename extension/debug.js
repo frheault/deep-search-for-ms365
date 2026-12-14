@@ -53,24 +53,23 @@
     const ts = new Date(e.t).toISOString().slice(11, 23);
     return ts + " [" + (e.src || "?") + "] " + e.ev + (e.data === undefined ? "" : " " + JSON.stringify(e.data));
   }
-  let autoTimer = null;
   function push(e) {
     load().then(() => { buf.push(e); if (buf.length > MAX) buf = buf.slice(-MAX); persist(); });
-    // A search that never ends (stuck) would leave no file, so write the latest log a few seconds after the last entry.
-    clearTimeout(autoTimer);
-    autoTimer = setTimeout(() => { save("latest", true).catch(() => {}); }, 6000);
   }
-  async function save(label, onlyLatest) {
+  async function save(label) {
     await load();
     const header = ["Deep Search debug log", "saved " + new Date().toISOString(),
       "extension " + (chrome.runtime.getManifest().version), "UA " + (self.navigator && navigator.userAgent), ""].join("\n");
     const text = header + buf.map(fmt).join("\n") + "\n";
     const url = "data:text/plain;charset=utf-8," + encodeURIComponent(text);
     const safe = String(label || "latest").replace(/[^\w.-]+/g, "_").slice(0, 60);
-    for (const name of (onlyLatest ? ["deep-search-latest.txt"] : ["deep-search-" + safe + ".txt", "deep-search-latest.txt"])) {
-      try {
-        await chrome.downloads.download({ url, filename: "deep-search-debug/" + name, conflictAction: "overwrite", saveAs: false });
-      } catch (e) { console.warn("Deep Search debug: could not write log", e); }
+    const name = "deep-search-" + safe + ".txt";
+    try {
+      await chrome.downloads.download({ url, filename: "deep-search-debug/" + name, conflictAction: "overwrite", saveAs: false });
+      return { ok: true, filename: name };
+    } catch (e) {
+      console.warn("Deep Search debug: could not write log", e);
+      return { ok: false, error: String((e && e.message) || e) };
     }
   }
   root.DSLog = {

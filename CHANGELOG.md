@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.0.1
+- Search & fallback: plain-word fallback now runs only after all structured passes return zero results (never on Pass 0 while looser filtered passes remain, and never on incremental cached runs with zero new mail); 0-result structured passes are cached properly and incremental passes preserve cached rows.
+- Scoring & typos: plain-word fallback rows missing a `+must` term are properly penalized so they cannot outrank structured matches; dictionary suggestions no longer truncate compound/technical terms by 2+ trailing letters (e.g. `bundleseg` → `bundles`), and "Did you mean" only surfaces distance ≤ 1 corrections actually searched in Outlook.
+- Performance & row opening: faster pass submission (single click when Outlook's Search button is present), faster unchanged-pass settling, shorter scroll-bottom wait, throttled DOM observer, ARIA/`textContent` polling (no full-page layout reflows), and up to 17× faster email opening by scrolling the already-loaded list first and building safe subject snippets for long/special-char subjects.
+- Search form & favorites: `Must have` and `Exact phrase` now support commas (`AND`) and `OR`; starred **Saved searches** appear at the top of Outlook's search-bar `▾` menu with a clickable star tip explaining how to remove favorites; clicking **Deep search** when Outlook's search bar holds Deep Search's own compiled KQL opens the form instead of re-searching it.
+- Results page & Settings: fixed `Score using` chip width jump on toggle and added an instant `?` tooltip; fixed plain-word mismatch count consistency when toggling `Only show` filters; hid `Include 0 found in attachments`; cleared stale `new results` pill on re-render and fixed `Stop` bottom-bar race condition; CSV export now exports only the currently filtered list; fixed Settings checkbox alignment and tightened descriptions.
+- MV3 & reliability: fixed `recordHistory()` deduplication for searches with form flags, preserved `form` flags when running saved/recent searches from the popup, added MV3 service-worker restart fallback for tab-close cleanup, fixed `DSTheme.apply()` listener cleanup, and replaced automatic debug-build Save As popups with a manual **Debug log** button.
+
 ## 4.0.0
 - Results page: a long subject with highlighted words no longer breaks into narrow columns, and highlighted words no longer get extra space around them.
 - Results page: ticking "Show N plain-word emails" or "Include N found in attachments" no longer changes the line (the label kept switching between "Show" and "Showing", and the attachments box appeared and disappeared), so the options no longer jump to another line.

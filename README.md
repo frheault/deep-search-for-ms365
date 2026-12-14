@@ -16,7 +16,7 @@ Outlook search requires exact prefixes, prioritizes "Top results" over date orde
 
 ## Features
 
-- **Advanced form and syntax**: `Must have (AND)`, `Any of (OR)`, `Exact phrase ("")`, `Exclude`, `From`, `To`, `Folders`, `Date`, checkboxes (`Has attachment`, `Unread`, `Flagged`, `Important`; the search runs wide and the results page filters for you, so you can untick them afterwards), `Include older mail`, and `More options` (`Look in`, `CC`, `Category`, `Attachment name`).
+- **Advanced form and syntax**: `Must have (AND)`, `Any of (OR)`, `Exact phrase ("")`, `Exclude`, `From`, `To`, `Folders`, `Date`, checkboxes (`Has attachment`, `Unread`, `Flagged`, `Important`; the search runs wide and the results page filters for you, so you can untick them afterwards), `Split by date`, and `More options` (`Look in`, `CC`, `Category`, `Attachment name`). Commas mean `AND` and `OR` means either in both `Must have` and `Exact phrase`.
 - **Folder filtering**: filter results to All folders, Inbox only, Deleted / Archived, or User-created folders.
 - **Typo and word-form handling, done for you**: no wildcards or regular expressions to write. From the plain words you type, the extension builds the matching patterns itself: a ~50,000-word English/French dictionary for spelling suggestions, plural/singular forms, root prefixes (`meet` finds `meeting`), custom synonyms, likely typos, code splitting (`INV-2024-0457`), and client-side substring filtering (`*w65`). Each is its own search pass, so exact matches come first.
 - **Wide-search splitting** ("Split by date"): Outlook returns at most ~1,000 results per search, so a very wide search can silently miss mail. This runs one search per year (default), quarter or month, newest first, each with its own ~1,000 limit, and merges them. Choose the period and how far back in Settings.
@@ -35,10 +35,10 @@ Outlook search requires exact prefixes, prioritizes "Top results" over date orde
 ## Local installation
 
 1. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
-2. Click **Load unpacked** and select the `extension` folder (or the unzipped `dist/deep-search-for-ms365-<version>.zip`). Firefox: see [docs/DEPLOY.md](docs/DEPLOY.md#4-firefox-local-testing-and-amo).
+2. Click **Load unpacked** and select the `extension` folder (or the unzipped `dist/deep-search-for-ms365-<version>.zip`). For Firefox, load the `-firefox.zip` package via `about:debugging` → **Load Temporary Add-on**.
 3. Open Outlook on the web, pin the extension icon, click it to open the search popup, and run a search.
 
-See [docs/USAGE.md](docs/USAGE.md), [docs/TESTING.md](docs/TESTING.md), [docs/DEPLOY.md](docs/DEPLOY.md), and [docs/PRIVACY.md](docs/PRIVACY.md).
+See [docs/USAGE.md](docs/USAGE.md) and [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Development
 
@@ -54,13 +54,13 @@ npm run build               # release: dist/deep-search-for-ms365-<version>.zip 
 npm run build:debug         # testing only: adds the debug logger, writes dist/unpacked/chrome-debug
 ```
 
-No build step is needed for development. Edit files in `extension/`, reload the extension in `chrome://extensions`, and reload your Outlook tab. The `extension/` folder has no logger: to get debug log files (`Downloads/deep-search-debug/`), run `npm run build:debug` and load `dist/unpacked/chrome-debug` instead (see [docs/DEPLOY.md](docs/DEPLOY.md#debug-logging-testing-only)).
+No build step is needed for development. Edit files in `extension/`, reload the extension in `chrome://extensions`, and reload your Outlook tab. Release builds (`npm run build`) strip `debug.js` and the `downloads` permission; to collect debug logs in `Downloads/deep-search-debug/`, run `npm run build:debug`, load `dist/unpacked/chrome-debug`, and click **Debug log** in the results bar.
 
-Repository layout: `extension/` (the extension), `tests/` (unit, end-to-end and panel tests plus the mock Outlook page), `scripts/build.sh` (release and debug packaging), `docs/` (usage, architecture, testing, deployment, privacy, store listing, screenshots), `dist/` (build output, not committed).
+Repository layout: `extension/` (the extension), `tests/` (unit, smoke, end-to-end and panel tests plus the mock Outlook page), `scripts/` (release/debug packaging and store screenshots), `docs/` (usage, privacy, screenshots, promo tiles), `dist/` (build output, not committed).
 
 ## Known limits
 
-- Reads Outlook's visible result list DOM. If Microsoft changes that markup, selectors in `extension/content.js` may need updating (see [docs/TESTING.md](docs/TESTING.md#diagnostics)).
+- Reads Outlook's visible result list DOM. If Microsoft changes that markup, selectors in `extension/content.js` may need updating.
 - **Tip: show more of each email.** Outlook has its own layout setting for the message preview (Settings → Mail → Layout; wording varies by version): set it to 2 lines instead of 1. Deep Search reads the preview text Outlook shows in its list, so a longer preview gives it more text to match and score, which can surface more results.
 - Previews show only the excerpt (about 200 characters) Outlook provides in its result list, never the full email body; open the email in Outlook to read it all.
 - Scores use sender, subject, and preview text. Outlook also matches full message bodies and attachments, which the extension does not open or read; a word that doesn't show may be there, so it counts for little (marked `word?`), and emails showing more of your words, close together, rank higher.

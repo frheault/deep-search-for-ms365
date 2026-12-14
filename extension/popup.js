@@ -97,15 +97,16 @@
     $("qRecentWrap").hidden = false;
   }
 
-  function item(entry, kind) {
+  let savedEntries = [], recentEntries = [];
+  function item(entry, kind, idx) {
     const star = kind === "saved" ? DSIcons.starFilled : DSIcons.star;
     const when = entry.lastUsed || entry.at;
-    return '<li><button type="button" class="q-run" data-q="' + esc(entry.q) + '" data-h="' + (entry.history ? 1 : 0) + '" data-z="' + (entry.fuzzy === false ? 0 : 1) + '" data-f="' + esc(entry.folder || "all") + '" title="Run this search">' +
+    return '<li><button type="button" class="q-run" data-kind="' + kind + '" data-idx="' + idx + '" title="Run this search">' +
       DSIcons.search + '<span class="q-text">' + esc(entry.q) + "</span>" +
       (entry.history ? '<span class="q-tag">by date</span>' : "") +
       (when ? '<span class="q-when">' + ago(when) + "</span>" : "") + "</button>" +
-      '<button type="button" class="icon-btn q-act" data-act="' + (kind === "saved" ? "unsave" : "save") + '" data-q="' + esc(entry.q) +
-      '" data-h="' + (entry.history ? 1 : 0) + '" data-f="' + esc(entry.folder || "all") + '" title="' + (kind === "saved" ? "Remove from saved" : "Save this search") + '" aria-label="' +
+      '<button type="button" class="icon-btn q-act" data-act="' + (kind === "saved" ? "unsave" : "save") + '" data-kind="' + kind + '" data-idx="' + idx +
+      '" title="' + (kind === "saved" ? "Remove from saved" : "Save this search") + '" aria-label="' +
       (kind === "saved" ? "Remove from saved" : "Save this search") + '">' + star + "</button></li>";
   }
   function renderLists() {
@@ -114,12 +115,14 @@
       const saved = res.saved || [];
       const history = res.history || [];
       cachedHistory = history;
+      savedEntries = saved;
       renderQuickRecent();
-      $("savedList").innerHTML = saved.map((e) => item(e, "saved")).join("");
+      $("savedList").innerHTML = saved.map((e, i) => item(e, "saved", i)).join("");
       $("savedEmpty").hidden = saved.length > 0;
       const savedSet = new Set(saved.map((e) => e.q));
       const rec = history.filter((e) => !savedSet.has(e.q));
-      $("recentList").innerHTML = rec.map((e) => item(e, "recent")).join("");
+      recentEntries = rec;
+      $("recentList").innerHTML = rec.map((e, i) => item(e, "recent", i)).join("");
       $("recentEmpty").hidden = rec.length > 0;
     });
   }
@@ -133,13 +136,20 @@
     $("q").focus();
   });
   $("saved").addEventListener("click", (e) => {
+    const pick = (el) => (el.dataset.kind === "saved" ? savedEntries : recentEntries)[Number(el.dataset.idx)];
     const runBtn = e.target.closest(".q-run");
-    if (runBtn) return run(runBtn.dataset.q, { history: runBtn.dataset.h === "1", fuzzy: runBtn.dataset.z !== "0", folder: runBtn.dataset.f || "all" });
+    if (runBtn) {
+      const entry = pick(runBtn);
+      if (!entry) return;
+      return run(entry.q, { history: !!entry.history, fuzzy: entry.fuzzy !== false, folder: entry.folder || "all", form: entry.form || null });
+    }
     const act = e.target.closest(".q-act");
     if (!act) return;
+    const entry = pick(act);
+    if (!entry) return;
     chrome.runtime.sendMessage({
       type: "toggleSaved",
-      entry: { q: act.dataset.q, history: act.dataset.h === "1", folder: act.dataset.f || "all" }
+      entry: { q: entry.q, form: entry.form || null, history: !!entry.history, fuzzy: entry.fuzzy !== false, folder: entry.folder || "all" }
     }, renderLists);
   });
 

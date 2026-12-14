@@ -87,7 +87,7 @@
   <div class="messagebar" id="dym" hidden></div>
   <div class="filters">
   <div class="termbar" id="termbar" hidden>
-    <span class="termbar-label" title="Each chip is one of your words, with how many emails show it. All of them count toward the score. Click a chip to switch the word off: scores are recalculated without it, and emails that only showed that word turn grey. Click again to switch it back on. Nothing is searched again.">Score using</span>
+    <span class="termbar-label has-tip" tabindex="0" aria-describedby="scoreUsingTip">Score using<span class="tip-q" aria-hidden="true">?</span><span class="tip-pop" id="scoreUsingTip" role="tooltip">Click a word chip to leave it out of the score without searching again. Emails matching only turned-off words turn grey.</span></span>
     <span id="termChips" class="term-chips"></span>
     <label class="hidegrey" title="Greyed emails are the ones whose only visible matches are words you switched off under Score using. Tick to remove them from the list. Does nothing while every word is switched on."><input type="checkbox" id="hideGrey"> Hide greyed emails</label>
   </div>

@@ -14,8 +14,9 @@ cp docs/PRIVACY.md "$OUT/listing/PRIVACY.md"
 cp extension/icons/icon128.png "$OUT/assets/icon128.png"
 cp docs/screenshots/*.png "$OUT/assets/screenshots/"
 cp docs/promo/*.png "$OUT/assets/promo/"
-sed "s/{{VERSION}}/$VERSION/g" docs/CHROME-DASHBOARD.md > "$OUT/CHROME-DASHBOARD.md"
-sed "s/{{VERSION}}/$VERSION/g" docs/STORE-SUBMISSION.md > "$OUT/README-FOR-BROWSER-AGENT.md"
+[ -f docs/CHROME-DASHBOARD.md ] && sed "s/{{VERSION}}/$VERSION/g" docs/CHROME-DASHBOARD.md > "$OUT/CHROME-DASHBOARD.md"
+[ -f docs/STORE-SUBMISSION.md ] && sed "s/{{VERSION}}/$VERSION/g" docs/STORE-SUBMISSION.md > "$OUT/README-FOR-BROWSER-AGENT.md"
+if [ -f docs/STORE-LISTING.md ]; then
 node -e '
   const fs = require("fs");
   const [out, ver] = [process.argv[1], process.argv[2]];
@@ -28,5 +29,6 @@ node -e '
   fs.writeFileSync(out + "/listing/release-notes.txt", section("What’s new in " + ver.replace(/\./g, "\\.") + "|What.s new in " + ver.replace(/\./g, "\\.")) + "\n");
   fs.copyFileSync("docs/STORE-LISTING.md", out + "/listing/STORE-LISTING.md");
 ' "$OUT" "$VERSION"
+fi
 (cd dist && zip -qr "store-submission-$VERSION.zip" "store-submission-$VERSION" -x "*.DS_Store")
 echo "Built dist/store-submission-$VERSION.zip"

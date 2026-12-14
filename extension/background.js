@@ -317,11 +317,15 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
   // email's text, so an email from the first pass that has an attachment but doesn't come back with
   // body:"word" has the word in its attachment. (If Outlook ignored body:, every email would come back
   // and nothing would be marked.)
-  // "Did you mean": words that aren't in the dictionary, with the closest common word.
+  // "Did you mean": words that aren't in the dictionary, with the closest common word (within 1 typo,
+  // matching what the typo pass actually searches in Outlook).
   const suggestions = [];
+  const deaccent = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   query.explain.filter((e) => /^(word|must|optional)$/.test(e.kind) && !/[\s:"*]/.test(e.text)).forEach((e) => {
     const fix = self.DeepSearch.suggest(e.text, 1)[0];
-    if (fix && !suggestions.some((x) => x.word === e.text)) suggestions.push({ word: e.text, fix });
+    if (fix && self.DeepSearch.lev(deaccent(fix), deaccent(e.text), 1) <= 1 && !suggestions.some((x) => x.word === e.text)) {
+      suggestions.push({ word: e.text, fix });
+    }
   });
   dlog("startJob", { id, raw, folder, history: !!history, fuzzy, force: !!force, mailbox,
     passes: passes.map((p) => [p.id, p.kql, p.fallback || null]) });
@@ -485,10 +489,12 @@ async function openResult({ jobId, key }) {
 
 // ---------- wiring ----------
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: "m365-deep-search",
-    title: "Deep search Outlook for “%s”",
-    contexts: ["selection"]
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: "m365-deep-search",
+      title: "Deep search Outlook for “%s”",
+      contexts: ["selection"]
+    }, () => { void chrome.runtime.lastError; });
   });
 });
 
@@ -508,7 +514,14 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   if (jobId) {
     activeOutlookJobs.delete(tabId);
     patchJob(jobId, { status: "error", error: "The Outlook tab was closed before the search finished." }).catch(() => {});
+    return;
   }
+  // If the MV3 service worker restarted mid-search, activeOutlookJobs may be empty: check session storage.
+  runningJobs().then((jobs) => {
+    jobs.filter((j) => j.outlookTabId === tabId).forEach((j) => {
+      patchJob(j.id, { status: "error", error: "The Outlook tab was closed before the search finished." }).catch(() => {});
+    });
+  }).catch(() => {});
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -611,10 +624,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     patchJob(msg.jobId, pt).then((j) => {
       if ((pt.status === "done" || pt.status === "error") && self.DSLog) {
         dlog("jobEnd", { id: msg.jobId, status: pt.status, count: j && j.count, error: pt.error });
-        self.DSLog.save(msg.jobId);
       }
       sendResponse({ ok: true });
     }).catch((e) => { dlog("jobProgress.error", { id: msg.jobId, error: String((e && e.message) || e) }); sendResponse({ ok: false }); });
+    return true;
+  }
+  if (msg.type === "downloadDebugLog") {
+    if (!self.DSLog) { sendResponse({ ok: false, error: "Debug logging is disabled in release builds." }); return; }
+    self.DSLog.save(msg.jobId || "latest").then(sendResponse).catch((e) => sendResponse({ ok: false, error: String(e) }));
     return true;
   }
   // Closing the results panel while its search runs stops that search (nothing from the interrupted
@@ -665,11 +682,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === "cacheStats") {
-    self.DSCache.stats().then(sendResponse);
+    self.DSCache.stats().then(sendResponse).catch(() => sendResponse({ searches: 0, parts: 0, history: 0, bytes: 0, rowsInMemory: 0 }));
     return true;
   }
   if (msg.type === "cacheClear") {
-    self.DSCache.clear().then(() => sendResponse({ ok: true }));
+    self.DSCache.clear().then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
     return true;
   }
   if (msg.type === "getSettings") {

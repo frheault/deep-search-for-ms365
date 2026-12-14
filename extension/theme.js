@@ -76,11 +76,19 @@ ${withAttr('data-theme="dark"')} { ${DARK} }
       }
     }
     current((t) => el.setAttribute("data-theme", resolve(t)));
+    let onChanged = null;
     try {
-      chrome.storage.onChanged.addListener((ch, area) => {
+      onChanged = (ch, area) => {
         if (area === "sync" && ch.theme) el.setAttribute("data-theme", resolve(ch.theme.newValue || "system"));
-      });
+      };
+      chrome.storage.onChanged.addListener(onChanged);
     } catch (e) { /* not in an extension context */ }
+    return () => {
+      if (onChanged) {
+        try { chrome.storage.onChanged.removeListener(onChanged); } catch (e) { /* ignore */ }
+        onChanged = null;
+      }
+    };
   }
 
   // "dark" or "light" from a CSS colour ("rgb(31, 31, 31)"), or "" when transparent/unknown.

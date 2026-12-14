@@ -271,7 +271,7 @@
     // The four filters only filter the results page, so they are not in the query text: keep them apart here.
     const flagsOf = (f) => (f ? ["attachments", "unread", "flagged", "important"].filter((k) => f[k]).join(",") + (f.inAttach === false ? ",noattach" : "") : "");
     const keyOf = (e) => e.q + "|" + (e.history ? 1 : 0) + "|" + (e.folder || "all") + "|" + flagsOf(e.form);
-    const targetKey = keyOf({ q: entry.q, history: !!entry.history, folder });
+    const targetKey = keyOf({ q: entry.q, history: !!entry.history, folder, form: entry.form });
     const prev = list.find((e) => keyOf(e) === targetKey);
     const item = {
       q: entry.q,

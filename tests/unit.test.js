@@ -23,11 +23,11 @@ test("+must with optional word", () => {
 });
 test("OR groups and parentheses", () => {
   const k = D.buildQuery("(contract OR agreement) signed", { includeSynonyms: false, stemming: false, wordForms: false }).kql;
-  assert.strictEqual(k, "((contract OR agreement)) AND signed");
+  assert.strictEqual(k, "(contract OR agreement) AND signed");
 });
 test("top-level -exclusion applies to the whole query", () => {
   const k = D.buildQuery("invoice OR receipt -draft", { includeSynonyms: false, stemming: false, wordForms: false }).kql;
-  assert.ok(/^\(\(invoice OR receipt\)\) AND NOT draft$/.test(k), k);
+  assert.ok(/^\(invoice OR receipt\) AND NOT draft$/.test(k), k);
 });
 test("curly quotes and invisible characters are cleaned", () => {
   const k = D.buildQuery("“annual review”​", {}).kql;
@@ -319,6 +319,40 @@ test("a real all-caps sender or subject is kept", () => {
   assert.deepStrictEqual(D.cleanRowLines(["IBM", "Your invoice", "preview text"]), ["IBM", "Your invoice", "preview text"]);
   assert.deepStrictEqual(D.cleanRowLines(["ISMRM/ISMRT", "Abstract submitted", "p"]), ["ISMRM/ISMRT", "Abstract submitted", "p"]);
   assert.deepStrictEqual(D.cleanRowLines(["Marie", "Externe offer", "p"]), ["Marie", "Externe offer", "p"]);
+});
+
+console.log("\naudit regressions");
+test("suggest does not truncate compound/technical terms by 2+ letters", () => {
+  assert.ok(!D.suggest("bundleseg", 3).includes("bundles"), D.suggest("bundleseg", 3).join(","));
+  const typosPass = D.buildPasses("+bundleseg from:etienne to:simon").find((p) => p.id === "typos");
+  assert.ok(typosPass && !/\bbundles\b/.test(typosPass.kql), typosPass && typosPass.kql);
+});
+test("plain-word fallback missing a +must term ranks below a structured match", () => {
+  const info = S.extractTerms('+bundleseg from:etienne to:simon received:"this year"');
+  const fb = S.scoreRow({
+    from: "St-Onge, Etienne",
+    subject: "Arriver Simon Allam au labo",
+    preview: "Envoyé à St-Onge, Etienne <etienne@uqo.ca> Objet : Re: Arriver Simon Allam au labo",
+    fallback: true
+  }, info, "quoted").score;
+  const real = S.scoreRow({
+    from: "St-Onge, Etienne",
+    subject: "Abstract IST",
+    preview: "we use a shared weighting profile across all bundleseg evaluation"
+  }, info, "exact").score;
+  assert.ok(fb < real, "fallback (" + fb + ") must rank below real match (" + real + ")");
+  assert.ok(fb <= 25, "fallback missing +must should be heavily penalized: " + fb);
+});
+test("formToQuery supports AND/OR and commas in Must have and Exact phrase", () => {
+  assert.strictEqual(D.formToQuery({ must: "budget, contract" }), "+budget +contract");
+  assert.strictEqual(D.formToQuery({ must: "budget OR forecast" }), "(budget OR forecast)");
+  assert.strictEqual(D.formToQuery({ must: "budget OR forecast, contract" }), "(budget OR forecast) AND +contract");
+  assert.strictEqual(D.formToQuery({ phrase: "tractography, connectome" }), '+"tractography" +"connectome"');
+  assert.strictEqual(D.formToQuery({ phrase: "annual review; q3 budget" }), '+"annual review" +"q3 budget"');
+  assert.strictEqual(D.formToQuery({ phrase: '"annual review" AND "q3 budget"' }), '+"annual review" +"q3 budget"');
+  assert.strictEqual(D.formToQuery({ phrase: "connectome OR tractography" }), '("connectome" OR "tractography")');
+  assert.strictEqual(D.formToQuery({ phrase: "connectome OR tractography", from: "sami, guillaume" }), '("connectome" OR "tractography") AND (from:sami OR from:guillaume)');
+  assert.strictEqual(D.formToQuery({ phrase: "annual review" }), '+"annual review"');
 });
 
 console.log("\n" + passed + " passed, " + failed + " failed");

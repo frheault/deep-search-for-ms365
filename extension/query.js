@@ -154,7 +154,7 @@
 
   // Light stemmer: strip common English and French endings, keep a stem of 4+ letters.
   const SUFFIXES = [
-    "ational", "ization", "fulness", "ements", "ations", "ements", "ement", "ation", "ments",
+    "ational", "ization", "fulness", "ements", "ations", "ement", "ation", "ments",
     "ment", "ings", "ing", "ers", "er", "ed", "es", "ly", "s",
     "euses", "euse", "eurs", "eur", "ées", "ée", "és", "é", "ions", "ion"
   ].sort((a, b) => b.length - a.length);
@@ -301,6 +301,8 @@
     const found = [];
     (d.byFirst.get(pw[0]) || []).forEach((c) => {
       if (Math.abs(c.plain.length - pw.length) > maxD) return;
+      // Don't strip 2+ trailing letters off a compound/technical term (e.g. "bundleseg" -> "bundles").
+      if (pw.length - c.plain.length >= 2 && pw.startsWith(c.plain)) return;
       const dist = c.plain === pw ? 0.5 : lev(c.plain, pw, maxD); // accents only: closest
       if (dist <= maxD) found.push({ w: c.w, dist, rank: c.rank });
     });
@@ -457,7 +459,7 @@
     if (s.wordForms && /^\d{2,4}$/.test(w)) all.push(w + "*");
     if (st) all.push(st + "*");
     synonyms.forEach((x) => all.push(...(s.wordForms && !/\s/.test(x) ? wordForms(x) : [x]).map(quote)));
-    const fixes = s.typosOn ? suggest(w, 3) : [];
+    const fixes = s.typosOn ? suggest(w, 3).filter((f) => lev(deaccent(f), deaccent(w), 1) <= 1) : [];
     const typos = s.typosOn ? Array.from(new Set([...fixes, ...typoVariants(w, Math.max(0, s.typos - fixes.length))])) : [];
     all.push(...typos);
     return { all, forms: forms.filter((f) => f !== w), stem: st, syn: synonyms, typos };
@@ -515,7 +517,11 @@
           explain.slice(before).forEach((e) => (e.kind = "not"));
           return c ? "NOT " + c : null;
         }
-        case "group": { const c = rec(n.child); return c ? "(" + c + ")" : null; }
+        case "group": {
+          const c = rec(n.child);
+          if (!c) return null;
+          return (n.child && (n.child.type === "or" || n.child.type === "group") && c.startsWith("(") && c.endsWith(")")) ? c : "(" + c + ")";
+        }
         case "or": {
           const parts = n.items.map((x) => rec(x)).filter(Boolean);
           return parts.length > 1 ? "(" + parts.join(" OR ") + ")" : parts[0] || null;
@@ -796,8 +802,45 @@
     f = f || {};
     const pre = f.where === "subject" ? "subject:" : f.where === "body" ? "body:" : "";
     const parts = [];
-    splitWords(f.must).forEach((w) => parts.push("+" + pre + w));
-    if (String(f.phrase || "").trim()) parts.push("+" + pre + '"' + String(f.phrase).replace(/"/g, "").trim() + '"');
+    const pushGroup = (grp) => {
+      if (parts.length && !/\bAND$/.test(parts[parts.length - 1])) parts.push("AND");
+      parts.push(grp);
+    };
+    const pushRequired = (tok) => {
+      if (parts.length && parts[parts.length - 1].startsWith("(")) parts.push("AND");
+      parts.push(tok);
+    };
+    // Must have: commas/semicolons/AND mean all; OR means either.
+    String(f.must || "").split(/[,;]+|\s+AND\s+/).map((x) => x.trim()).filter(Boolean).forEach((clause) => {
+      if (/\s+OR\s+/.test(clause)) {
+        const alts = clause.split(/\s+OR\s+/).map((a) => splitWords(a).map((w) => pre + w)).filter((a) => a.length)
+          .map((a) => a.length > 1 ? "(" + a.join(" AND ") + ")" : a[0]);
+        if (alts.length > 1) pushGroup("(" + alts.join(" OR ") + ")");
+        else if (alts.length === 1) pushRequired("+" + alts[0]);
+      } else {
+        splitWords(clause).filter((w) => !/^(AND|OR)$/.test(w)).forEach((w) => pushRequired("+" + pre + w));
+      }
+    });
+    // Exact phrase: commas/semicolons/AND mean all phrases; OR means either phrase.
+    const phraseRaw = String(f.phrase || "").trim();
+    if (phraseRaw) {
+      const stripQ = (s) => s.replace(/"/g, "").trim();
+      const fmtPhrase = (s) => pre + '"' + stripQ(s) + '"';
+      // Split on commas, semicolons, or AND (outside or between quotes).
+      const clauses = phraseRaw.split(/[,;]+|\s+AND\s+/).map((x) => x.trim()).filter(Boolean);
+      clauses.forEach((clause) => {
+        if (/\s+OR\s+/.test(clause)) {
+          const alts = clause.split(/\s+OR\s+/).map(stripQ).filter(Boolean).map(fmtPhrase);
+          if (alts.length > 1) pushGroup("(" + alts.join(" OR ") + ")");
+          else if (alts.length === 1) pushRequired("+" + alts[0]);
+        } else {
+          const quoted = [];
+          const rem = clause.replace(/"([^"]+)"/g, (_m, p) => { if (p.trim()) quoted.push(p.trim()); return ","; });
+          quoted.concat(rem.split(/[,;]+/).map(stripQ).filter((p) => p && !/^(AND|OR)$/.test(p)))
+            .forEach((p) => pushRequired("+" + fmtPhrase(p)));
+        }
+      });
+    }
     const any = splitWords(f.any).map((w) => pre + w);
     if (any.length === 1) parts.push((parts.length ? "AND " : "") + any[0]);
     else if (any.length > 1) parts.push((parts.length ? "AND " : "") + "(" + any.join(" OR ") + ")");

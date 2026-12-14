@@ -49,6 +49,13 @@
   .dsf-recent-run:hover { background: var(--ds-brand-tint); }
   .dsf-recent-run .ic { width: 14px; height: 14px; }
   .dsf-recent-meta { color: var(--ds-fg3); font: 11px/14px var(--ds-font); flex: none; }
+  .dsf-recent-star { flex: none; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: var(--ds-radius); background: transparent; color: var(--ds-brand-fg); cursor: pointer; padding: 0; }
+  .dsf-recent-star:hover { background: var(--ds-brand-tint); }
+  .dsf-recent-star .ic { width: 13px; height: 13px; }
+  .dsf-recent-tip { margin-top: 6px; padding: 5px 8px; border-radius: var(--ds-radius); background: var(--ds-brand-tint);
+    border: 1px solid var(--ds-brand-stroke); color: var(--ds-fg1); font: 11px/15px var(--ds-font); }
+  .dsf-recent-tip[hidden] { display: none; }
   .dsf-date-note { grid-column: 2; font-size: 11px; color: var(--ds-fg3); margin-top: -4px; }
   .dsf-preview { margin-top: 12px; padding: 8px 10px; border-radius: var(--ds-radius); background: var(--ds-bg3);
     color: var(--ds-fg2); font: 12px/16px var(--ds-mono); word-break: break-word; min-height: 16px;
@@ -96,7 +103,7 @@
       <tr><td><code>-draft</code></td><td>Leave out emails with this word</td></tr>
       <tr><td><code>q3 OR q4</code></td><td>Either word (capitals; <code>AND</code> works too)</td></tr>
       <tr><td><code>(q3 OR q4) budget</code></td><td>Group with parentheses</td></tr>
-      <tr><td><code>"annual review"</code></td><td>Exact phrase, no variants</td></tr>
+      <tr><td><code>"annual review"</code></td><td>Exact phrase (in the form: commas = <code>AND</code>, <code>OR</code> = either)</td></tr>
       <tr><td><code>budg*</code></td><td>Starts with</td></tr>
     </table>
     <h4>Where and when</h4>
@@ -187,9 +194,9 @@
   }
 
   const FIELDS = [
-    ["must", "Must have", "(AND)", "budget contract"],
+    ["must", "Must have", "(AND)", "budget, contract · a OR b"],
     ["any", "Any of", "(OR)", "q3 q4"],
-    ["phrase", "Exact phrase", '("")', "annual review"],
+    ["phrase", "Exact phrase", '("")', "annual review, q3 · a OR b"],
     ["exclude", "Exclude", "", "draft newsletter"],
     ["from", "From", "", "alice, bob = either · -name = not"],
     ["to", "To", "", "alice AND bob = both"]
@@ -284,7 +291,15 @@
     const recentBox = el("div", { class: "dsf-recent", hidden: "" });
     const recentTitle = el("div", { class: "dsf-recent-title" });
     const recentList = el("ul");
-    recentBox.append(recentTitle, recentList);
+    const recentTip = el("div", { class: "dsf-recent-tip", role: "status", hidden: "",
+      text: "To remove a favorite, click the Deep Search toolbar icon → Saved tab, or click Saved on its results page." });
+    let recentTipTimer = null;
+    const showRecentTip = () => {
+      recentTip.hidden = false;
+      clearTimeout(recentTipTimer);
+      recentTipTimer = setTimeout(() => { recentTip.hidden = true; }, 5500);
+    };
+    recentBox.append(recentTitle, recentList, recentTip);
 
     const preview = el("div", { class: "dsf-preview", "aria-live": "polite", title: "The search that will run" });
     const warn = el("div", { class: "dsf-warn", role: "alert", hidden: "", text: "Enter at least 3 characters to search." });
@@ -294,12 +309,13 @@
     container.appendChild(form);
     ensureStyle(form);
 
-    let historyItems = [];
+    let historyItems = [], savedItems = [];
     function loadHistory() {
       if (typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.sendMessage) return;
       try {
         chrome.runtime.sendMessage({ type: "getHistory" }, (res) => {
           if (chrome.runtime.lastError || !res) return;
+          savedItems = Array.isArray(res.saved) ? res.saved : [];
           historyItems = Array.isArray(res.history) ? res.history : [];
           renderRecent();
         });
@@ -339,21 +355,37 @@
       return raw ? raw.split(/\s+/).filter(Boolean) : [];
     }
     function renderRecent() {
-      if (!historyItems.length) { recentBox.hidden = true; return; }
+      if (!savedItems.length && !historyItems.length) { recentBox.hidden = true; return; }
       const toks = filterTokens();
       const v = values();
-      const matches = historyItems.filter((item) => {
+      const matchItem = (item) => {
         const hay = [item.q, item.folder, item.form ? Object.values(item.form).join(" ") : ""].join(" ").toLowerCase();
         if (v.folder && v.folder !== "all" && item.folder && item.folder !== v.folder) return false;
         return toks.every((t) => hay.includes(t));
-      }).filter((item, i, all) => all.findIndex((o) => o.q === item.q && (o.folder || "all") === (item.folder || "all")) === i) // same text twice = one line
-        .slice(0, 5);
+      };
+      const combined = savedItems.map((x) => Object.assign({ _saved: true }, x))
+        .concat(historyItems.map((x) => Object.assign({ _saved: false }, x)));
+      const matches = combined.filter(matchItem)
+        .filter((item, i, all) => all.findIndex((o) => o.q === item.q && (o.folder || "all") === (item.folder || "all")) === i) // same text twice = one line (saved wins)
+        .slice(0, 6);
       if (!matches.length) { recentBox.hidden = true; return; }
-      recentTitle.textContent = toks.length ? "Matching past searches" : "Recent searches (click to fill)";
+      const hasSaved = matches.some((m) => m._saved);
+      const hasRecent = matches.some((m) => !m._saved);
+      recentTitle.textContent = toks.length
+        ? "Matching saved & past searches"
+        : hasSaved && hasRecent ? "Saved & recent searches (click to fill)"
+        : hasSaved ? "Saved searches (click to fill)"
+        : "Recent searches (click to fill)";
       recentList.innerHTML = "";
       matches.forEach((item) => {
         const li = el("li");
-        const fillBtn = el("button", { type: "button", class: "dsf-recent-fill", title: "Fill form with this search" });
+        if (item._saved) {
+          const starBtn = el("button", { type: "button", class: "dsf-recent-star", title: "Saved search — click for how to remove",
+            "aria-label": "Saved search — how to remove", html: icon("starFilled") });
+          starBtn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); showRecentTip(); });
+          li.append(starBtn);
+        }
+        const fillBtn = el("button", { type: "button", class: "dsf-recent-fill", title: item._saved ? "Saved search — click to fill form" : "Fill form with this search" });
         fillBtn.append(el("span", { text: item.q }));
         if (item.folder && item.folder !== "all") {
           const fl = (root.DeepSearch.FOLDER_SCOPES || []).find(([k]) => k === item.folder);

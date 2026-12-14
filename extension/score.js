@@ -174,7 +174,7 @@
     if (!fields.length) fields.push("text");
     const annotated = {};
     fields.forEach((f) => (annotated[f] = annotate(row[f], info).filter((t) => t.word)));
-    const passW = PASS_W[passId] != null ? PASS_W[passId] : 0.5;
+    const passW = row.fallback ? PASS_W.any : (PASS_W[passId] != null ? PASS_W[passId] : 0.5);
     let total = 0, max = 0, missingMust = 0, matchedWords = 0, seenW = 0;
     const hits = [];
     const groups = new Map();
@@ -223,14 +223,14 @@
       } else if (!groupSeen) {
         // Not visible in sender/subject/preview: it must be in the body (or an attachment).
         groupBest = 0.9 * BODY_W * passW;
-        if (groupMust && passId === "any") missingMust++;
+        if (groupMust && (passId === "any" || row.fallback)) missingMust++;
       }
       total += weight * groupBest;
     });
     let score = max ? (total / max) * 100 : 0;
     if (max) score *= COVER_MIN + (1 - COVER_MIN) * (seenW / max);
     score += NEAR_PTS * nearness(annotated, info);
-    if (missingMust) score *= 0.6;
+    if (missingMust) score *= row.fallback ? 0.45 : 0.6;
     const all = norm([row.subject, row.from, row.preview, row.text].join(" "));
     if (info.nots.some((n) => all.includes(n.norm))) score *= 0.3;
     // Found only by the plain-word retry: the search's filters were not applied.

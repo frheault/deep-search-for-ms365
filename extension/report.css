@@ -218,11 +218,20 @@ tr.fresh td { animation: fresh 2s ease-out; }
 .sortby select:focus { outline: none; border-bottom: 2px solid var(--ds-brand-fg); }
 .termbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 0; font-size: 12px; }
 .termbar-label { color: var(--ds-fg2); }
+.termbar-label.has-tip { position: relative; display: inline-flex; align-items: center; gap: 4px; cursor: help; }
+.termbar-label .tip-q { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%;
+  border: 1px solid var(--ds-stroke1); color: var(--ds-fg3); font-size: 10px; font-weight: 600; line-height: 1; }
+.termbar-label .tip-pop { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30; width: 270px; padding: 7px 10px;
+  border-radius: var(--ds-radius); background: var(--ds-bg1); color: var(--ds-fg1); border: 1px solid var(--ds-stroke1);
+  box-shadow: var(--ds-shadow16); font: 400 12px/16px var(--ds-font); pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .12s; }
+.termbar-label.has-tip:hover .tip-pop, .termbar-label.has-tip:focus-visible .tip-pop { opacity: 1; visibility: visible; }
+.termbar-label.has-tip:focus-visible { outline: 2px solid var(--ds-fg1); outline-offset: 2px; border-radius: 3px; }
 .term-chips { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .term-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px; cursor: pointer;
   font: 12px/16px var(--ds-font); border: 1px solid var(--ds-brand-stroke); background: var(--ds-brand-tint); color: var(--ds-brand-fg); }
-.term-chip .ic { width: 12px; height: 12px; }
+.term-chip .ic { width: 12px; height: 12px; flex: none; }
 .term-chip[aria-pressed=false] { background: transparent; border-style: dashed; border-color: var(--ds-stroke1); color: var(--ds-fg3); text-decoration: line-through; }
+.term-chip[aria-pressed=false] .ic { visibility: hidden; }
 .term-chip:focus-visible { outline: 2px solid var(--ds-fg1); outline-offset: 1px; }
 .term-chip .n { font-variant-numeric: tabular-nums; opacity: .8; }
 .flagbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 6px 0 0; font-size: 12px; }

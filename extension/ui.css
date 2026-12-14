@@ -79,12 +79,14 @@ html:has(body.options) { background: var(--ds-canvas); }
 .card { background: var(--ds-bg1); border-radius: var(--ds-radius-l); box-shadow: var(--ds-shadow4); padding: 20px 24px; margin-bottom: 16px; }
 .card h2 { margin: 0 0 4px; font-size: 16px; line-height: 22px; font-weight: 600; }
 .card .sub { margin: 0 0 14px; color: var(--ds-fg2); font-size: 12px; line-height: 16px; }
-.field { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; align-items: center; margin: 10px 0; }
+.field { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; align-items: center; margin: 12px 0; }
 .field > span { color: var(--ds-fg1); }
-.field small { display: block; color: var(--ds-fg3); font-size: 12px; line-height: 16px; }
-.check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; cursor: pointer; }
-.check input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--ds-brand); }
-.check small { display: block; color: var(--ds-fg3); font-size: 12px; line-height: 16px; }
+.field small { display: block; color: var(--ds-fg3); font-size: 12px; line-height: 16px; margin-top: 2px; }
+.check { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; cursor: pointer; }
+.check input { width: 16px; height: 16px; flex: none; margin: 2px 0 0; accent-color: var(--ds-brand); }
+.check small { display: block; color: var(--ds-fg3); font-size: 12px; line-height: 16px; margin-top: 2px; }
+.field .check { margin: 0; align-items: center; }
+.field .check input { margin: 0; }
 .seg { display: inline-flex; border: 1px solid var(--ds-stroke1); border-radius: var(--ds-radius); overflow: hidden; }
 .seg label { margin: 0; position: relative; }
 .seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none; }
@@ -102,7 +104,7 @@ html:has(body.options) { background: var(--ds-canvas); }
 .q-warn { margin-top: 6px; font-size: 12px; line-height: 16px; color: var(--ds-danger, #c4314b); }
 .q-warn[hidden] { display: none; }
 .fine { color: var(--ds-fg3); font-size: 12px; line-height: 16px; margin-top: 24px; }
-.field select, .field input { width: 100%; min-width: 0; }
+.field select, .field input:not([type=checkbox]):not([type=radio]) { width: 100%; min-width: 0; }
 .seg { justify-self: start; }
 @media (max-width: 600px) {
   .opt-main { padding: 0 12px; margin: 16px auto 32px; }
