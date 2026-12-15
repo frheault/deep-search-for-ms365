@@ -902,7 +902,7 @@
     }
     const order = msgs.map((_, i) => i).sort((a, b) => (msgs[a].kind === "warn" ? 0 : 1) - (msgs[b].kind === "warn" ? 0 : 1) || a - b);
     const keep = Math.max(1, order.filter((i) => msgs[i].kind === "warn").length);
-    const folded = order.length - keep;
+    const folded = Math.max(0, order.length - keep);
     const dymNodes = order.map((i, n) => {
       const m = msgs[i];
       return el("div", { class: "msg " + m.kind + (n >= keep ? " more" : "") }, [ic(m.iconName), el("span", null, m.kids)]);
@@ -937,6 +937,7 @@
   }
   function finishDock() {
     toDock("expand"); // results are in: make sure a collapsed dock opens again
+    renderSteps();
     renderMessages();
     stopLoading();
     clearInterval(watchdogTimer);

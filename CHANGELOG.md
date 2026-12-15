@@ -1,9 +1,10 @@
 # Changelog
 
 ## 4.0.4
-- AMO validation & DOM security: eliminated all 33 Firefox Add-on Developer Hub validation warnings (`0 errors, 0 warnings, 0 notices`).
+- AMO validation & DOM security: eliminated all 33 Firefox Add-on Developer Hub validation warnings (`0 errors, 0 warnings, 0 notices`) and added an `npm run lint:amo` (`addons-linter --warnings-as-errors`) gate in GitHub Actions CI.
 - Pure DOM construction: replaced all 32 `innerHTML`/`outerHTML` assignments across `icons.js`, `form.js`, `popup.js`, `content.js`, and `report.js` with `createElement`/`createElementNS`, `textContent`, `replaceChildren`, and `replaceWith`; added `DeepScore.highlightNodes()` in `score.js` for safe DOM highlighting (benefiting Chrome, Edge, and Firefox alike).
 - Firefox compatibility: kept `gecko.strict_min_version` at `140.0` (preserving Firefox ESR 140 support on desktop) and set `gecko_android.strict_min_version` to `142.0` in `scripts/build.sh` for `data_collection_permissions`.
+- Search reliability & report fixes: awaited pending background `restoreList` at the start of `collect()` so rapid back-to-back searches can't overwrite Pass 0; fixed `runInOutlook()` `didMove()` and retry loop to detect "no results" and avoid 3 s stalls / duplicate Enter submissions; fixed `#steps` final status update in `finishDock()` and clamped folded notes count to prevent hidden `"-1 more notes ▾"` rendering. Added Microsoft Edge Add-ons badge to `README.md`.
 
 ## 4.0.3
 - Light theme & live theme sync: fixed invisible Deep Search button in Outlook's light-mode search bar using ancestor surface-shade detection (`.m365ds-light`); live Light/Dark switches in Outlook Settings now immediately update the search-bar button, dropdown form, dock header, docked results iframe, and search banner without reloading.

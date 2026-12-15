@@ -2,6 +2,7 @@
 
 [![Available in the Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-Install-4285F4?logo=google-chrome&logoColor=white)](https://chromewebstore.google.com/detail/deep-search-for-outlook/hlkchodfdpagbngfloldplecdpbkepii)
 [![Chrome Web Store Version](https://img.shields.io/chrome-web-store/v/hlkchodfdpagbngfloldplecdpbkepii)](https://chromewebstore.google.com/detail/deep-search-for-outlook/hlkchodfdpagbngfloldplecdpbkepii)
+[![Available in Microsoft Edge Add-ons](https://img.shields.io/badge/Edge%20Add--ons-Install-0078D7?logo=microsoft-edge&logoColor=white)](https://microsoftedge.microsoft.com/addons/detail/deep-search-for-outlook/kobgnfaabopjjfbbliddkikpenfcbami)
 [![CI](https://github.com/frheault/deep-search-for-ms365/actions/workflows/ci.yml/badge.svg)](https://github.com/frheault/deep-search-for-ms365/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/frheault/deep-search-for-ms365)](LICENSE)
 ![Manifest V3](https://img.shields.io/badge/Manifest-V3-blue)
@@ -31,7 +32,8 @@ Outlook search requires exact prefixes, prioritizes "Top results" over date orde
 
 ## Install
 
-- **Chrome / Edge**: Install from the [Chrome Web Store](https://chromewebstore.google.com/detail/deep-search-for-outlook/hlkchodfdpagbngfloldplecdpbkepii).
+- **Chrome**: Install from the [Chrome Web Store](https://chromewebstore.google.com/detail/deep-search-for-outlook/hlkchodfdpagbngfloldplecdpbkepii).
+- **Edge**: Install from [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/deep-search-for-outlook/kobgnfaabopjjfbbliddkikpenfcbami).
 - **Firefox / manual install**: See [Local installation](#local-installation) below.
 
 ## Local installation

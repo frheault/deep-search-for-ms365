@@ -121,7 +121,8 @@
     const didMove = () => {
       const rowsNow = findRows().map(rowKey).join("|");
       return (/\/search\b/i.test(location.pathname) && location.pathname + location.search !== pathBefore) ||
-        (!!rowsNow && rowsNow !== rowsBefore);
+        (!!rowsNow && rowsNow !== rowsBefore) ||
+        noResultsShown();
     };
     if (submitBtn) {
       submitBtn.click();
@@ -138,14 +139,15 @@
       // Submit once: click the button only if Enter visibly did nothing.
       await sleep(500);
       // Focusing the search box often hides the message list behind suggestions, so "no rows" is not
-      // proof the search ran. Only a search page, or a different non-empty list, counts.
+      // proof the search ran. Only a search page, a different non-empty list, or a "no results" notice counts.
       moved = didMove();
       submitBtn = moved ? null : findSearchSubmit(input);
       // A freshly opened Outlook tab (open in tab/window) shows the search button a moment after the
       // box is used, and the synthetic Enter rarely submits: wait for the button instead of giving up.
       for (let i = 0; !moved && !submitBtn && i < 10; i++) {
         await sleep(300);
-        submitBtn = findSearchSubmit(input);
+        moved = didMove();
+        if (!moved) submitBtn = findSearchSubmit(input);
       }
       if (submitBtn) { submitBtn.click(); clickedButton = true; }
       else if (!moved) {
@@ -921,6 +923,10 @@
     };
 
     const onHidden = (hidden) => report(jobId, { outlookHidden: hidden });
+    if (restoring) {
+      await restoring;
+      if (cancelled()) return;
+    }
     const me = myDisplayName();
     if (me) report(jobId, { me });
     setActiveFavicon(true);
