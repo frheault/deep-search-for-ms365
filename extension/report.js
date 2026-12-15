@@ -46,18 +46,30 @@
       }
     });
   }
-  const I = DSIcons;
-  $("newSearch").innerHTML = I.add + "<span>New search</span>";
-  $("settings").innerHTML = I.settings;
-  $("refresh").innerHTML = I.history + "<span>Refresh</span>";
-  $("csv").innerHTML = I.download + "<span>Export</span>";
+  function el(tag, attrs, kids) {
+    const e = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => {
+      if (k === "text") e.textContent = v; else if (v != null && v !== false) e.setAttribute(k, String(v));
+    });
+    (kids || []).forEach((k) => {
+      if (k == null || k === false) return;
+      e.appendChild(typeof k === "string" || typeof k === "number" ? document.createTextNode(String(k)) : k);
+    });
+    return e;
+  }
+  const ic = (name, attrs) => DSIcons.el(name, attrs);
+
+  $("newSearch").replaceChildren(ic("add"), el("span", { text: "New search" }));
+  $("settings").replaceChildren(ic("settings"));
+  $("refresh").replaceChildren(ic("history"), el("span", { text: "Refresh" }));
+  $("csv").replaceChildren(ic("download"), el("span", { text: "Export" }));
   if (DBG) {
     const logBtn = document.createElement("button");
     logBtn.type = "button";
     logBtn.className = "ds-btn";
     logBtn.id = "downloadLog";
     logBtn.title = "Download the debug log for this session (debug builds only).";
-    logBtn.innerHTML = I.download + "<span>Debug log</span>";
+    logBtn.replaceChildren(ic("download"), el("span", { text: "Debug log" }));
     logBtn.addEventListener("click", () => {
       chrome.runtime.sendMessage({ type: "downloadDebugLog", jobId }, (res) => {
         if (chrome.runtime.lastError || !res || !res.ok) toast((res && res.error) || "Could not save debug log.");
@@ -66,9 +78,9 @@
     });
     $("csv").insertAdjacentElement("afterend", logBtn);
   }
-  $("save").innerHTML = I.star + "<span>Save search</span>";
-  $("legendAttach").innerHTML = I.attach + "in an attachment";
-  $("filterIcon").outerHTML = I.filter;
+  $("save").replaceChildren(ic("star"), el("span", { text: "Save search" }));
+  $("legendAttach").replaceChildren(ic("attach"), document.createTextNode("in an attachment"));
+  $("filterIcon").replaceWith(ic("filter"));
   $("helpSlot").appendChild(DeepSearchForm.helpButton());
   $("settings").addEventListener("click", () => {
     if (chrome.runtime.openOptionsPage) chrome.runtime.openOptionsPage();
@@ -79,20 +91,20 @@
   // ---------- messages under the progress bar ----------
   // "tips": how to search better.  "playful": light, original jokes.  "off": status only.
   const TIPS = [
-    "Put <code>+</code> before a word that must appear: <code>+invoice</code>",
-    "Leave a word out with a minus: <code>-newsletter</code>",
-    "Use <code>OR</code> in capitals for either word: <code>q3 OR q4</code>",
-    "Quotes find an exact phrase: <code>\"annual review\"</code> (separate multiple with commas or <code>OR</code>)",
-    "In Must be exact or Must be similar, commas mean <code>AND</code> and <code>OR</code> means either",
-    "Star a search with <b>Save search</b> to pin it at the top of Outlook\u2019s <code>\u25be</code> menu",
-    "<code>subject:budget</code> looks only in subject lines",
-    "<code>from:marie</code> and <code>to:bob</code> narrow by people",
-    "<code>received:\"last week\"</code> limits the date range",
-    "<code>hasattachments:yes</code> finds emails with files",
-    "Press <code>/</code> on the results page to filter them",
-    "Select any result to open the email in Outlook",
-    "Misspelled words are matched to the closest common word",
-    "Scores weigh exact vs similar words, subject vs preview, and how many times a word appears"
+    ["Put ", ["code", "+"], " before a word that must appear: ", ["code", "+invoice"]],
+    ["Leave a word out with a minus: ", ["code", "-newsletter"]],
+    ["Use ", ["code", "OR"], " in capitals for either word: ", ["code", "q3 OR q4"]],
+    ["Quotes find an exact phrase: ", ["code", '"annual review"'], " (separate multiple with commas or ", ["code", "OR"], ")"],
+    ["In Must be exact or Must be similar, commas mean ", ["code", "AND"], " and ", ["code", "OR"], " means either"],
+    ["Star a search with ", ["b", "Save search"], " to pin it at the top of Outlook\u2019s ", ["code", "\u25be"], " menu"],
+    [["code", "subject:budget"], " looks only in subject lines"],
+    [["code", "from:marie"], " and ", ["code", "to:bob"], " narrow by people"],
+    [["code", 'received:"last week"'], " limits the date range"],
+    [["code", "hasattachments:yes"], " finds emails with files"],
+    ["Press ", ["code", "/"], " on the results page to filter them"],
+    ["Select any result to open the email in Outlook"],
+    ["Misspelled words are matched to the closest common word"],
+    ["Scores weigh exact vs similar words, subject vs preview, and how many times a word appears"]
   ];
   const PLAYFUL = [
     "Untangling reply-all chains\u2026", "Politely skipping out-of-office replies\u2026",
@@ -107,24 +119,31 @@
     (w) => "Asking around about \u201c" + w + "\u201d\u2026"
   ];
   let tipTimer = null, lastTip = "", tipIndex = Math.floor(Math.random() * TIPS.length);
-  function esc0(s) { return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+  function buildTipNodes(parts) {
+    return parts.map((p) => (Array.isArray(p) ? el(p[0], { text: p[1] }) : document.createTextNode(p)));
+  }
   function nextTip() {
     const mode = settings.loadingMessages || "tips";
-    let html = "";
-    if (mode === "tips") { tipIndex = (tipIndex + 1) % TIPS.length; html = "<b>Tip</b> \u00a0" + TIPS[tipIndex]; }
-    else if (mode === "playful") {
+    let parts = [];
+    let key = "";
+    if (mode === "tips") {
+      tipIndex = (tipIndex + 1) % TIPS.length;
+      key = "tip:" + tipIndex;
+      parts = [["b", "Tip"], " \u00a0"].concat(TIPS[tipIndex]);
+    } else if (mode === "playful") {
       const words = info ? info.terms.map((t) => t.text).filter((w) => w.length >= 4) : [];
       do {
-        html = words.length && Math.random() < 0.35
-          ? esc0(PLAYFUL_WORD[Math.floor(Math.random() * PLAYFUL_WORD.length)](words[Math.floor(Math.random() * words.length)]))
-          : esc0(PLAYFUL[Math.floor(Math.random() * PLAYFUL.length)]);
-      } while (html === lastTip);
+        key = words.length && Math.random() < 0.35
+          ? PLAYFUL_WORD[Math.floor(Math.random() * PLAYFUL_WORD.length)](words[Math.floor(Math.random() * words.length)])
+          : PLAYFUL[Math.floor(Math.random() * PLAYFUL.length)];
+      } while (key === lastTip);
+      parts = [key];
     }
-    lastTip = html;
-    const el = $("tip");
-    el.classList.add("fade");
-    setTimeout(() => { el.innerHTML = html; el.classList.remove("fade"); }, 200);
-    $("dockTip").innerHTML = html;
+    lastTip = key;
+    const tipEl = $("tip");
+    tipEl.classList.add("fade");
+    setTimeout(() => { tipEl.replaceChildren(...buildTipNodes(parts)); tipEl.classList.remove("fade"); }, 200);
+    $("dockTip").replaceChildren(...buildTipNodes(parts));
   }
   let tipsRunning = false;
   function startLoading() {
@@ -158,14 +177,14 @@
         g.ids.push(i); g.count += counts[i];
       } else lines.push({ ids: [i], count: counts[i], label: p.label });
     });
-    $("steps").innerHTML = lines.map((l) => {
+    const stepItems = lines.map((l) => {
       const states = [];
       l.ids.forEach((k) => states.push(stateOf(k)));
       const state = states.every((x) => x === "done") ? "done" : states.some((x) => x === "active") ? "active" : states.some((x) => x === "done") ? "active" : "todo";
       const label = l.slice
         ? "Split by date" + (state === "active" ? " (" + (states.filter((x) => x === "done").length + 1) + " of " + states.length + ")" : "")
         : l.label;
-      const iconHtml = state === "done" ? I.checkCircle : state === "active" ? '<span class="spinner"></span>' : I.circle;
+      const iconNode = state === "done" ? ic("checkCircle") : state === "active" ? el("span", { class: "spinner" }) : ic("circle");
       let count = "";
       if (state !== "todo") {
         const info = job.passInfo || {};
@@ -185,21 +204,32 @@
         else count = l.count + " new" + (already ? " \u00b7 " + already + " already found" : "") +
           (dupStop && finished ? " \u00b7 stopped early: only emails already found" : "");
       }
-      return '<li class="' + state + '">' + iconHtml + "<span>" + esc(label) + '</span><span class="count" title="New = emails first found by this pass. Already found = emails Outlook returned again that an earlier pass had listed.">' + count + "</span></li>";
-    }).join("") + attachStepHtml(ended);
+      return el("li", { class: state }, [
+        iconNode,
+        el("span", { text: label }),
+        el("span", {
+          class: "count",
+          title: "New = emails first found by this pass. Already found = emails Outlook returned again that an earlier pass had listed.",
+          text: count
+        })
+      ]);
+    });
+    const attachLi = attachStepNode(ended);
+    if (attachLi) stepItems.push(attachLi);
+    $("steps").replaceChildren(...stepItems);
   }
 
   // The attachment step: listed once a word needs checking.
-  function attachStepHtml(ended) {
+  function attachStepNode(ended) {
     const a = job.attach, active = job.phase === "attach" && job.status === "running";
-    if (!active && !a) return "";
+    if (!active && !a) return null;
     const state = active ? "active" : "done";
-    const icon = state === "done" ? I.checkCircle : '<span class="spinner"></span>';
-    const count = active ? "checking \u201c" + esc(job.passLabel || "") + "\u201d"
+    const iconNode = state === "done" ? ic("checkCircle") : el("span", { class: "spinner" });
+    const count = active ? "checking \u201c" + (job.passLabel || "") + "\u201d"
       : a.unsupported ? "skipped: Outlook didn\u2019t answer"
-      : Object.keys(a.terms || {}).map((t) => "\u201c" + esc(t) + "\u201d in " + a.terms[t] + " attachment" + (a.terms[t] === 1 ? "" : "s"))
-          .concat((a.unknown || []).map((t) => "\u201c" + esc(t) + "\u201d: couldn\u2019t tell")).join(", ");
-    return '<li class="' + state + '">' + icon + "<span>Words in attachments</span><span class=\"count\">" + count + "</span></li>";
+      : Object.keys(a.terms || {}).map((t) => "\u201c" + t + "\u201d in " + a.terms[t] + " attachment" + (a.terms[t] === 1 ? "" : "s"))
+          .concat((a.unknown || []).map((t) => "\u201c" + t + "\u201d: couldn\u2019t tell")).join(", ");
+    return el("li", { class: state }, [iconNode, el("span", { text: "Words in attachments" }), el("span", { class: "count", text: count })]);
   }
   const PHASE = {
     start: () => "Getting ready",
@@ -215,18 +245,18 @@
   };
 
   // ---------- rendering ----------
-  function esc(s) {
-    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  }
   function renderChips() {
     const q = DeepSearch.buildQuery(job.raw, settings);
     const chips = [];
-    info.terms.forEach((t) => chips.push('<span class="tag' + (t.must ? " must" : "") + '" title="' +
-      (t.must ? "Must have" : "Search word") + '">' + esc(t.phrase ? "“" + t.text + "”" : t.text) + "</span>"));
-    info.nots.forEach((t) => chips.push('<span class="tag not" title="Excluded">' + esc(t.text) + "</span>"));
+    info.terms.forEach((t) => chips.push(el("span", {
+      class: "tag" + (t.must ? " must" : ""),
+      title: t.must ? "Must have" : "Search word",
+      text: t.phrase ? "\u201c" + t.text + "\u201d" : t.text
+    })));
+    info.nots.forEach((t) => chips.push(el("span", { class: "tag not", title: "Excluded", text: t.text })));
     q.explain.filter((e) => e.kind === "filter" && !/^from:/i.test(e.text))
-      .forEach((e) => chips.push('<span class="tag filter">' + esc(e.text) + "</span>"));
-    $("chips").innerHTML = chips.join("");
+      .forEach((e) => chips.push(el("span", { class: "tag filter", text: e.text })));
+    $("chips").replaceChildren(...chips);
     document.title = job.raw + " - Deep Search";
     $("queryText").textContent = job.raw;
   }
@@ -261,13 +291,15 @@
     const states = groups.map(stateOf);
     const attaching = job.phase === "attach";
     const cur = attaching ? groups.length : Math.min(groups.length, states.filter((x) => x === "done").length + 1);
-    box.innerHTML = states.map((x) => "<i" + (x ? ' class="' + x + '"' : "") + "></i>").join("") +
-      "<span>" + (attaching ? "Checking attachments" : "Step " + cur + " of " + groups.length) + "</span>";
+    box.replaceChildren(
+      ...states.map((x) => el("i", x ? { class: x } : null)),
+      el("span", { text: attaching ? "Checking attachments" : "Step " + cur + " of " + groups.length })
+    );
     box.title = (PHASE[job.phase] || PHASE.start)(job);
     box.hidden = false;
   }
 
-  function hitsHtml(hits, r) {
+  function hitsNodes(hits, r) {
     const clip = !!(r && r.attachment);
     const seen = new Set();
     const okGroups = new Set(hits.filter((h) => h.kind).map((h) => h.group));
@@ -276,20 +308,37 @@
       .map((h) => {
         const label = h.phrase ? "\u201c" + h.term + "\u201d" : h.term;
         if (h.kind) {
-          return '<span class="hit ' + h.kind + (off.has(h.norm) ? " off" : "") + '" title="' +
-            esc((h.phrase ? "Exact phrase, " : "") + DeepScore.KIND_LABEL[h.kind]) +
-            (h.count > 1 ? ", " + h.count + " times" : "") + (off.has(h.norm) ? " (switched off)" : "") + '">' + esc(label) + "</span>";
+          return el("span", {
+            class: "hit " + h.kind + (off.has(h.norm) ? " off" : ""),
+            title: (h.phrase ? "Exact phrase, " : "") + DeepScore.KIND_LABEL[h.kind] +
+              (h.count > 1 ? ", " + h.count + " times" : "") + (off.has(h.norm) ? " (switched off)" : ""),
+            text: label
+          });
         }
         if (h.attach) {
-          return '<span class="hit attach" title="In an attachment: Outlook found this in one of the email\u2019s attachments.">' + I.attach + esc(label) + "</span>";
+          return el("span", {
+            class: "hit attach",
+            title: "In an attachment: Outlook found this in one of the email\u2019s attachments."
+          }, [ic("attach"), label]);
         }
         if (h.phrase) {
-          return '<span class="hit miss" title="Exact phrase not shown in the sender, subject or preview (may be further down the email body, or not present).">' + esc(label) + " (not shown)</span>";
+          return el("span", {
+            class: "hit miss",
+            title: "Exact phrase not shown in the sender, subject or preview (may be further down the email body, or not present).",
+            text: label + " (not shown)"
+          });
         }
         return clip
-          ? '<span class="hit miss clip" title="Not in the sender, subject or preview. This email has an attachment: the word may be in it (or further down the email).">' + I.attach + esc(label) + "?</span>"
-          : '<span class="hit miss" title="Not in the sender, subject or preview. It may be further down the email, so it counts for little.">' + esc(label) + "?</span>";
-      }).join("");
+          ? el("span", {
+              class: "hit miss clip",
+              title: "Not in the sender, subject or preview. This email has an attachment: the word may be in it (or further down the email)."
+            }, [ic("attach"), label + "?"])
+          : el("span", {
+              class: "hit miss",
+              title: "Not in the sender, subject or preview. It may be further down the email, so it counts for little.",
+              text: label + "?"
+            });
+      });
   }
   // Attachment, unread, flagged and important filters. Outlook applies the ones typed in the search;
   // these also work on the results page. A plain-word retry ignores them, so those emails are checked
@@ -468,47 +517,97 @@
     const byScore = k === "score" && d < 0;
     const firstWeak = byScore ? list.findIndex((r) => (Number(r.score) || 0) < WEAK) : -1;
     const weakN = firstWeak > 0 ? list.length - firstWeak : 0;
-    $("tbody").innerHTML = list.map((r, idx) => {
+    const frag = document.createDocumentFragment();
+    const when = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
+    list.forEach((r, idx) => {
       const weak = weakN && idx >= firstWeak;
-      const divider = weakN && idx === firstWeak
-        ? '<tr class="divider" aria-hidden="true"><td colspan="7">Weaker matches (' + weakN + "): few or none of your words show</td></tr>" : "";
-      const icons = (r.attachment ? I.attach.replace('class="ic"', 'class="ic" role="img" aria-label="Has attachment"') : "") +
-        (r.flagged ? I.flag.replace('class="ic"', 'class="ic flag" role="img" aria-label="Flagged"') : "");
+      if (weakN && idx === firstWeak) {
+        frag.appendChild(el("tr", { class: "divider", "aria-hidden": "true" }, [
+          el("td", { colspan: "7", text: "Weaker matches (" + weakN + "): few or none of your words show" })
+        ]));
+      }
       const cls = [r.unread ? "unread" : "", fresh.has(r.key) ? "fresh" : "", r.grey ? "grey" : "", r.gone ? "gone" : "", weak ? "weak" : ""].filter(Boolean).join(" ");
-      const when = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
-      const badge = r.isNew ? '<span class="badge new" title="Not in this search\u2019s results on ' + esc(when(r.newSince)) + '">New</span>' : "";
       const p = (job.passes || [])[r.pass] || {};
       const scoreNum = Math.max(0, Math.min(100, Number(r.score) || 0));
       const occNum = Math.max(0, Number(r.occ) || 0);
       const passNum = Math.max(0, Number(r.pass) || 0);
       const band = scoreNum >= 75 ? " s4" : scoreNum >= 50 ? " s3" : scoreNum >= 25 ? " s2" : " s1";
       const isMe = meName && sameName(r.from, meName);
-      return divider + '<tr tabindex="0" data-key="' + esc(r.key) + '"' + (cls ? ' class="' + cls + '"' : "") + ">" +
-        '<td class="num"><div class="score' + band + '"><span class="meter"><i style="width:' + scoreNum + '%"></i></span>' + scoreNum + "</div></td>" +
-        '<td class="date" data-ts="' + esc(r.ts || "") + '" title="' + esc(r.ts ? new Date(r.ts).toLocaleString() : r.date) + '">' + esc(fmtDate(r)) + "</td>" +
-        '<td class="from" title="' + esc(r.from) + (isMe ? " (you)" : "") + '">' + (isMe ? '<span class="me">Me</span>' : DeepScore.highlight(r.from, ai)) + "</td>" +
-        '<td><span class="subj">' + badge + '<span class="subjtext">' + DeepScore.highlight(r.subject || "(no subject)", ai) + "</span>" +
-        icons + "</span>" +
-        '<span class="prev">' + DeepScore.highlight(r.preview || (r.subject ? "" : r.text), ai) + "</span></td>" +
-        '<td><div class="hits">' + hitsHtml(r.hits, r) + "</div></td>" +
-        '<td class="num occ">' + occNum + "</td>" +
-        '<td class="pass-col">' + (r.gone
-          ? '<span class="pass gone" title="Matched on ' + esc(when(r.cachedAt)) + ', but Outlook did not return it this time: deleted, moved, or no longer matching.">Not found now</span>'
-          : r.cached === "related" && !r.confirmed
-          ? '<span class="pass cachedp" title="Known to match every part of this search from earlier searches. Waiting for Outlook to confirm.">Related search</span>'
-          : r.cached === "earlier" && !r.confirmed
-          ? '<span class="pass cachedp" title="From this search on ' + esc(when(r.cachedAt)) + '. Waiting for Outlook to confirm.">Earlier search</span>'
-          : attachOnly(r)
-          ? '<span class="pass attachp" title="' + (r.hits.some((h) => h.attach)
-              ? "Your words are not in this email\u2019s text: Outlook found them in its attachment."
-              : "Your words don\u2019t show in the sender, subject or preview, and the email has an attachment: they are most likely in the attachment.") +
-            '">' + I.attach + "In attachment</span>"
-          : r.fallback
-          ? '<span class="pass warn" title="Found by retrying as plain words: this search\u2019s filters (people, dates, categories\u2026) were not applied to this email. Check it.">' + I.warning + "Plain words</span>"
-          : '<span class="pass p' + passNum + '" title="' + esc(p.label || "") + '">' + esc(passLabel(p, r)) + "</span>") +
-        '<span class="openhint" title="Open in Outlook">' + I.open + "</span></td>" +
-        "</tr>";
-    }).join("");
+
+      const meterFill = el("i");
+      meterFill.style.width = scoreNum + "%";
+      const scoreTd = el("td", { class: "num" }, [
+        el("div", { class: "score" + band }, [el("span", { class: "meter" }, [meterFill]), String(scoreNum)])
+      ]);
+
+      const dateTd = el("td", {
+        class: "date",
+        "data-ts": r.ts || "",
+        title: r.ts ? new Date(r.ts).toLocaleString() : (r.date || ""),
+        text: fmtDate(r)
+      });
+
+      const fromTd = el("td", {
+        class: "from",
+        title: (r.from || "") + (isMe ? " (you)" : "")
+      }, [isMe ? el("span", { class: "me", text: "Me" }) : DeepScore.highlightNodes(r.from, ai)]);
+
+      const subjSpan = el("span", { class: "subj" }, [
+        r.isNew ? el("span", { class: "badge new", title: "Not in this search\u2019s results on " + when(r.newSince), text: "New" }) : null,
+        el("span", { class: "subjtext" }, [DeepScore.highlightNodes(r.subject || "(no subject)", ai)]),
+        r.attachment ? ic("attach", { role: "img", "aria-label": "Has attachment" }) : null,
+        r.flagged ? ic("flag", { class: "ic flag", role: "img", "aria-label": "Flagged" }) : null
+      ]);
+      const prevSpan = el("span", { class: "prev" }, [DeepScore.highlightNodes(r.preview || (r.subject ? "" : r.text), ai)]);
+      const subjTd = el("td", null, [subjSpan, prevSpan]);
+
+      const hitsTd = el("td", null, [el("div", { class: "hits" }, hitsNodes(r.hits, r))]);
+      const occTd = el("td", { class: "num occ", text: String(occNum) });
+
+      let passBadge;
+      if (r.gone) {
+        passBadge = el("span", {
+          class: "pass gone",
+          title: "Matched on " + when(r.cachedAt) + ", but Outlook did not return it this time: deleted, moved, or no longer matching.",
+          text: "Not found now"
+        });
+      } else if (r.cached === "related" && !r.confirmed) {
+        passBadge = el("span", {
+          class: "pass cachedp",
+          title: "Known to match every part of this search from earlier searches. Waiting for Outlook to confirm.",
+          text: "Related search"
+        });
+      } else if (r.cached === "earlier" && !r.confirmed) {
+        passBadge = el("span", {
+          class: "pass cachedp",
+          title: "From this search on " + when(r.cachedAt) + ". Waiting for Outlook to confirm.",
+          text: "Earlier search"
+        });
+      } else if (attachOnly(r)) {
+        passBadge = el("span", {
+          class: "pass attachp",
+          title: r.hits.some((h) => h.attach)
+            ? "Your words are not in this email\u2019s text: Outlook found them in its attachment."
+            : "Your words don\u2019t show in the sender, subject or preview, and the email has an attachment: they are most likely in the attachment."
+        }, [ic("attach"), "In attachment"]);
+      } else if (r.fallback) {
+        passBadge = el("span", {
+          class: "pass warn",
+          title: "Found by retrying as plain words: this search\u2019s filters (people, dates, categories\u2026) were not applied to this email. Check it."
+        }, [ic("warning"), "Plain words"]);
+      } else {
+        passBadge = el("span", { class: "pass p" + passNum, title: p.label || "", text: passLabel(p, r) });
+      }
+      const passTd = el("td", { class: "pass-col" }, [
+        passBadge,
+        el("span", { class: "openhint", title: "Open in Outlook" }, [ic("open")])
+      ]);
+
+      frag.appendChild(el("tr", { tabindex: "0", "data-key": r.key, class: cls || null }, [
+        scoreTd, dateTd, fromTd, subjTd, hitsTd, occTd, passTd
+      ]));
+    });
+    $("tbody").replaceChildren(frag);
     $("empty").hidden = list.length > 0;
     // A search made only of filters (no words) should not tell people to remove words.
     const filterOnly = job.raw && String(job.raw).trim().split(/\s+/).every((t) => /^[-+]?\w+:/.test(t));
@@ -520,9 +619,9 @@
     const shownN = list.filter((r) => !r.gone).length, allN = scored.filter((r) => !r.gone).length;
     // "3 of 51 shown", with what hides the rest behind a toggle.
     const hidList = [];
-    const add = (n, t) => { if (n > 0) hidList.push("<li>" + n + " " + t + "</li>"); };
-    add(hiddenLocal, "without \u201c" + esc((info.locals || []).map((l) => l.text).join("\u201d, \u201c")) + "\u201d");
-    add(hiddenExcluded, "containing excluded \u201c" + esc((info.nots || []).map((n) => n.text).join("\u201d, \u201c")) + "\u201d");
+    const add = (n, t) => { if (n > 0) hidList.push(el("li", { text: n + " " + t })); };
+    add(hiddenLocal, "without \u201c" + (info.locals || []).map((l) => l.text).join("\u201d, \u201c") + "\u201d");
+    add(hiddenExcluded, "containing excluded \u201c" + (info.nots || []).map((n) => n.text).join("\u201d, \u201c") + "\u201d");
     add(hiddenFolder, "outside the chosen folders");
     add(textHidden, "not matching the filter box");
     add(flagHidden, "hidden by Only show");
@@ -531,17 +630,22 @@
     add(mismatch.length && !showMismatch ? mismatch.length : 0, "plain-word emails not matching your filters");
     add($("hideGrey").checked ? greyCount : 0, "greyed (their only words are switched off)");
     const hiddenN = allN - shownN;
-    const head = hiddenN > 0
-      ? "<b>" + shownN + "</b> of " + allN + " shown" + (job.status === "running" ? " so far" : "")
-      : allN + " email" + (allN === 1 ? "" : "s") + (job.status === "running" ? " so far" : "");
-    $("summary").innerHTML = head +
-      (hiddenN > 0 && hidList.length ? ' <details class="hidwhy"' + (hidWhyOpen ? " open" : "") + "><summary>" + hiddenN + " hidden \u25be</summary><ul>" + hidList.join("") + "</ul></details>" : "") +
-      (scored.some((r) => r.isNew) ? " <span>\u00b7 " + scored.filter((r) => r.isNew).length + " new</span>" : "") +
-      (scored.some((r) => r.gone) ? " <span>\u00b7 " + scored.filter((r) => r.gone).length + " no longer found</span>" : "") +
-      (greyCount && !$("hideGrey").checked ? " <span>\u00b7 " + greyCount + " greyed</span>" : "") +
-      (secs ? " <span>\u00b7 " + secs + " s</span>" : "");
-    const hw = $("summary").querySelector(".hidwhy");
-    if (hw) hw.addEventListener("toggle", () => { hidWhyOpen = hw.open; });
+    const summaryNodes = hiddenN > 0
+      ? [el("b", { text: String(shownN) }), document.createTextNode(" of " + allN + " shown" + (job.status === "running" ? " so far" : ""))]
+      : [document.createTextNode(allN + " email" + (allN === 1 ? "" : "s") + (job.status === "running" ? " so far" : ""))];
+    if (hiddenN > 0 && hidList.length) {
+      const hw = el("details", { class: "hidwhy", open: hidWhyOpen ? "" : null }, [
+        el("summary", { text: hiddenN + " hidden \u25be" }),
+        el("ul", null, hidList)
+      ]);
+      hw.addEventListener("toggle", () => { hidWhyOpen = hw.open; });
+      summaryNodes.push(document.createTextNode(" "), hw);
+    }
+    if (scored.some((r) => r.isNew)) summaryNodes.push(document.createTextNode(" "), el("span", { text: "\u00b7 " + scored.filter((r) => r.isNew).length + " new" }));
+    if (scored.some((r) => r.gone)) summaryNodes.push(document.createTextNode(" "), el("span", { text: "\u00b7 " + scored.filter((r) => r.gone).length + " no longer found" }));
+    if (greyCount && !$("hideGrey").checked) summaryNodes.push(document.createTextNode(" "), el("span", { text: "\u00b7 " + greyCount + " greyed" }));
+    if (secs) summaryNodes.push(document.createTextNode(" "), el("span", { text: "\u00b7 " + secs + " s" }));
+    $("summary").replaceChildren(...summaryNodes);
     syncFiltersDrawer();
     renderQcStats(kept.filter((r) => !r.gone).length);
   }
@@ -647,7 +751,7 @@
       // Don't move rows under the reader: offer the new ones instead.
       if (added > 0) {
         pending += added;
-        $("pill").innerHTML = I.arrowUp + "<span>" + pending + " new result" + (pending > 1 ? "s" : "") + "</span>";
+        $("pill").replaceChildren(ic("arrowUp"), el("span", { text: pending + " new result" + (pending > 1 ? "s" : "") }));
         $("pill").hidden = false;
       }
       return;
@@ -678,58 +782,92 @@
   // Notes above the table: "did you mean", syntax fallback, Outlook's result limit.
   function renderMessages() {
     const msgs = [];
+    const pushMsg = (iconName, kids) => msgs.push({ kind: iconName === "warning" ? "warn" : "info", iconName, kids });
     if (job.outlookHidden && job.status === "running") {
-      msgs.push(I.warning + '<span><b>Paused:</b> Your browser pauses Outlook when its tab is hidden or covered.' +
-        (EMBED ? " It continues when you come back to this tab." : ' <button type="button" class="linkbtn" id="focusOutlookMsg">Show Outlook to continue</button>') + "</span>");
+      pushMsg("warning", [
+        el("b", { text: "Paused:" }),
+        " Your browser pauses Outlook when its tab is hidden or covered.",
+        EMBED ? " It continues when you come back to this tab." : " ",
+        EMBED ? null : el("button", { type: "button", class: "linkbtn", id: "focusOutlookMsg", text: "Show Outlook to continue" })
+      ]);
     }
     const sugg = liveSugg || job.suggestions || [];
     if (sugg.length) {
-      msgs.push(I.info + "<span>Did you mean " + sugg.map((x) => "<b>" + esc(x.fix) + "</b> for \u201c" + esc(x.word) + "\u201d").join(", ") +
-        "? Emails with that spelling are included and ranked near the top.</span>");
+      const kids = ["Did you mean "];
+      sugg.forEach((x, idx) => {
+        if (idx > 0) kids.push(", ");
+        kids.push(el("b", { text: x.fix }), " for \u201c" + x.word + "\u201d");
+      });
+      kids.push("? Emails with that spelling are included and ranked near the top.");
+      pushMsg("info", kids);
     }
     if (job.status === "done" && job.reusedAt && job.finished && job.reusedAt > job.finished) {
-      msgs.push(I.history + "<span>Shown again from your search at " + esc(new Date(job.finished).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })) +
-        '. <button type="button" class="linkbtn" id="refreshMsg">Search Outlook again</button></span>');
+      pushMsg("history", [
+        "Shown again from your search at " + new Date(job.finished).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + ". ",
+        el("button", { type: "button", class: "linkbtn", id: "refreshMsg", text: "Search Outlook again" })
+      ]);
     }
     // Remembered emails shown while Outlook is searched; gone once Outlook has confirmed them all.
     const unconfirmed = scored.filter((r) => r.cached && !r.confirmed && !r.gone).length;
     if (job.cache && (job.cache.earlier || job.cache.related) && job.status !== "done" && (unconfirmed || !scored.length)) {
-      msgs.push(I.history + "<span><b>Saved results.</b> Showing " + (job.cache.earlier + job.cache.related) + " emails remembered from earlier searches" +
-        (job.cache.priorAt ? " (last run " + esc(new Date(job.cache.priorAt).toLocaleString()) + ")" : "") +
-        (job.cache.since
-          ? "; checking Outlook only for mail received since the last search (" + esc(new Date(job.cache.since).toLocaleDateString()) + "). Press Refresh to search the whole mailbox again."
-          : "; searching the whole mailbox again to confirm them.") + "</span>");
+      pushMsg("history", [
+        el("b", { text: "Saved results." }),
+        " Showing " + (job.cache.earlier + job.cache.related) + " emails remembered from earlier searches" +
+          (job.cache.priorAt ? " (last run " + new Date(job.cache.priorAt).toLocaleString() + ")" : "") +
+          (job.cache.since
+            ? "; checking Outlook only for mail received since the last search (" + new Date(job.cache.since).toLocaleDateString() + "). Press Refresh to search the whole mailbox again."
+            : "; searching the whole mailbox again to confirm them.")
+      ]);
     }
     if (job.status === "done" && job.cache && job.cache.prior) {
       const nNew = scored.filter((r) => r.isNew).length, nGone = scored.filter((r) => r.gone).length;
-      msgs.push(I.history + "<span>Compared with this search on " + esc(new Date(job.cache.priorAt).toLocaleString()) + ": <b>" +
-        nNew + " new</b>" + (nGone ? ", " + nGone + " no longer found" : "") + ".</span>");
+      pushMsg("history", [
+        "Compared with this search on " + new Date(job.cache.priorAt).toLocaleString() + ": ",
+        el("b", { text: nNew + " new" }),
+        (nGone ? ", " + nGone + " no longer found" : "") + "."
+      ]);
     }
     if (job.outlookCorrected && !scored.length) {
-      msgs.push(I.warning + "<span>Outlook found nothing for what you typed and offered results for <b>\u201c" + esc(job.outlookCorrected) +
-        "\u201d</b> instead. Those are not shown, because they are not matches for your words.</span>");
+      pushMsg("warning", [
+        "Outlook found nothing for what you typed and offered results for ",
+        el("b", { text: "\u201c" + job.outlookCorrected + "\u201d" }),
+        " instead. Those are not shown, because they are not matches for your words."
+      ]);
     }
     if (job.fallbacks && job.fallbacks.length) {
       const names = job.fallbacks.map((i) => ((job.passes || [])[i] || {}).label).filter(Boolean);
       const pf = personFilters();
       const people = (pf.from.length || pf.notFrom.length ? ["From"] : []).concat(pf.to.length ? ["To"] : []);
       const allFallback = scored.length > 0 && scored.every((r) => r.fallback);
-      const scopeText = allFallback && (job.passes || []).length > 1
+      const scopeNode = allFallback && (job.passes || []).length > 1
         ? "any of your search steps"
-        : "<b>" + esc(names.join(", ")) + "</b>";
-      msgs.push(I.warning + "<span>No email matched everything for " + scopeText +
-        ", so it was retried as plain words, which ignores " + (people.length ? people.join(" and ") + " and other filters" : "filters") + ". " +
-        (lastMismatch > 0 && !$("showMismatch").checked ? lastMismatch + " of those emails don\u2019t match your filters and are hidden. " : "") +
-        (pf.to.length ? "To can\u2019t be checked here: rows marked <b>Plain words</b> may not be to " + esc(pf.to.join(" or ")) + "." : "Rows found this way are marked <b>Plain words</b>.") + "</span>");
+        : el("b", { text: names.join(", ") });
+      const kids = [
+        "No email matched everything for ",
+        scopeNode,
+        ", so it was retried as plain words, which ignores " + (people.length ? people.join(" and ") + " and other filters" : "filters") + ". ",
+        lastMismatch > 0 && !$("showMismatch").checked ? lastMismatch + " of those emails don\u2019t match your filters and are hidden. " : null
+      ];
+      if (pf.to.length) {
+        kids.push("To can\u2019t be checked here: rows marked ", el("b", { text: "Plain words" }), " may not be to " + pf.to.join(" or ") + ".");
+      } else {
+        kids.push("Rows found this way are marked ", el("b", { text: "Plain words" }), ".");
+      }
+      pushMsg("warning", kids);
     }
     if (info.locals && info.locals.length) {
-      msgs.push(I.info + "<span>Outlook can't search inside words, so emails without <b>" + esc(info.locals.map((l) => l.text).join(", ")) +
-        "</b> in the sender, subject or preview are hidden here.</span>");
+      pushMsg("info", [
+        "Outlook can't search inside words, so emails without ",
+        el("b", { text: info.locals.map((l) => l.text).join(", ") }),
+        " in the sender, subject or preview are hidden here."
+      ]);
     }
     if (job.status === "done" && job.stoppedByUser) {
       const ran = Object.keys(job.passInfo || {}).length, all = (job.passes || []).length;
-      msgs.push(I.warning + "<span>You stopped the search" + (all ? " after step " + Math.max(1, ran) + " of " + all : "") +
-        ', so some matches may be missing. <button type="button" class="linkbtn" id="refreshMsg">Finish the search</button></span>');
+      pushMsg("warning", [
+        "You stopped the search" + (all ? " after step " + Math.max(1, ran) + " of " + all : "") + ", so some matches may be missing. ",
+        el("button", { type: "button", class: "linkbtn", id: "refreshMsg", text: "Finish the search" })
+      ]);
     }
     const wantFlags = FLAG_KEYS.filter((k) => $("flag_" + k).checked);
     if (job.status === "done" && (job.truncated || (!job.history && scored.length >= 250))) {
@@ -738,20 +876,48 @@
         ? (ours ? "The search stopped at your limit of " + job.max + " emails (\u201cCollect up to\u201d in Settings), so some matches may be missing."
                 : "The search stopped at " + job.max + " emails, so some matches may be missing.")
         : "Outlook returns about 1,000 results per search at most, so older emails may be missing.";
-      const btns = [];
+      const btnGroups = [];
       if (job.truncated && wantFlags.length && lastFlagHidden > 0) {
-        btns.push('<button type="button" class="linkbtn" id="redoFilters">Search again with your filters sent to Outlook</button> (quick: ' +
-          lastFlagHidden + " of the emails collected don\u2019t match them)");
+        btnGroups.push([
+          el("button", { type: "button", class: "linkbtn", id: "redoFilters", text: "Search again with your filters sent to Outlook" }),
+          " (quick: " + lastFlagHidden + " of the emails collected don\u2019t match them)"
+        ]);
       }
-      if (!job.history) btns.push('<button type="button" class="linkbtn" id="digOlder">Search again split by date</button> (slower: one search per year, quarter or month)');
-      msgs.push(I.history + "<span>" + head + (btns.length ? " " + btns.join(". Or ") + "." : "") + "</span>");
+      if (!job.history) {
+        btnGroups.push([
+          el("button", { type: "button", class: "linkbtn", id: "digOlder", text: "Search again split by date" }),
+          " (slower: one search per year, quarter or month)"
+        ]);
+      }
+      const kids = [head];
+      if (btnGroups.length) {
+        kids.push(" ");
+        btnGroups.forEach((grp, idx) => {
+          if (idx > 0) kids.push(". Or ");
+          kids.push(...grp);
+        });
+        kids.push(".");
+      }
+      pushMsg("history", kids);
     }
-    const kind = (m) => (m.startsWith(I.warning) ? "warn" : "info");
-    const order = msgs.map((_, i) => i).sort((a, b) => (kind(msgs[a]) === "warn" ? 0 : 1) - (kind(msgs[b]) === "warn" ? 0 : 1) || a - b);
-    const keep = Math.max(1, order.filter((i) => kind(msgs[i]) === "warn").length);
+    const order = msgs.map((_, i) => i).sort((a, b) => (msgs[a].kind === "warn" ? 0 : 1) - (msgs[b].kind === "warn" ? 0 : 1) || a - b);
+    const keep = Math.max(1, order.filter((i) => msgs[i].kind === "warn").length);
     const folded = order.length - keep;
-    $("dym").innerHTML = order.map((i, n) => '<div class="msg ' + kind(msgs[i]) + (n >= keep ? " more" : "") + '">' + msgs[i] + "</div>").join("") +
-      (folded ? '<div><button type="button" class="linkbtn msgmore" id="msgMore">' + (msgsOpen ? "Fewer notes \u25b4" : folded + " more note" + (folded === 1 ? "" : "s") + " \u25be") + "</button></div>" : "");
+    const dymNodes = order.map((i, n) => {
+      const m = msgs[i];
+      return el("div", { class: "msg " + m.kind + (n >= keep ? " more" : "") }, [ic(m.iconName), el("span", null, m.kids)]);
+    });
+    if (folded) {
+      dymNodes.push(el("div", null, [
+        el("button", {
+          type: "button",
+          class: "linkbtn msgmore",
+          id: "msgMore",
+          text: msgsOpen ? "Fewer notes \u25b4" : folded + " more note" + (folded === 1 ? "" : "s") + " \u25be"
+        })
+      ]));
+    }
+    $("dym").replaceChildren(...dymNodes);
     $("dym").classList.toggle("open", msgsOpen);
     $("dym").hidden = !msgs.length;
     const mm = $("msgMore");
@@ -883,13 +1049,21 @@
     if (!terms.length) { $("termbar").hidden = true; return; }
     const counts = new Map();
     scored.forEach((r) => (r.hits || []).forEach((h) => { if (h.kind) counts.set(h.norm, (counts.get(h.norm) || 0) + 1); }));
-    $("termChips").innerHTML = terms.map((t) => {
+    $("termChips").replaceChildren(...terms.map((t) => {
       const on = !off.has(t.norm);
       const label = t.local ? "*" + t.text : t.phrase ? "\u201c" + t.text + "\u201d" : t.text;
-      return '<button type="button" class="term-chip" aria-pressed="' + on + '" data-norm="' + esc(t.norm) + '" title="' +
-        (on ? "Click to switch off: emails that only matched this are greyed and scores ignore it" : "Click to switch back on") + '">' +
-        I.check + "<span>" + esc(label) + '</span><span class="n">' + (counts.get(t.norm) || 0) + "</span></button>";
-    }).join("");
+      return el("button", {
+        type: "button",
+        class: "term-chip",
+        "aria-pressed": String(on),
+        "data-norm": t.norm,
+        title: on ? "Click to switch off: emails that only matched this are greyed and scores ignore it" : "Click to switch back on"
+      }, [
+        ic("check"),
+        el("span", { text: label }),
+        el("span", { class: "n", text: String(counts.get(t.norm) || 0) })
+      ]);
+    }));
     $("termbar").hidden = false;
   }
   $("termChips").addEventListener("click", (e) => {
@@ -934,7 +1108,7 @@
     btn.setAttribute("aria-expanded", String(filtersOpen));
     const n = activeFilterCount();
     btn.classList.toggle("active", n > 0);
-    btn.innerHTML = I.filter + "<span>Filters" + (n ? " (" + n + ")" : "") + "</span>";
+    btn.replaceChildren(ic("filter"), el("span", { text: "Filters" + (n ? " (" + n + ")" : "") }));
   }
   $("filtersToggle").addEventListener("click", () => {
     filtersUserToggled = true;
@@ -1012,7 +1186,7 @@
       if (chrome.runtime.lastError || !res) return;
       const saved = res.saved || [];
       const on = !!job && saved.some((x) => x.q === job.raw);
-      $("save").innerHTML = (on ? I.starFilled : I.star) + "<span>" + (on ? "Saved" : "Save search") + "</span>";
+      $("save").replaceChildren(ic(on ? "starFilled" : "star"), el("span", { text: on ? "Saved" : "Save search" }));
       $("save").setAttribute("aria-pressed", String(on));
     });
   }

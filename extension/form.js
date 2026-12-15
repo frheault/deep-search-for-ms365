@@ -95,47 +95,61 @@
     padding: 1px 4px; border-radius: 2px; border: 1px solid var(--ds-stroke2); }
   .dsh-pop p { margin: 8px 0 0; color: var(--ds-fg3); }`;
 
-  const HELP_HTML = `
-    <h3>Search tips</h3>
-    <table>
-      <tr><td><code>budget report</code></td><td>Both words, in any form (reports, reporting)</td></tr>
-      <tr><td><code>+budget</code></td><td>Must appear</td></tr>
-      <tr><td><code>-draft</code></td><td>Leave out emails with this word</td></tr>
-      <tr><td><code>q3 OR q4</code></td><td>Either word (capitals; <code>AND</code> works too)</td></tr>
-      <tr><td><code>(q3 OR q4) budget</code></td><td>Group with parentheses</td></tr>
-      <tr><td><code>"annual review"</code></td><td>Exact phrase (in the form: commas = <code>AND</code>, <code>OR</code> = either)</td></tr>
-      <tr><td><code>budg*</code></td><td>Starts with</td></tr>
-    </table>
-    <h4>Where and when</h4>
-    <table>
-      <tr><td><code>subject:invoice</code></td><td>Only in the subject (also <code>body:</code>)</td></tr>
-      <tr><td><code>from:marie</code> <code>to:bob</code></td><td>Sender or recipient</td></tr>
-      <tr><td><code>received:"last week"</code></td><td>today, yesterday, this/last week, month, year</td></tr>
-      <tr><td><code>received&gt;=2026-01-01</code></td><td>On or after a date (<code>&lt;=</code> before)</td></tr>
-      <tr><td><code>hasattachments:yes</code></td><td>Also <code>isread:no</code>, <code>isflagged:yes</code></td></tr>
-    </table>
-    <h4>From and To fields</h4>
-    <table>
-      <tr><td><code>alice, bob</code></td><td>Either person</td></tr>
-      <tr><td><code>alice AND bob</code></td><td>Both (for To: sent to both)</td></tr>
-      <tr><td><code>-noreply</code></td><td>Not this person</td></tr>
-    </table>
-    <h4>Codes, numbers and parts of words</h4>
-    <table>
-      <tr><td><code>INV-2024-0457</code></td><td>Codes are also searched as their pieces</td></tr>
-      <tr><td><code>*w65</code></td><td>Text inside a word: kept only if it appears (filtered on the results page)</td></tr>
-      <tr><td><code>cc:alice</code> <code>category:Finance</code></td><td>Also <code>importance:high</code>, <code>attachment:report.xlsx</code></td></tr>
-    </table>
-    <p>Typos are forgiven: misspelled words are matched to the closest common word.
-      Tick <b>Split by date</b> on wide searches when results hit Outlook&rsquo;s ~1,000-result limit.</p>`;
-
   function el(tag, attrs, kids) {
     const e = document.createElement(tag);
     Object.entries(attrs || {}).forEach(([k, v]) => {
-      if (k === "text") e.textContent = v; else if (k === "html") e.innerHTML = v; else e.setAttribute(k, v);
+      if (k === "text") e.textContent = v; else if (v != null && v !== false) e.setAttribute(k, String(v));
     });
-    (kids || []).forEach((k) => e.appendChild(k));
+    (kids || []).forEach((k) => {
+      if (k == null || k === false) return;
+      e.appendChild(typeof k === "string" || typeof k === "number" ? document.createTextNode(String(k)) : k);
+    });
     return e;
+  }
+  const code = (t) => el("code", { text: t });
+  function helpTable(rows) {
+    return el("table", null, rows.map(([left, right]) =>
+      el("tr", null, [el("td", null, left), el("td", null, right)])
+    ));
+  }
+  function buildHelpNodes() {
+    return [
+      el("h3", { text: "Search tips" }),
+      helpTable([
+        [[code("budget report")], ["Both words, in any form (reports, reporting)"]],
+        [[code("+budget")], ["Must appear"]],
+        [[code("-draft")], ["Leave out emails with this word"]],
+        [[code("q3 OR q4")], ["Either word (capitals; ", code("AND"), " works too)"]],
+        [[code("(q3 OR q4) budget")], ["Group with parentheses"]],
+        [[code('"annual review"')], ["Exact phrase (in the form: commas = ", code("AND"), ", ", code("OR"), " = either)"]],
+        [[code("budg*")], ["Starts with"]]
+      ]),
+      el("h4", { text: "Where and when" }),
+      helpTable([
+        [[code("subject:invoice")], ["Only in the subject (also ", code("body:"), ")"]],
+        [[code("from:marie"), " ", code("to:bob")], ["Sender or recipient"]],
+        [[code('received:"last week"')], ["today, yesterday, this/last week, month, year"]],
+        [[code("received>=2026-01-01")], ["On or after a date (", code("<="), " before)"]],
+        [[code("hasattachments:yes")], ["Also ", code("isread:no"), ", ", code("isflagged:yes")]]
+      ]),
+      el("h4", { text: "From and To fields" }),
+      helpTable([
+        [[code("alice, bob")], ["Either person"]],
+        [[code("alice AND bob")], ["Both (for To: sent to both)"]],
+        [[code("-noreply")], ["Not this person"]]
+      ]),
+      el("h4", { text: "Codes, numbers and parts of words" }),
+      helpTable([
+        [[code("INV-2024-0457")], ["Codes are also searched as their pieces"]],
+        [[code("*w65")], ["Text inside a word: kept only if it appears (filtered on the results page)"]],
+        [[code("cc:alice"), " ", code("category:Finance")], ["Also ", code("importance:high"), ", ", code("attachment:report.xlsx")]]
+      ]),
+      el("p", null, [
+        "Typos are forgiven: misspelled words are matched to the closest common word. Tick ",
+        el("b", { text: "Split by date" }),
+        " on wide searches when results hit Outlook\u2019s ~1,000-result limit."
+      ])
+    ];
   }
   function ensureStyle(node) {
     const rootNode = node.getRootNode();
@@ -146,16 +160,16 @@
       host.appendChild(st);
     }
   }
-  const icon = (name) => (root.DSIcons && root.DSIcons[name]) || "";
+  const icon = (name, attrs) => (root.DSIcons && root.DSIcons.el ? root.DSIcons.el(name, attrs) : document.createTextNode(""));
   let uid = 0;
 
   // "?" button; the popover opens on hover or keyboard focus, and stays open on click.
   function helpButton(label) {
     const id = "dsh-pop-" + ++uid;
     const wrap = el("span", { class: "dsh" });
-    const btn = el("button", { type: "button", class: "dsh-btn", "aria-expanded": "false", "aria-controls": id,
-      html: icon("help16") + "<span>" + (label || "Search tips") + "</span>" });
-    const pop = el("div", { class: "dsh-pop", id, role: "dialog", "aria-label": "Search tips", hidden: "", html: HELP_HTML });
+    const btn = el("button", { type: "button", class: "dsh-btn", "aria-expanded": "false", "aria-controls": id },
+      [icon("help16"), el("span", { text: label || "Search tips" })]);
+    const pop = el("div", { class: "dsh-pop", id, role: "dialog", "aria-label": "Search tips", hidden: "" }, buildHelpNodes());
     wrap.append(btn, pop);
     let pinned = false, hideTimer = null;
     // Fixed to the viewport so it is never clipped by a small popup or a scrolling panel.
@@ -265,7 +279,7 @@
     // Include older mail toggle sits above More options.
     inputs.history = el("input", { type: "checkbox" });
     const historyRow = el("label", { class: "dsf-history", title: "Outlook returns at most about 1,000 results per search, so a wide search can miss mail. This runs one search per year, quarter or month (your choice in Settings) and merges them, each with its own ~1,000 limit. Slower." },
-      [inputs.history, el("span", { html: "Split by date <small>(rare: only for wide searches where 1,000+ hits are likely)</small>" })]);
+      [inputs.history, el("span", null, ["Split by date ", el("small", { text: "(rare: only for wide searches where 1,000+ hits are likely)" })])]);
 
     // Less common fields, folded away (Look in is now inside More options).
     const more = el("details", { class: "dsf-more" });
@@ -310,7 +324,7 @@
     const preview = el("div", { class: "dsf-preview", "aria-live": "polite", title: "The search that will run" });
     const warn = el("div", { class: "dsf-warn", role: "alert", hidden: "", text: "Enter at least 3 characters to search." });
     const clear = el("button", { type: "button", class: "ds-btn", text: "Clear" });
-    const go = el("button", { type: "submit", class: "ds-btn primary", html: icon("search") + "<span>" + (opts.submitLabel || "Deep search") + "</span>" });
+    const go = el("button", { type: "submit", class: "ds-btn primary" }, [icon("search"), el("span", { text: opts.submitLabel || "Deep search" })]);
     form.append(head, grid, historyRow, more, recentBox, preview, warn, el("div", { class: "dsf-actions" }, [clear, go]));
     container.appendChild(form);
     ensureStyle(form);
@@ -392,12 +406,12 @@
         : hasSaved && hasRecent ? "Saved & recent searches (click to fill)"
         : hasSaved ? "Saved searches (click to fill)"
         : "Recent searches (click to fill)";
-      recentList.innerHTML = "";
+      recentList.replaceChildren();
       matches.forEach((item) => {
         const li = el("li");
         if (item._saved) {
           const starBtn = el("button", { type: "button", class: "dsf-recent-star", title: "Saved search — click for how to remove",
-            "aria-label": "Saved search — how to remove", html: icon("starFilled") });
+            "aria-label": "Saved search — how to remove" }, [icon("starFilled")]);
           starBtn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); showRecentTip(); });
           li.append(starBtn);
         }
@@ -411,7 +425,7 @@
           .filter(([k]) => item.form[k]).map(([, t]) => t).concat(item.form.inAttach === false ? ["not in attachments"] : []) : [];
         if (fl.length) fillBtn.append(el("span", { class: "dsf-recent-meta", text: fl.join(", ") }));
         fillBtn.addEventListener("click", () => applyValues(item));
-        const runBtn = el("button", { type: "button", class: "dsf-recent-run", title: "Run this search now", "aria-label": "Run " + item.q, html: icon("search") });
+        const runBtn = el("button", { type: "button", class: "dsf-recent-run", title: "Run this search now", "aria-label": "Run " + item.q }, [icon("search")]);
         runBtn.addEventListener("click", () => {
           if (opts.onSubmit) opts.onSubmit(item.q, { history: !!item.history, folder: item.folder || "all", fuzzy: item.fuzzy !== false, form: item.form || null });
         });

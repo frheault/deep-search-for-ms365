@@ -214,30 +214,42 @@
     [hidden] { display: none !important; }
     .ic { width: 20px; height: 20px; }`;
 
+  function dom(tag, attrs, kids) {
+    const e = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => {
+      if (k === "text") e.textContent = v; else if (v != null && v !== false) e.setAttribute(k, String(v));
+    });
+    (kids || []).forEach((k) => {
+      if (k == null || k === false) return;
+      e.appendChild(typeof k === "string" || typeof k === "number" ? document.createTextNode(String(k)) : k);
+    });
+    return e;
+  }
+
   function buildPanel() {
     const host = document.createElement("div");
     host.id = HOST_ID;
     const sh = host.attachShadow({ mode: "open" });
-    sh.innerHTML = `<style>${self.DSTheme.css(":host")}</style><style>${PANEL_CSS}</style>
-      <div class="p" role="dialog" aria-label="Deep search">
-        <div class="p-head">
-          <span class="p-title">Deep Search</span>
-          <span class="p-actions">
-            <button type="button" class="x gear" aria-label="Settings" title="Settings">${self.DSIcons.settings}</button>
-            <button type="button" class="x close" aria-label="Close" title="Close (Esc)">${self.DSIcons.dismiss}</button>
-          </span>
-        </div>
-        <div data-panel="adv"></div>
-      </div>`;
+    const stTheme = dom("style", { text: self.DSTheme.css(":host") });
+    const stPanel = dom("style", { text: PANEL_CSS });
+    const gearBtn = dom("button", { type: "button", class: "x gear", "aria-label": "Settings", title: "Settings" }, [self.DSIcons.el("settings")]);
+    const closeBtn = dom("button", { type: "button", class: "x close", "aria-label": "Close", title: "Close (Esc)" }, [self.DSIcons.el("dismiss")]);
+    const box = dom("div", { class: "p", role: "dialog", "aria-label": "Deep search" }, [
+      dom("div", { class: "p-head" }, [
+        dom("span", { class: "p-title", text: "Deep Search" }),
+        dom("span", { class: "p-actions" }, [gearBtn, closeBtn])
+      ]),
+      dom("div", { "data-panel": "adv" })
+    ]);
+    sh.append(stTheme, stPanel, box);
     document.documentElement.appendChild(host);
     self.DSTheme.apply(host, { system: outlookShade });
     const $ = (s) => sh.querySelector(s);
-    const box = $(".p");
     const form = self.DeepSearchForm.mount($("[data-panel=adv]"), {
       onSubmit: (q, o) => { closePanel(); deepSearch(q, o); }, title: false
     });
-    $(".x.close").addEventListener("click", closePanel);
-    $(".x.gear").addEventListener("click", () => {
+    closeBtn.addEventListener("click", closePanel);
+    gearBtn.addEventListener("click", () => {
       try { chrome.runtime.sendMessage({ type: "openOptions" }); } catch (e) { /* extension reloaded */ }
     });
     box.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanel(); e.stopPropagation(); });
@@ -332,7 +344,7 @@
     btn.type = "button";
     btn.className = "m365ds-btn";
     btn.title = "Deep search Outlook (Alt+Shift+D in Outlook, Alt+Shift+F for toolbar popup)";
-    btn.innerHTML = self.DSIcons.search + "<span>Deep search</span>";
+    btn.replaceChildren(self.DSIcons.el("search"), dom("span", { text: "Deep search" }));
     btn.addEventListener("mousedown", (e) => e.preventDefault()); // keep the box's text
     btn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); deepSearchFromBox(); });
 
@@ -342,7 +354,7 @@
     menu.className = "m365ds-menu";
     menu.title = "Advanced search";
     menu.setAttribute("aria-label", "Advanced search");
-    menu.innerHTML = self.DSIcons.chevron;
+    menu.replaceChildren(self.DSIcons.el("chevron"));
     menu.addEventListener("mousedown", (e) => e.preventDefault());
     menu.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); togglePanel(); });
 
@@ -518,7 +530,7 @@
     const sh = host.attachShadow({ mode: "open" });
     // Styled like one of Outlook's own panes: a rounded card in Outlook's colours (light or dark,
     // following Outlook), with a quiet header instead of a coloured bar.
-    sh.innerHTML = `<style>${self.DSTheme.css(":host")}</style><style>
+    const dockCss = `
       :host { all: initial; }
       .d { position: fixed; left: 8px; right: 8px; bottom: 0; z-index: 2147483001; display: flex; flex-direction: column;
         background: var(--ds-bg1); color: var(--ds-fg1); border: 1px solid var(--ds-stroke2); border-bottom: 0;
@@ -540,28 +552,28 @@
       .d.min iframe { display: none; }
       .d.min { height: auto !important; }
       .d.min .bar { border-bottom: 0; }
-    </style>
-    <div class="d" role="region" aria-label="Deep Search results">
-      <div class="grip" title="Drag to resize"></div>
-      <div class="bar">
-        <svg class="logo" viewBox="0 0 20 20" aria-hidden="true"><path d="M13.73 14.44a6.5 6.5 0 1 1 .7-.7l3.42 3.4a.5.5 0 0 1-.63.77l-.07-.06zm-.71-.71A5.5 5.5 0 0 0 15 9.5a5.5 5.5 0 1 0-1.98 4.23"/></svg>
-        <b>Deep Search</b>
-        <button type="button" data-a="toggle" title="Collapse / expand" aria-label="Collapse or expand"><svg viewBox="0 0 20 20"><path d="M4 7l6 6 6-6z"/></svg></button>
-        <button type="button" data-a="grow" title="Taller / shorter" aria-label="Make taller"><svg viewBox="0 0 20 20"><path d="M5 12l5-5 5 5z"/></svg></button>
-        <button type="button" data-a="popout" title="Open in its own window" aria-label="Open in a window"><svg viewBox="0 0 20 20"><path d="M11 3h6v6h-2V6.4l-5.3 5.3-1.4-1.4L13.6 5H11zM4 6h5v2H5v7h7v-4h2v6H3V6z"/></svg></button>
-        <button type="button" data-a="close" title="Close" aria-label="Close"><svg viewBox="0 0 20 20"><path d="M5.3 4l4.7 4.7L14.7 4 16 5.3 11.3 10l4.7 4.7-1.3 1.3L10 11.3 5.3 16 4 14.7 8.7 10 4 5.3z"/></svg></button>
-      </div>
-      <iframe title="Deep Search results"></iframe>
-    </div>`;
+    `;
+    const dockSvg = (d, attrs) => self.DSIcons.svg(20, d, attrs);
+    const grip = dom("div", { class: "grip", title: "Drag to resize" });
+    const bar = dom("div", { class: "bar" }, [
+      dockSvg("M13.73 14.44a6.5 6.5 0 1 1 .7-.7l3.42 3.4a.5.5 0 0 1-.63.77l-.07-.06zm-.71-.71A5.5 5.5 0 0 0 15 9.5a5.5 5.5 0 1 0-1.98 4.23", { class: "logo", "aria-hidden": "true" }),
+      dom("b", { text: "Deep Search" }),
+      dom("button", { type: "button", "data-a": "toggle", title: "Collapse / expand", "aria-label": "Collapse or expand" }, [dockSvg("M4 7l6 6 6-6z")]),
+      dom("button", { type: "button", "data-a": "grow", title: "Taller / shorter", "aria-label": "Make taller" }, [dockSvg("M5 12l5-5 5 5z")]),
+      dom("button", { type: "button", "data-a": "popout", title: "Open in its own window", "aria-label": "Open in a window" }, [dockSvg("M11 3h6v6h-2V6.4l-5.3 5.3-1.4-1.4L13.6 5H11zM4 6h5v2H5v7h7v-4h2v6H3V6z")]),
+      dom("button", { type: "button", "data-a": "close", title: "Close", "aria-label": "Close" }, [dockSvg("M5.3 4l4.7 4.7L14.7 4 16 5.3 11.3 10l4.7 4.7-1.3 1.3L10 11.3 5.3 16 4 14.7 8.7 10 4 5.3z")])
+    ]);
+    const frame = dom("iframe", { title: "Deep Search results" });
+    const box = dom("div", { class: "d", role: "region", "aria-label": "Deep Search results" }, [grip, bar, frame]);
+    sh.append(dom("style", { text: self.DSTheme.css(":host") }), dom("style", { text: dockCss }), box);
     document.documentElement.appendChild(host);
     const disposeTheme = self.DSTheme.apply(host, { system: outlookShade });
-    const box = sh.querySelector(".d"), frame = sh.querySelector("iframe"), grip = sh.querySelector(".grip");
     const d = { host, box, frame, jobId: null, height: dockClamp(Math.round(window.innerHeight * 0.5)), min: false, ready: null, disposeTheme };
     box.style.height = d.height + "px";
     try { chrome.storage.local.get("dockHeight", (s) => { if (s && s.dockHeight) { d.height = dockClamp(s.dockHeight); if (!d.min) box.style.height = d.height + "px"; } }); } catch (e) { /* ignore */ }
     const setMin = (m) => { d.min = m; box.classList.toggle("min", m); if (!m) box.style.height = d.height + "px"; };
     d.setMin = setMin;
-    sh.querySelector(".bar").addEventListener("click", (e) => {
+    bar.addEventListener("click", (e) => {
       const a = e.target.closest("button") && e.target.closest("button").dataset.a;
       if (a === "toggle") setMin(!d.min);
       else if (a === "grow") { setMin(false); d.height = dockClamp(d.height > window.innerHeight * 0.6 ? Math.round(window.innerHeight * 0.4) : Math.round(window.innerHeight * 0.85)); box.style.height = d.height + "px"; }
@@ -691,7 +703,11 @@
       b.id = BANNER_ID;
       b.setAttribute("role", "status");
       b.setAttribute("aria-live", "polite");
-      b.innerHTML = self.DSIcons.search + '<span class="m365ds-btext"></span><button type="button" class="m365ds-stop">Stop</button>';
+      b.replaceChildren(
+        self.DSIcons.el("search"),
+        dom("span", { class: "m365ds-btext" }),
+        dom("button", { type: "button", class: "m365ds-stop", text: "Stop" })
+      );
       document.documentElement.appendChild(b);
     }
     b.classList.toggle("m365ds-dark", uiShade() === "dark");

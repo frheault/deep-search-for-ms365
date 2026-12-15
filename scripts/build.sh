@@ -87,6 +87,9 @@ build_firefox() {
         strict_min_version: "140.0",
         // Required by addons.mozilla.org for new add-ons: nothing is collected (sent off the device).
         data_collection_permissions: { required: ["none"] }
+      },
+      gecko_android: {
+        strict_min_version: "142.0"
       }
     };
     fs.writeFileSync(p, JSON.stringify(m, null, 2) + "\n");

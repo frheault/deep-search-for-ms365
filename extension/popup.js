@@ -3,8 +3,20 @@
   let settings = DeepSearch.DEFAULTS;
   DSTheme.apply(document.documentElement, { inject: document, selector: ":root" });
 
-  $("opts").innerHTML = DSIcons.settings;
-  $("go").innerHTML = DSIcons.search + "<span>Search</span>";
+  function el(tag, attrs, kids) {
+    const e = document.createElement(tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => {
+      if (k === "text") e.textContent = v; else if (v != null && v !== false) e.setAttribute(k, String(v));
+    });
+    (kids || []).forEach((k) => {
+      if (k == null || k === false) return;
+      e.appendChild(typeof k === "string" || typeof k === "number" ? document.createTextNode(String(k)) : k);
+    });
+    return e;
+  }
+
+  $("opts").replaceChildren(DSIcons.el("settings"));
+  $("go").replaceChildren(DSIcons.el("search"), el("span", { text: "Search" }));
   $("helpSlot").appendChild(DeepSearchForm.helpButton());
 
   const OUTLOOK_RE = /^https:\/\/outlook\.(office|office365|cloud|live)\.(com|microsoft)\//;
@@ -70,7 +82,6 @@
   }
 
   // ---------- saved and recent searches ----------
-  function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
   function ago(ms) {
     const m = Math.round((Date.now() - ms) / 60000);
     if (m < 1) return "just now";
@@ -89,25 +100,35 @@
     }).slice(0, 5);
     if (!matches.length) { $("qRecentWrap").hidden = true; return; }
     $("qRecentTitle").textContent = toks.length ? "Matching past searches" : "Recent searches";
-    $("qRecentList").innerHTML = matches.map((e) =>
-      '<li><button type="button" class="q-run" data-q="' + esc(e.q) + '" data-h="' + (e.history ? 1 : 0) + '" data-f="' + esc(e.folder || "all") + '">' +
-      DSIcons.search + '<span class="q-text">' + esc(e.q) + "</span>" +
-      (e.lastUsed || e.at ? '<span class="q-when">' + ago(e.lastUsed || e.at) + "</span>" : "") + "</button></li>"
-    ).join("");
+    $("qRecentList").replaceChildren(...matches.map((e) => {
+      const when = e.lastUsed || e.at;
+      const btn = el("button", { type: "button", class: "q-run", "data-q": e.q, "data-h": e.history ? 1 : 0, "data-f": e.folder || "all" }, [
+        DSIcons.el("search"),
+        el("span", { class: "q-text", text: e.q }),
+        when ? el("span", { class: "q-when", text: ago(when) }) : null
+      ]);
+      return el("li", null, [btn]);
+    }));
     $("qRecentWrap").hidden = false;
   }
 
   let savedEntries = [], recentEntries = [];
   function item(entry, kind, idx) {
-    const star = kind === "saved" ? DSIcons.starFilled : DSIcons.star;
+    const isSaved = kind === "saved";
     const when = entry.lastUsed || entry.at;
-    return '<li><button type="button" class="q-run" data-kind="' + kind + '" data-idx="' + idx + '" title="Run this search">' +
-      DSIcons.search + '<span class="q-text">' + esc(entry.q) + "</span>" +
-      (entry.history ? '<span class="q-tag">by date</span>' : "") +
-      (when ? '<span class="q-when">' + ago(when) + "</span>" : "") + "</button>" +
-      '<button type="button" class="icon-btn q-act" data-act="' + (kind === "saved" ? "unsave" : "save") + '" data-kind="' + kind + '" data-idx="' + idx +
-      '" title="' + (kind === "saved" ? "Remove from saved" : "Save this search") + '" aria-label="' +
-      (kind === "saved" ? "Remove from saved" : "Save this search") + '">' + star + "</button></li>";
+    const actLabel = isSaved ? "Remove from saved" : "Save this search";
+    const runBtn = el("button", { type: "button", class: "q-run", "data-kind": kind, "data-idx": idx, title: "Run this search" }, [
+      DSIcons.el("search"),
+      el("span", { class: "q-text", text: entry.q }),
+      entry.history ? el("span", { class: "q-tag", text: "by date" }) : null,
+      when ? el("span", { class: "q-when", text: ago(when) }) : null
+    ]);
+    const actBtn = el("button", {
+      type: "button", class: "icon-btn q-act",
+      "data-act": isSaved ? "unsave" : "save", "data-kind": kind, "data-idx": idx,
+      title: actLabel, "aria-label": actLabel
+    }, [DSIcons.el(isSaved ? "starFilled" : "star")]);
+    return el("li", null, [runBtn, actBtn]);
   }
   function renderLists() {
     chrome.runtime.sendMessage({ type: "getHistory" }, (res) => {
@@ -117,12 +138,12 @@
       cachedHistory = history;
       savedEntries = saved;
       renderQuickRecent();
-      $("savedList").innerHTML = saved.map((e, i) => item(e, "saved", i)).join("");
+      $("savedList").replaceChildren(...saved.map((e, i) => item(e, "saved", i)));
       $("savedEmpty").hidden = saved.length > 0;
       const savedSet = new Set(saved.map((e) => e.q));
       const rec = history.filter((e) => !savedSet.has(e.q));
       recentEntries = rec;
-      $("recentList").innerHTML = rec.map((e, i) => item(e, "recent", i)).join("");
+      $("recentList").replaceChildren(...rec.map((e, i) => item(e, "recent", i)));
       $("recentEmpty").hidden = rec.length > 0;
     });
   }
@@ -177,8 +198,13 @@
         }, (outlookTabs) => {
           outlookTabs = (outlookTabs || []).filter((t) => OUTLOOK_RE.test(t.url || ""));
           if (outlookTabs.length > 1) {
-            $("mailbox").innerHTML = outlookTabs.map((t) => '<option value="' + Number(t.id) + '"' +
-              (activeTab && t.id === activeTab.id ? " selected" : "") + ">" + esc(mailboxName(t)) + "</option>").join("");
+            $("mailbox").replaceChildren(...outlookTabs.map((t) => {
+              const opt = document.createElement("option");
+              opt.value = String(Number(t.id));
+              opt.selected = !!(activeTab && t.id === activeTab.id);
+              opt.textContent = mailboxName(t);
+              return opt;
+            }));
             $("mailboxRow").hidden = false;
           }
         });

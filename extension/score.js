@@ -141,6 +141,29 @@
     }).join("");
   }
 
+  function highlightNodes(text, info, doc) {
+    const d = doc || document;
+    const frag = d.createDocumentFragment();
+    annotate(text, info).forEach((t) => {
+      if (t.sep !== undefined) {
+        frag.appendChild(d.createTextNode(t.sep));
+      } else if (t.kind === "exact") {
+        const b = d.createElement("b");
+        b.textContent = t.word;
+        frag.appendChild(b);
+      } else if (t.kind) {
+        const m = d.createElement("mark");
+        m.className = "k-" + t.kind;
+        m.title = KIND_LABEL[t.kind] + " of \u201c" + t.term + "\u201d";
+        m.textContent = t.word;
+        frag.appendChild(m);
+      } else {
+        frag.appendChild(d.createTextNode(t.word));
+      }
+    });
+    return frag;
+  }
+
   // ---- Scoring formula (0-100) --------------------------------------------------------
   // Each search term (or group of OR alternatives) gets a 0-1 "term score"; the row score is the
   // weighted average over terms, so an email matching every term beats one matching a single term.
@@ -322,7 +345,7 @@
     });
   }
 
-  const api = { extractTerms, highlight, scoreRow, annotate, passesLocal, hasExcluded, KIND_LABEL };
+  const api = { extractTerms, highlight, highlightNodes, scoreRow, annotate, passesLocal, hasExcluded, KIND_LABEL };
   root.DeepScore = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof self !== "undefined" ? self : globalThis);
