@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.0.5
+- Outlook-native grouped cards: added a new default **Grouped cards** results layout with score-band, year, folder, and flat grouping (`Band` / `Year` / `Folder` / `Flat`), sender initials avatars, status badges (`Plain words`, `Earlier search`, `Related search`, `Not found now`), and live layout/grouping switching from Settings (with the classic **Compact table** layout retained as an option).
+- Collapsible Quick-Peek & Filters popover: added a collapsible right-side **Quick-Peek** inspector (with score rationale, highlighted preview, and narrow-viewport top placement) and consolidated flag, folder, and `Score using` controls into a single **Filters** popover with active-filter chips.
+- Bug fixes & polish: fixed `Group: Year` header ordering when sorting by `Oldest first`, prevented Filters popover from closing on term-chip clicks, prevented triple-open on double-click when Quick-Peek is closed, settled `selectedKey` before render so the inspected card/row highlights immediately, and ignored initial `<details>` `toggle` events so `Weaker matches` stays collapsed when stronger matches exist.
+
 ## 4.0.4
 - AMO validation & DOM security: eliminated all 33 Firefox Add-on Developer Hub validation warnings (`0 errors, 0 warnings, 0 notices`) and added an `npm run lint:amo` (`addons-linter --warnings-as-errors`) gate in GitHub Actions CI.
 - Pure DOM construction: replaced all 32 `innerHTML`/`outerHTML` assignments across `icons.js`, `form.js`, `popup.js`, `content.js`, and `report.js` with `createElement`/`createElementNS`, `textContent`, `replaceChildren`, and `replaceWith`; added `DeepScore.highlightNodes()` in `score.js` for safe DOM highlighting (benefiting Chrome, Edge, and Firefox alike).

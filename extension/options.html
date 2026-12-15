@@ -23,6 +23,22 @@
       </div>
     </div>
     <div class="field">
+      <span id="l-layout">Results layout<small>Outlook-native grouped cards (default) or compact sortable table.</small></span>
+      <div class="seg" role="radiogroup" aria-labelledby="l-layout">
+        <label><input type="radio" name="resultsLayout" value="cards"><span>Grouped cards</span></label>
+        <label><input type="radio" name="resultsLayout" value="table"><span>Compact table</span></label>
+      </div>
+    </div>
+    <div class="field">
+      <span id="l-group">Default card grouping<small>Applies to the Grouped cards layout.</small></span>
+      <select id="groupBy" aria-labelledby="l-group">
+        <option value="band">Relevance band (default)</option>
+        <option value="year">Year</option>
+        <option value="folder">Folder</option>
+        <option value="none">Flat list</option>
+      </select>
+    </div>
+    <div class="field">
       <span id="l-rw">Results open in<small>Bottom panel keeps Outlook visible while searching.</small></span>
       <select id="reportMode" aria-labelledby="l-rw">
         <option value="dock">Panel at the bottom of Outlook (recommended)</option>

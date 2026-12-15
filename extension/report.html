@@ -50,18 +50,18 @@
 
 <!-- Results -->
 <main id="results" class="results" hidden>
-  <div class="commandbar">
+  <div class="commandbar uc-commandbar">
     <p class="summary" id="summary"></p>
     <button type="button" class="pill" id="pill" hidden></button>
-    <label class="sortby" title="Show only emails from these folders. Nothing is searched again.">Folders
-      <select id="folderFilter" aria-label="Filter by folder">
-        <option value="all">All folders</option>
-        <option value="inbox">Inbox only</option>
-        <option value="deleted_archived">Deleted / Archived</option>
-        <option value="user">User-created folders</option>
+    <label class="sortby group-wrap" id="groupByWrap" title="Group email cards by relevance band, year, folder, or show a flat list.">Group
+      <select id="groupBy" aria-label="Group results by">
+        <option value="band">Band</option>
+        <option value="year">Year</option>
+        <option value="folder">Folder</option>
+        <option value="none">Flat</option>
       </select>
     </label>
-    <label class="sortby" title="Change the order of the list. Best match uses the score.">Sort by
+    <label class="sortby" title="Change the order of the list. Best match uses the score.">Sort
       <select id="sortBy" aria-label="Sort results">
         <option value="score:-1">Best match</option>
         <option value="date:-1">Newest first</option>
@@ -77,31 +77,47 @@
     </label>
     <label class="search-box" title="Type to narrow the list by sender, subject or preview. Small typos are allowed. Nothing is searched again.">
       <span id="filterIcon"></span>
-      <input type="search" id="filter" placeholder="Filter results" aria-label="Filter results (typos allowed)">
+      <input type="search" id="filter" placeholder="Filter (/)" aria-label="Filter results (typos allowed)">
       <kbd title="Press / to filter">/</kbd>
     </label>
-    <button type="button" class="ds-btn" id="filtersToggle" aria-expanded="true" aria-controls="filtersPanel" hidden title="Show or hide word-scoring chips and email flag filters."></button>
+    <div class="filters-pop-wrap" id="filtersPopWrap">
+      <button type="button" class="ds-btn" id="filtersToggle" aria-expanded="false" aria-controls="filtersPanel" title="Filter by Attachment, Unread, Flagged, Important, folder, or toggle search terms."></button>
+      <div class="filters filters-popover" id="filtersPanel" hidden>
+        <div class="pop-sec" id="flagbar">
+          <span class="pop-heading" title="Tick to keep only emails with these. Nothing is searched again: it uses the icons Outlook's list showed for each email. Filters chosen in the search form arrive ticked.">Only show</span>
+          <div class="pop-checks">
+            <label class="flagopt" title="Keep only emails with an attachment (the paperclip in Outlook's list)."><input type="checkbox" id="flag_attachment"> Has attachment</label>
+            <label class="flagopt" title="Keep only emails you haven't read yet (bold in Outlook's list)."><input type="checkbox" id="flag_unread"> Unread</label>
+            <label class="flagopt" title="Keep only emails you flagged for follow-up."><input type="checkbox" id="flag_flagged"> Flagged</label>
+            <label class="flagopt" title="Keep only emails marked high importance (the red ! in Outlook's list)."><input type="checkbox" id="flag_important"> Important</label>
+          </div>
+          <label class="flagopt pop-extra" id="attachOnlyWrap" hidden title="Emails where your words don't show in the text but are in an attachment (a CV, a grant, a report): labelled In attachment. Untick to leave them out. Set the default in the search form under More options."><input type="checkbox" id="includeAttach" checked> <span id="attachOnlyText"></span></label>
+          <label class="flagopt mismatch pop-extra" id="mismatchWrap" hidden title="When Outlook found nothing with all your filters, the search was retried as plain words, which ignores From, To and the other filters. Emails from that retry that clearly don't match (wrong sender, or missing a filter) are hidden. Tick to show them anyway."><input type="checkbox" id="showMismatch"> <span id="mismatchText"></span></label>
+        </div>
+        <div class="pop-sec">
+          <label class="pop-folder" title="Show only emails from these folders. Nothing is searched again.">
+            <span class="pop-heading">Folders</span>
+            <select id="folderFilter" aria-label="Filter by folder">
+              <option value="all">All folders</option>
+              <option value="inbox">Inbox only</option>
+              <option value="deleted_archived">Deleted / Archived</option>
+              <option value="user">User-created folders</option>
+            </select>
+          </label>
+        </div>
+        <div class="pop-sec termbar" id="termbar" hidden>
+          <span class="pop-heading termbar-label has-tip" tabindex="0" aria-describedby="scoreUsingTip">Score using<span class="tip-q" aria-hidden="true">?</span><span class="tip-pop" id="scoreUsingTip" role="tooltip">Click a word chip to leave it out of the score without searching again. Emails matching only turned-off words turn grey.</span></span>
+          <span id="termChips" class="term-chips"></span>
+          <label class="hidegrey" title="Greyed emails are the ones whose only visible matches are words you switched off under Score using. Tick to remove them from the list. Does nothing while every word is switched on."><input type="checkbox" id="hideGrey"> Hide greyed emails</label>
+        </div>
+      </div>
+    </div>
     <button type="button" class="ds-btn" id="refresh" title="Search Outlook again from scratch, the whole mailbox, ignoring what was remembered."></button>
     <button type="button" class="ds-btn" id="save" aria-pressed="false" title="Pin this search to the top of Recent searches so it is easy to run again."></button>
     <button type="button" class="ds-btn" id="csv" title="Download every result as a CSV file for a spreadsheet (score, date, sender, subject, preview, matches)."></button>
   </div>
+  <div class="active-bar" id="activeFiltersBar" hidden></div>
   <div class="messagebar" id="dym" hidden></div>
-  <div class="filters" id="filtersPanel">
-  <div class="termbar" id="termbar" hidden>
-    <span class="termbar-label has-tip" tabindex="0" aria-describedby="scoreUsingTip">Score using<span class="tip-q" aria-hidden="true">?</span><span class="tip-pop" id="scoreUsingTip" role="tooltip">Click a word chip to leave it out of the score without searching again. Emails matching only turned-off words turn grey.</span></span>
-    <span id="termChips" class="term-chips"></span>
-    <label class="hidegrey" title="Greyed emails are the ones whose only visible matches are words you switched off under Score using. Tick to remove them from the list. Does nothing while every word is switched on."><input type="checkbox" id="hideGrey"> Hide greyed emails</label>
-  </div>
-  <div class="flagbar" id="flagbar" hidden>
-    <span class="termbar-label" title="Tick to keep only emails with these. Nothing is searched again: it uses the icons Outlook's list showed for each email. Filters chosen in the search form arrive ticked.">Only show</span>
-    <label class="flagopt" title="Keep only emails with an attachment (the paperclip in Outlook's list)."><input type="checkbox" id="flag_attachment"> Has attachment</label>
-    <label class="flagopt" title="Keep only emails you haven't read yet (bold in Outlook's list)."><input type="checkbox" id="flag_unread"> Unread</label>
-    <label class="flagopt" title="Keep only emails you flagged for follow-up."><input type="checkbox" id="flag_flagged"> Flagged</label>
-    <label class="flagopt" title="Keep only emails marked high importance (the red ! in Outlook's list)."><input type="checkbox" id="flag_important"> Important</label>
-    <label class="flagopt" id="attachOnlyWrap" hidden title="Emails where your words don't show in the text but are in an attachment (a CV, a grant, a report): labelled In attachment. Untick to leave them out. Set the default in the search form under More options."><input type="checkbox" id="includeAttach" checked> <span id="attachOnlyText"></span></label>
-    <label class="flagopt mismatch" id="mismatchWrap" hidden title="When Outlook found nothing with all your filters, the search was retried as plain words, which ignores From, To and the other filters. Emails from that retry that clearly don't match (wrong sender, or missing a filter) are hidden. Tick to show them anyway."><input type="checkbox" id="showMismatch"> <span id="mismatchText"></span></label>
-  </div>
-  </div>
   <p class="legend">
     <span title="The word exactly as you typed it."><b>Bold</b> same word</span>
     <span title="The corrected spelling suggested in the Did you mean note."><mark class="k-fix">did you mean</mark></span>
@@ -110,22 +126,34 @@
     <span title="Your word inside a longer word or filename (recobundle inside BoctiAging_recobundle_output)."><mark class="k-part">part of word</mark></span>
     <span title="A word one or two letters away from yours (bugdet for budget). Counts least."><mark class="k-fuzzy">typo</mark></span>
     <span title="Found by Outlook in one of the email's attachments, not in its text. Counts less than a word you can see."><span class="hit attach legend-chip" id="legendAttach"></span></span>
-    <span class="legend-hint">Select a row to open it in Outlook</span>
+    <span class="legend-hint" id="legendHint">Select a card to open it in Outlook</span>
   </p>
-  <div class="grid">
-    <table id="table">
-      <thead><tr>
-        <th data-sort="score" aria-sort="descending" class="num" scope="col" title="0 to 100: how well the email shows your words. Visible words count fully, more of them and closer together is better, subject beats sender beats preview. A word that doesn't show (word?) counts for little. Click to sort."><button type="button">Score</button></th>
-        <th data-sort="date" scope="col" title="When the email was received. Click to sort."><button type="button">Date</button></th>
-        <th data-sort="from" scope="col" title="The sender as Outlook's list shows it. Click to sort."><button type="button">From</button></th>
-        <th data-sort="subject" scope="col" title="Subject, then the short preview Outlook shows (about 200 characters, not the whole email). Click to sort."><button type="button">Subject</button></th>
-        <th scope="col" title="Your words and how each one shows in this email (colour = kind of match). A paperclip word was found in an attachment. A dashed word with ? doesn't show: it may be in the rest of the email.">Matched</th>
-        <th data-sort="occ" class="num" scope="col" title="How many words in the sender, subject and preview match your search. Click to sort."><button type="button">Hits</button></th>
-        <th data-sort="pass" scope="col" title="Which search step found it first. Exact is strictest; Typo, Any word and Plain words are looser, so check those. Earlier search = remembered from a past run, waiting for Outlook to confirm. Click to sort."><button type="button">Found by</button></th>
-      </tr></thead>
-      <tbody id="tbody"></tbody>
-    </table>
-    <p class="empty" id="empty" hidden>No emails match. Try fewer must-have words, or check the From and date filters.</p>
+  <div class="workspace" id="workspace">
+    <div class="results-pane">
+      <div class="cards-view" id="cardsView"></div>
+      <div class="grid" id="tableWrap" hidden>
+        <table id="table">
+          <thead><tr>
+            <th data-sort="score" aria-sort="descending" class="num" scope="col" title="0 to 100: how well the email shows your words. Visible words count fully, more of them and closer together is better, subject beats sender beats preview. A word that doesn't show (word?) counts for little. Click to sort."><button type="button">Score</button></th>
+            <th data-sort="date" scope="col" title="When the email was received. Click to sort."><button type="button">Date</button></th>
+            <th data-sort="from" scope="col" title="The sender as Outlook's list shows it. Click to sort."><button type="button">From</button></th>
+            <th data-sort="subject" scope="col" title="Subject, then the short preview Outlook shows (about 200 characters, not the whole email). Click to sort."><button type="button">Subject</button></th>
+            <th scope="col" title="Your words and how each one shows in this email (colour = kind of match). A paperclip word was found in an attachment. A dashed word with ? doesn't show: it may be in the rest of the email.">Matched</th>
+            <th data-sort="occ" class="num" scope="col" title="How many words in the sender, subject and preview match your search. Click to sort."><button type="button">Hits</button></th>
+            <th data-sort="pass" scope="col" title="Which search step found it first. Exact is strictest; Typo, Any word and Plain words are looser, so check those. Earlier search = remembered from a past run, waiting for Outlook to confirm. Click to sort."><button type="button">Found by</button></th>
+          </tr></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="empty" hidden>No emails match. Try fewer must-have words, or check the From and date filters.</p>
+    </div>
+    <div class="peek-dock" id="peekDock">
+      <button type="button" class="peek-tab" id="peekToggle" aria-pressed="false" aria-controls="peekPanel" title="Open Quick-Peek inspector">
+        <span class="peek-arrow" aria-hidden="true"></span>
+        <span class="peek-label">Peek</span>
+      </button>
+      <aside class="peek-panel" id="peekPanel" aria-label="Quick-Peek inspector" hidden></aside>
+    </div>
   </div>
   <p class="note" id="note"></p>
   <p class="qc-stats" id="qcStats" aria-live="polite"></p>

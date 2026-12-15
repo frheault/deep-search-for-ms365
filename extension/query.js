@@ -15,6 +15,8 @@
 
   const DEFAULTS = {
     targets: { outlook: true, m365: false, sharepoint: false },
+    resultsLayout: "cards",   // "cards" (Outlook-native grouped cards) | "table" (compact table)
+    groupBy: "band",          // "band" | "year" | "folder" | "none"
     maxResults: 150,
     historyYears: 3,          // "Split by date": how far back to go
     sliceBy: "year",          // "Split by date": one search per year | quarter | month

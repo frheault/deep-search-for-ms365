@@ -91,13 +91,15 @@ async function test(name, fn) {
     assert.strictEqual(ctx.pages().length, pagesBefore);
   });
 
-  // Folder filter client-side on results page
+  // Folder filter client-side on results page (inside Filters popover)
+  await r.rp.click("#filtersToggle");
   await r.rp.selectOption("#folderFilter", "inbox");
   const inboxCount = await r.rp.$$eval("#tbody tr", (t) => t.length);
   await r.rp.selectOption("#folderFilter", "user");
   const userCount = await r.rp.$$eval("#tbody tr", (t) => t.length);
   await r.rp.selectOption("#folderFilter", "all");
   const allCount = await r.rp.$$eval("#tbody tr", (t) => t.length);
+  await r.rp.click("#filtersToggle");
   await test("folder filter scopes results to inbox and user-created folders", () => {
     assert.ok(inboxCount > 0 && inboxCount < allCount, `inbox=${inboxCount} all=${allCount}`);
     assert.ok(userCount > 0 && userCount < allCount, `user=${userCount} all=${allCount}`);
@@ -122,9 +124,24 @@ async function test(name, fn) {
 
   r = await run("budget", true);
   await test("older mail gets past the per-search limit", () => { assert.ok(r.foundBy["Split by date"] > 0, JSON.stringify(r.foundBy)); assert.ok(n(r.summary) > 80, r.summary); });
+  await sw.evaluate(() => chrome.storage.sync.set({ resultsLayout: "table" }));
+  await r.rp.waitForSelector("th[data-sort=date] button", { state: "visible" });
   await r.rp.click("th[data-sort=date] button");
   const ts = await r.rp.$$eval("#tbody td.date", (t) => t.map((x) => Number(x.dataset.ts) || Date.parse(x.title)));
   await test("sorting by date uses real dates", () => assert.ok(ts.length > 0 && ts.every((v, i) => !Number.isNaN(v) && (i === 0 || v <= ts[i - 1]))));
+  await sw.evaluate(() => chrome.storage.sync.set({ resultsLayout: "cards" }));
+  await r.rp.waitForSelector("#cardsView", { state: "visible" });
+  await r.rp.selectOption("#groupBy", "year");
+  await r.rp.selectOption("#sortBy", "date:1");
+  const yearsAsc = await r.rp.$$eval("#cardsView details.gn-grp > summary > span:nth-child(2)", (els) => els.map((x) => Number(x.textContent)).filter(Boolean));
+  await r.rp.selectOption("#sortBy", "date:-1");
+  const yearsDesc = await r.rp.$$eval("#cardsView details.gn-grp > summary > span:nth-child(2)", (els) => els.map((x) => Number(x.textContent)).filter(Boolean));
+  await r.rp.selectOption("#groupBy", "band");
+  await test("grouping cards by year respects oldest-first and newest-first sort", () => {
+    assert.ok(yearsAsc.length > 1, `yearsAsc=${JSON.stringify(yearsAsc)}`);
+    assert.ok(yearsAsc.every((v, i) => i === 0 || v >= yearsAsc[i - 1]), `yearsAsc=${JSON.stringify(yearsAsc)}`);
+    assert.ok(yearsDesc.every((v, i) => i === 0 || v <= yearsDesc[i - 1]), `yearsDesc=${JSON.stringify(yearsDesc)}`);
+  });
 
   r = await run("+budget category:Finance");
   await test("syntax Outlook ignores is retried as plain words, and flagged", async () => {
@@ -175,15 +192,39 @@ async function test(name, fn) {
   });
 
   console.log("results page");
+  await test("default layout renders Outlook-native grouped cards", async () => {
+    assert.ok((await r.rp.$$eval("#cardsView .gn-card", (t) => t.length)) > 0);
+    assert.strictEqual(await r.rp.$eval("#peekPanel", (el) => el.hidden), true);
+  });
+  await r.rp.selectOption("#groupBy", "folder");
+  await test("grouping cards by folder renders collapsible groups", async () => {
+    assert.ok((await r.rp.$$eval("#cardsView details.gn-grp", (t) => t.length)) > 0);
+  });
+  await r.rp.selectOption("#groupBy", "band");
+  await r.rp.click("#peekToggle");
+  await test("collapsible Quick-Peek opens, inspects selected card, and highlights it", async () => {
+    assert.strictEqual(await r.rp.$eval("#peekPanel", (el) => el.hidden), false);
+    assert.ok(((await r.rp.textContent("#peekPanel .pk-why")) || "").length > 5);
+    assert.strictEqual(await r.rp.$$eval("#cardsView .gn-card.sel", (t) => t.length), 1);
+  });
+  await r.rp.click("#peekToggle");
+  await r.rp.click("#filtersToggle");
   await r.rp.click("#termChips .term-chip:nth-child(1)");
+  await test("clicking a term chip keeps Filters popover open", async () => {
+    assert.strictEqual(await r.rp.$eval("#filtersPanel", (el) => el.hidden), false);
+  });
+  await r.rp.click("#filtersToggle");
   await test("switching a term off greys emails that only matched it", async () => assert.ok((await r.rp.$$eval("tr.grey", (t) => t.length)) > 0));
   await r.rp.selectOption("#sortBy", "occ:-1");
   const occ = await r.rp.$$eval("#tbody td.occ", (t) => t.map((x) => +x.textContent));
   await test("sort by most word hits", () => assert.ok(occ.every((v, i) => i === 0 || v <= occ[i - 1])));
+  await sw.evaluate(() => chrome.storage.sync.set({ resultsLayout: "table" }));
+  await r.rp.waitForSelector("#tableWrap", { state: "visible" });
   const key = await r.rp.$$eval("#tbody tr", (t) => t[t.length - 1].dataset.key);
   await r.rp.click(`#tbody tr[data-key="${key}"]`);
   await test("selecting a row opens it in Outlook", async () =>
     assert.ok(await ol.waitForFunction(() => document.getElementById("reading").textContent.startsWith("OPENED"), null, { timeout: 30000 })));
+  await sw.evaluate(() => chrome.storage.sync.set({ resultsLayout: "cards" }));
 
   console.log("popup");
   await r.rp.click("#save");

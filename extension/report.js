@@ -30,6 +30,12 @@
   const openedAt = Date.now();
   let settings = DeepSearch.DEFAULTS;
   let job = null, info = null, scored = [], sort = { key: "score", dir: -1 }, shownDone = false, doneScheduled = false, lastHidden = false;
+  let resultsLayout = "cards"; // "cards" | "table"
+  let groupBy = "band";        // "band" | "year" | "folder" | "none"
+  let peekOpen = false;
+  let selectedKey = null;
+  const collapsedGroups = new Set();
+  const openedGroups = new Set();
   const off = new Set(); // search terms switched off in the report (by normalized text)
 
   // Inside Outlook, "system" theme means Outlook's own theme (passed by the dock as ot=dark|light,
@@ -506,6 +512,10 @@
       return d * String(a[k] || "").localeCompare(String(b[k] || ""), undefined, { sensitivity: "base" });
     });
     lastRenderedList = list.slice();
+    if (peekOpen) {
+      if (!list.length) selectedKey = null;
+      else if (!list.some((x) => x.key === selectedKey)) selectedKey = list[0].key;
+    }
     document.querySelectorAll("th[data-sort]").forEach((th) =>
       th.setAttribute("aria-sort", th.dataset.sort === k ? (d > 0 ? "ascending" : "descending") : "none"));
     syncSortMenu();
@@ -603,11 +613,14 @@
         el("span", { class: "openhint", title: "Open in Outlook" }, [ic("open")])
       ]);
 
-      frag.appendChild(el("tr", { tabindex: "0", "data-key": r.key, class: cls || null }, [
+      frag.appendChild(el("tr", { tabindex: "0", "data-key": r.key, class: [cls, peekOpen && selectedKey === r.key ? "sel" : ""].filter(Boolean).join(" ") || null }, [
         scoreTd, dateTd, fromTd, subjTd, hitsTd, occTd, passTd
       ]));
     });
     $("tbody").replaceChildren(frag);
+    renderCards(list, ai, meName, attachOnly, when);
+    renderPeek(list, ai, meName, attachOnly, when);
+    renderActiveFiltersBar();
     $("empty").hidden = list.length > 0;
     // A search made only of filters (no words) should not tell people to remove words.
     const filterOnly = job.raw && String(job.raw).trim().split(/\s+/).every((t) => /^[-+]?\w+:/.test(t));
@@ -649,6 +662,276 @@
     syncFiltersDrawer();
     renderQcStats(kept.filter((r) => !r.gone).length);
   }
+  function senderInitials(from, isMe) {
+    if (isMe) return "Me";
+    const cleaned = String(from || "").replace(/<[^>]*>/g, "").replace(/[^\p{L}\p{N}\s]/gu, " ").trim();
+    const parts = cleaned.split(/\s+/).filter(Boolean);
+    if (!parts.length) return "?";
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+
+  function buildScoreWhy(r, p) {
+    const hits = Array.isArray(r.hits) ? r.hits : [];
+    const matched = hits.filter((h) => h.kind);
+    const inAttach = hits.filter((h) => !h.kind && h.attach);
+    const missed = hits.filter((h) => !h.kind && !h.attach);
+    const parts = [];
+    if (matched.length) {
+      const desc = matched.map((h) => h.term + " (" + DeepScore.KIND_LABEL[h.kind] + (h.count > 1 ? " ×" + h.count : "") + ")");
+      parts.push("Matched: " + desc.join(", ") + ".");
+    }
+    if (inAttach.length) {
+      parts.push("Found in attachment: " + inAttach.map((h) => h.term).join(", ") + ".");
+    }
+    if (missed.length) {
+      parts.push("Not visible in preview: " + missed.map((h) => h.term).join(", ") + ".");
+    }
+    const pLabel = passLabel(p, r);
+    if (pLabel) parts.push("Found by: " + pLabel + (r.occ ? " · " + r.occ + " total hit" + (r.occ === 1 ? "" : "s") : "") + ".");
+    return parts.join(" ") || "Matched your active filters.";
+  }
+
+  function renderCards(list, ai, meName, attachOnly, when) {
+    const wrap = $("cardsView");
+    if (!wrap) return;
+    if (!list.length) { wrap.replaceChildren(); return; }
+    const bandName = (s) => s >= 75 ? "Strong matches (75+)" : s >= 50 ? "Good matches (50\u201374)" : s >= 25 ? "Partial matches (25\u201349)" : "Weaker matches (<25)";
+    const bandOrder = ["Strong matches (75+)", "Good matches (50\u201374)", "Partial matches (25\u201349)", "Weaker matches (<25)"];
+
+    const makeCard = (r) => {
+      const scoreNum = Math.max(0, Math.min(100, Number(r.score) || 0));
+      const band = scoreNum >= 75 ? "s4" : scoreNum >= 50 ? "s3" : scoreNum >= 25 ? "s2" : "s1";
+      const isMe = meName && sameName(r.from, meName);
+      const cls = [
+        "gn-card", band,
+        r.unread ? "unread" : "",
+        fresh.has(r.key) ? "fresh" : "",
+        r.grey ? "grey" : "",
+        r.gone ? "gone" : "",
+        scoreNum < 25 ? "weak" : "",
+        peekOpen && selectedKey === r.key ? "sel" : ""
+      ].filter(Boolean).join(" ");
+
+      const icons = [];
+      if (r.attachment) icons.push(ic("attach", { role: "img", "aria-label": "Has attachment" }));
+      if (r.flagged) icons.push(ic("flag", { class: "ic flag", role: "img", "aria-label": "Flagged" }));
+      if (r.important) icons.push(el("span", { class: "gn-imp", title: "High importance", text: "!" }));
+
+      const visibleHits = hitsNodes((r.hits || []).filter((h) => h.kind || h.attach), r).slice(0, 4);
+      if (!visibleHits.length && attachOnly(r)) {
+        visibleHits.push(el("span", { class: "hit attach" }, [ic("attach"), "In attachment"]));
+      }
+      let statusBadge = null;
+      if (r.gone) {
+        statusBadge = el("span", {
+          class: "pass gone",
+          title: "Matched on " + when(r.cachedAt) + ", but Outlook did not return it this time: deleted, moved, or no longer matching.",
+          text: "Not found now"
+        });
+      } else if (r.cached === "related" && !r.confirmed) {
+        statusBadge = el("span", {
+          class: "pass cachedp",
+          title: "Known to match every part of this search from earlier searches. Waiting for Outlook to confirm.",
+          text: "Related search"
+        });
+      } else if (r.cached === "earlier" && !r.confirmed) {
+        statusBadge = el("span", {
+          class: "pass cachedp",
+          title: "From this search on " + when(r.cachedAt) + ". Waiting for Outlook to confirm.",
+          text: "Earlier search"
+        });
+      } else if (r.fallback) {
+        statusBadge = el("span", {
+          class: "pass warn",
+          title: "Found by retrying as plain words: this search\u2019s filters (people, dates, categories\u2026) were not applied to this email. Check it."
+        }, [ic("warning"), "Plain words"]);
+      }
+
+      return el("div", { class: cls, tabindex: "0", "data-key": r.key, role: "button" }, [
+        el("div", { class: "gn-accent" }),
+        el("div", { class: "gn-av", "aria-hidden": "true", text: senderInitials(r.from, isMe) }),
+        el("div", { class: "gn-mid" }, [
+          el("div", { class: "gn-r1" }, [
+            el("span", { class: "gn-from", title: (r.from || "") + (isMe ? " (you)" : "") }, [
+              isMe ? el("span", { class: "me", text: "Me" }) : DeepScore.highlightNodes(r.from || "(unknown)", ai)
+            ]),
+            r.folder ? el("span", { class: "gn-folder", text: r.folder }) : null,
+            icons.length ? el("span", { class: "gn-icons" }, icons) : null
+          ]),
+          el("div", { class: "gn-subj" }, [
+            r.isNew ? el("span", { class: "badge new", title: "Not in this search\u2019s results on " + when(r.newSince), text: "New" }) : null,
+            el("span", { class: "subjtext" }, [DeepScore.highlightNodes(r.subject || "(no subject)", ai)])
+          ]),
+          el("div", { class: "gn-prev" }, [DeepScore.highlightNodes(r.preview || (r.subject ? "" : r.text), ai)])
+        ]),
+        el("div", { class: "gn-right" }, [
+          el("span", { class: "gn-date", title: r.ts ? new Date(r.ts).toLocaleString() : (r.date || ""), text: fmtDate(r) }),
+          el("div", { class: "gn-badges" }, [
+            statusBadge,
+            ...visibleHits,
+            el("span", { class: "gn-sc", title: "Score " + scoreNum + " / 100", text: String(scoreNum) })
+          ])
+        ])
+      ]);
+    };
+
+    const frag = document.createDocumentFragment();
+    if (groupBy === "none") {
+      frag.appendChild(el("div", { class: "gn-cards" }, list.map(makeCard)));
+      wrap.replaceChildren(frag);
+      return;
+    }
+
+    const groups = new Map();
+    list.forEach((r) => {
+      let key;
+      if (groupBy === "band") key = bandName(Math.max(0, Math.min(100, Number(r.score) || 0)));
+      else if (groupBy === "year") key = r.ts ? String(new Date(r.ts).getFullYear()) : "Unknown date";
+      else key = r.folder || "Other";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(r);
+    });
+
+    let entries = Array.from(groups.entries());
+    if (groupBy === "band") {
+      entries.sort((a, b) => bandOrder.indexOf(a[0]) - bandOrder.indexOf(b[0]));
+    } else if (groupBy === "year") {
+      const asc = sort.key === "date" && sort.dir > 0;
+      entries.sort((a, b) => {
+        const na = Number(a[0]) || 0, nb = Number(b[0]) || 0;
+        if (!na && !nb) return 0;
+        if (!na) return 1;
+        if (!nb) return -1;
+        return asc ? na - nb : nb - na;
+      });
+    } else if (groupBy === "folder") {
+      entries.sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+    }
+
+    const hasStronger = entries.some(([t]) => t !== "Weaker matches (<25)");
+    entries.forEach(([title, rows]) => {
+      const defaultOpen = !(groupBy === "band" && title === "Weaker matches (<25)" && hasStronger);
+      const isOpen = collapsedGroups.has(title) ? false : openedGroups.has(title) ? true : defaultOpen;
+      const grp = el("details", { class: "gn-grp", open: isOpen ? "" : null }, [
+        el("summary", null, [
+          el("span", { class: "gn-chev", "aria-hidden": "true", text: "\u25be" }),
+          el("span", { text: title }),
+          el("span", { class: "gn-cnt", text: String(rows.length) })
+        ]),
+        el("div", { class: "gn-cards" }, rows.map(makeCard))
+      ]);
+      let lastOpen = isOpen;
+      grp.addEventListener("toggle", () => {
+        if (grp.open === lastOpen) return;
+        lastOpen = grp.open;
+        if (grp.open) { collapsedGroups.delete(title); openedGroups.add(title); }
+        else { openedGroups.delete(title); collapsedGroups.add(title); }
+      });
+      frag.appendChild(grp);
+    });
+    wrap.replaceChildren(frag);
+  }
+
+  function renderPeek(list, ai, meName, attachOnly, when) {
+    const panel = $("peekPanel");
+    if (!panel) return;
+    panel.hidden = !peekOpen;
+    if (!peekOpen) return;
+    if (!list.length) {
+      panel.replaceChildren(el("div", { class: "pk-empty", text: "No emails to inspect." }));
+      return;
+    }
+    let r = list.find((x) => x.key === selectedKey);
+    if (!r) { r = list[0]; selectedKey = r.key; }
+    const scoreNum = Math.max(0, Math.min(100, Number(r.score) || 0));
+    const band = scoreNum >= 75 ? "s4" : scoreNum >= 50 ? "s3" : scoreNum >= 25 ? "s2" : "s1";
+    const p = (job && job.passes || [])[r.pass] || {};
+    const isMe = meName && sameName(r.from, meName);
+    const metaParts = [
+      isMe ? "Me" : (r.from || "(unknown)"),
+      r.ts ? new Date(r.ts).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : (r.date || "")
+    ];
+    if (r.folder) metaParts.push(r.folder);
+    if (r.attachment) metaParts.push("Attachment");
+    if (r.unread) metaParts.push("Unread");
+    if (r.flagged) metaParts.push("Flagged");
+    if (r.important) metaParts.push("Important");
+
+    const openBtn = el("button", { type: "button", class: "ds-btn primary pk-open" }, [
+      el("span", { text: "Open in Outlook" }),
+      ic("open")
+    ]);
+    openBtn.addEventListener("click", () => openKey(r.key));
+
+    panel.replaceChildren(
+      el("div", { class: "pk-head" }, [
+        el("span", { class: "pk-badge " + band, text: "Score " + scoreNum + " / 100" }),
+        el("span", { class: "pass", text: passLabel(p, r) || (attachOnly(r) ? "In attachment" : "") })
+      ]),
+      el("div", { class: "pk-subj" }, [
+        r.isNew ? el("span", { class: "badge new", title: "Not in this search\u2019s results on " + when(r.newSince), text: "New" }) : null,
+        DeepScore.highlightNodes(r.subject || "(no subject)", ai)
+      ]),
+      el("div", { class: "pk-meta", text: metaParts.filter(Boolean).join(" \u00b7 ") }),
+      el("div", { class: "pk-box" }, [
+        DeepScore.highlightNodes(r.preview || (r.subject ? "(No preview available)" : r.text), ai)
+      ]),
+      el("div", { class: "pk-why" }, [
+        el("b", { text: "Why this score?" }),
+        document.createTextNode(buildScoreWhy(r, p))
+      ]),
+      el("div", { class: "pk-tags" }, hitsNodes(r.hits || [], r)),
+      openBtn
+    );
+  }
+
+  function renderActiveFiltersBar() {
+    const bar = $("activeFiltersBar");
+    if (!bar) return;
+    const chips = [];
+    const addChip = (label, onClear) => {
+      const b = el("button", { type: "button", class: "active-chip", title: "Click to remove filter" }, [
+        el("span", { text: label }),
+        el("span", { "aria-hidden": "true", text: "\u00d7" })
+      ]);
+      b.addEventListener("click", onClear);
+      chips.push(b);
+    };
+    const flagLabels = { attachment: "Has attachment", unread: "Unread", flagged: "Flagged", important: "Important" };
+    FLAG_KEYS.forEach((k) => {
+      if ($("flag_" + k).checked) addChip(flagLabels[k], () => { $("flag_" + k).checked = false; renderTable(); });
+    });
+    const fVal = $("folderFilter").value;
+    if (fVal && fVal !== "all") {
+      const fText = $("folderFilter").options[$("folderFilter").selectedIndex].textContent;
+      addChip("Folder: " + fText, () => { $("folderFilter").value = "all"; renderTable(); });
+    }
+    if ($("hideGrey").checked) addChip("Hide greyed", () => { $("hideGrey").checked = false; renderTable(); });
+    off.forEach((norm) => {
+      const t = info && info.terms.find((x) => x.norm === norm);
+      addChip("Excluded term: " + (t ? t.text : norm), () => {
+        off.delete(norm);
+        rescoreAll();
+        renderTermChips();
+        renderTable();
+      });
+    });
+    if (chips.length > 1) {
+      const clearAll = el("button", { type: "button", class: "active-chip clear-all", text: "Clear all" });
+      clearAll.addEventListener("click", () => {
+        FLAG_KEYS.forEach((k) => { $("flag_" + k).checked = false; });
+        $("folderFilter").value = "all";
+        $("hideGrey").checked = false;
+        if (off.size) { off.clear(); rescoreAll(); renderTermChips(); }
+        renderTable();
+      });
+      chips.push(clearAll);
+    }
+    bar.hidden = !chips.length;
+    bar.replaceChildren(...chips);
+  }
+
   function renderQcStats(resultCount) {
     if (!job || job.status !== "done") { $("qcStats").textContent = ""; return; }
     const st = job.stats || {};
@@ -738,11 +1021,11 @@
   }
   let hoverUntil = 0;
   document.addEventListener("mousemove", (e) => {
-    if (e.target.closest && e.target.closest("#tbody")) hoverUntil = Date.now() + 1500;
+    if (e.target.closest && (e.target.closest("#tbody") || e.target.closest("#cardsView"))) hoverUntil = Date.now() + 1500;
   });
   function userIsReading() {
     return window.scrollY > 40 || Date.now() < hoverUntil || document.activeElement === $("filter") ||
-      (document.activeElement && document.activeElement.closest && document.activeElement.closest("#tbody"));
+      (document.activeElement && document.activeElement.closest && (document.activeElement.closest("#tbody") || document.activeElement.closest("#cardsView")));
   }
   function refresh(force) {
     const { changed, added } = absorbRows();
@@ -1022,17 +1305,95 @@
   // results can only be opened once the search has finished.
   const canOpen = () => !job || job.status !== "running";
   const syncOpenable = () => { const el = $("results"); if (el) el.classList.toggle("searching", !canOpen()); };
-  function openRow(tr) {
-    if (!tr) return;
+  function openKey(key) {
+    if (!key) return;
     if (!canOpen()) { toast("You can open emails once the search has finished."); return; }
     toast("Opening in Outlook\u2026");
-    chrome.runtime.sendMessage({ type: "openResult", jobId, key: tr.dataset.key }, (r) => {
+    chrome.runtime.sendMessage({ type: "openResult", jobId, key }, (r) => {
       if (r && !r.ok) toast(r.error || "Couldn't open that email.");
       else if (r && r.ok) toDock("collapse"); // Outlook is right here: get out of the way
     });
   }
-  $("tbody").addEventListener("click", (e) => openRow(e.target.closest("tr")));
-  $("tbody").addEventListener("keydown", (e) => { if (e.key === "Enter") openRow(e.target.closest("tr")); });
+  function selectOrOpen(key) {
+    if (!key) return;
+    if (peekOpen) {
+      selectedKey = key;
+      document.querySelectorAll("#cardsView .gn-card.sel, #tbody tr.sel").forEach((n) => n.classList.remove("sel"));
+      const selCard = $("cardsView").querySelector('[data-key="' + CSS.escape(key) + '"]');
+      if (selCard) selCard.classList.add("sel");
+      const selRow = $("tbody").querySelector('tr[data-key="' + CSS.escape(key) + '"]');
+      if (selRow) selRow.classList.add("sel");
+      if (info) {
+        const ai = activeInfo();
+        const hasWords = !!(ai.terms && ai.terms.length);
+        const attachOnly = (r) => hasWords && Array.isArray(r.hits) && !r.hits.some((h) => h.kind) && (r.hits.some((h) => h.attach) || !!r.attachment);
+        const when = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
+        renderPeek(lastRenderedList, ai, myName(), attachOnly, when);
+      }
+      return;
+    }
+    openKey(key);
+  }
+  function syncLayoutUI() {
+    const isCards = resultsLayout === "cards";
+    $("cardsView").hidden = !isCards;
+    $("tableWrap").hidden = isCards;
+    $("groupByWrap").hidden = !isCards;
+    $("groupBy").value = groupBy;
+    $("peekToggle").setAttribute("aria-pressed", String(peekOpen));
+    $("peekToggle").title = peekOpen ? "Close Quick-Peek inspector" : "Open Quick-Peek inspector";
+    $("peekPanel").hidden = !peekOpen;
+    const hint = $("legendHint");
+    if (hint) {
+      hint.textContent = peekOpen
+        ? "Click to inspect in Quick-Peek \u00b7 Double-click to open in Outlook"
+        : (isCards ? "Select a card to open it in Outlook" : "Select a row to open it in Outlook");
+    }
+  }
+  function setPeekOpen(next) {
+    peekOpen = !!next;
+    try { chrome.storage.local.set({ "ds:peekOpen": peekOpen }); } catch (e) { /* ignore */ }
+    syncLayoutUI();
+    if (resultsShown) renderTable();
+  }
+  $("peekToggle").addEventListener("click", () => setPeekOpen(!peekOpen));
+  $("groupBy").addEventListener("change", () => {
+    groupBy = $("groupBy").value || "band";
+    try { chrome.storage.sync.set({ groupBy }); } catch (err) { /* ignore */ }
+    if (resultsShown) renderTable();
+  });
+  $("tbody").addEventListener("click", (e) => {
+    const tr = e.target.closest("tr[data-key]");
+    if (tr) selectOrOpen(tr.dataset.key);
+  });
+  $("tbody").addEventListener("dblclick", (e) => {
+    if (!peekOpen) return;
+    const tr = e.target.closest("tr[data-key]");
+    if (tr) openKey(tr.dataset.key);
+  });
+  $("tbody").addEventListener("keydown", (e) => {
+    const tr = e.target.closest("tr[data-key]");
+    if (e.key === "Enter" && tr) {
+      if (peekOpen && selectedKey === tr.dataset.key) openKey(tr.dataset.key);
+      else selectOrOpen(tr.dataset.key);
+    }
+  });
+  $("cardsView").addEventListener("click", (e) => {
+    const card = e.target.closest(".gn-card[data-key]");
+    if (card) selectOrOpen(card.dataset.key);
+  });
+  $("cardsView").addEventListener("dblclick", (e) => {
+    if (!peekOpen) return;
+    const card = e.target.closest(".gn-card[data-key]");
+    if (card) openKey(card.dataset.key);
+  });
+  $("cardsView").addEventListener("keydown", (e) => {
+    const card = e.target.closest(".gn-card[data-key]");
+    if (e.key === "Enter" && card) {
+      if (peekOpen && selectedKey === card.dataset.key) openKey(card.dataset.key);
+      else selectOrOpen(card.dataset.key);
+    }
+  });
   function syncSortMenu() {
     const v = sort.key + ":" + sort.dir;
     const opt = Array.from($("sortBy").options).find((o) => o.value === v);
@@ -1084,15 +1445,13 @@
   FLAG_KEYS.forEach((k) => $("flag_" + k).addEventListener("change", renderTable));
   $("showMismatch").addEventListener("change", renderTable);
 
-  // Auto-collapse the Filters drawer (Score using + Only show) on compact/narrow docked viewports
-  // so 4-5 email rows stay visible above the fold; keep expanded on spacious screens.
-  let filtersUserToggled = false;
-  let filtersOpen = !(EMBED && (window.innerWidth <= 1150 || window.innerHeight <= 620));
-  function isCompactDock() { return EMBED && (window.innerWidth <= 1150 || window.innerHeight <= 620); }
+  // Filters popover (Attachment / Unread / Flagged / Important + Folder + Score using)
+  let filtersOpen = false;
   function activeFilterCount() {
     let n = off.size;
     if ($("hideGrey").checked) n++;
     FLAG_KEYS.forEach((k) => { if ($("flag_" + k).checked) n++; });
+    if ($("folderFilter").value && $("folderFilter").value !== "all") n++;
     if (!$("attachOnlyWrap").hidden && !$("includeAttach").checked) n++;
     if (!$("mismatchWrap").hidden && $("showMismatch").checked) n++;
     return n;
@@ -1100,24 +1459,34 @@
   function syncFiltersDrawer() {
     const panel = $("filtersPanel"), btn = $("filtersToggle");
     if (!panel || !btn) return;
-    const hasContent = !$("termbar").hidden || !$("flagbar").hidden;
-    if (!hasContent) { btn.hidden = true; panel.hidden = true; return; }
-    if (!filtersUserToggled) filtersOpen = !isCompactDock();
-    const showBtn = EMBED || !filtersOpen;
-    btn.hidden = !showBtn;
+    btn.hidden = false;
     panel.hidden = !filtersOpen;
     btn.setAttribute("aria-expanded", String(filtersOpen));
     const n = activeFilterCount();
-    btn.classList.toggle("active", n > 0);
-    btn.replaceChildren(ic("filter"), el("span", { text: "Filters" + (n ? " (" + n + ")" : "") }));
+    btn.classList.toggle("active", n > 0 || filtersOpen);
+    btn.replaceChildren(ic("filter"), el("span", { text: "Filters" + (n ? " (" + n + ")" : "") + " \u25be" }));
   }
-  $("filtersToggle").addEventListener("click", () => {
-    filtersUserToggled = true;
+  $("filtersToggle").addEventListener("click", (e) => {
+    e.stopPropagation();
     filtersOpen = !filtersOpen;
     syncFiltersDrawer();
   });
-  window.addEventListener("resize", () => {
-    if (!filtersUserToggled) syncFiltersDrawer();
+  document.addEventListener("click", (e) => {
+    if (!filtersOpen) return;
+    const pop = $("filtersPopWrap");
+    const inside = (typeof e.composedPath === "function" && e.composedPath().includes(pop))
+      || !!(e.target && e.target.closest && e.target.closest("#filtersPopWrap"));
+    if (!inside) {
+      filtersOpen = false;
+      syncFiltersDrawer();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && filtersOpen) {
+      filtersOpen = false;
+      syncFiltersDrawer();
+      $("filtersToggle").focus();
+    }
   });
 
   document.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {
@@ -1218,6 +1587,12 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (DBG && !changes[KEY] && area === "session") rlog("storage.other", { area, keys: Object.keys(changes).slice(0, 3) });
     if (area === "session" && changes[KEY]) { sawStorageChange = true; onJob(changes[KEY].newValue); }
+    if (area === "sync" && (changes.resultsLayout || changes.groupBy)) {
+      if (changes.resultsLayout) resultsLayout = changes.resultsLayout.newValue === "table" ? "table" : "cards";
+      if (changes.groupBy && ["band", "year", "folder", "none"].includes(changes.groupBy.newValue)) groupBy = changes.groupBy.newValue;
+      syncLayoutUI();
+      if (resultsShown) renderTable();
+    }
   });
   // Read a storage area with a time limit, accepting either the callback or the promise form, so a
   // browser that never answers produces a visible error (and a debug-log line) instead of a bar that never moves.
@@ -1258,6 +1633,14 @@
   (async () => {
     try { settings = Object.assign({}, DeepSearch.DEFAULTS, await readStorage("sync", null)); }
     catch (e) { rlog("start.sync.error", { error: String(e && e.message || e) }); settings = Object.assign({}, DeepSearch.DEFAULTS); }
+    resultsLayout = settings.resultsLayout === "table" ? "table" : "cards";
+    groupBy = ["band", "year", "folder", "none"].includes(settings.groupBy) ? settings.groupBy : "band";
+    try {
+      const loc = await readStorage("local", "ds:peekOpen");
+      peekOpen = !!loc["ds:peekOpen"];
+    } catch (e) { peekOpen = false; }
+    syncLayoutUI();
+    syncFiltersDrawer();
     let initial = null, usedFallback = false;
     try {
       const r = await readStorage("session", KEY);

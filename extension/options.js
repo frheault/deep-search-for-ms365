@@ -22,6 +22,8 @@
     const s = Object.assign({}, D, stored);
     const t = Object.assign({}, D.targets, stored.targets || {});
     radio("theme", s.theme || "system");
+    radio("resultsLayout", s.resultsLayout === "table" ? "table" : "cards");
+    $("groupBy").value = ["band", "year", "folder", "none"].includes(s.groupBy) ? s.groupBy : "band";
     radio("loadingMessages", s.loadingMessages || "tips");
     $("reportMode").value = s.reportMode || (s.reportInWindow === false ? "tab" : "dock");
     $("panelWidth").value = String(s.panelWidth || 540);
@@ -61,9 +63,13 @@
     chrome.runtime.sendMessage({ type: "cacheClear" }, () => { showStats(); $("status").textContent = "Remembered searches forgotten"; });
   });
 
-  // Theme applies at once, so you can see it before saving.
+  // Theme, layout, and card grouping apply at once, so you can see them before saving.
   document.querySelectorAll('input[name="theme"]').forEach((r) =>
     r.addEventListener("change", () => chrome.storage.sync.set({ theme: radioValue("theme") })));
+  document.querySelectorAll('input[name="resultsLayout"]').forEach((r) =>
+    r.addEventListener("change", () => chrome.storage.sync.set({ resultsLayout: radioValue("resultsLayout") || "cards" })));
+  $("groupBy").addEventListener("change", () =>
+    chrome.storage.sync.set({ groupBy: $("groupBy").value || "band" }));
 
   $("save").addEventListener("click", () => {
     const rawSp = $("sharepointHost").value.trim();
@@ -77,6 +83,8 @@
     }
     chrome.storage.sync.set({
       theme: radioValue("theme") || "system",
+      resultsLayout: radioValue("resultsLayout") || "cards",
+      groupBy: $("groupBy").value || "band",
       loadingMessages: radioValue("loadingMessages") || "tips",
       targets: { outlook: true, m365: $("t_m365").checked, sharepoint: $("t_sharepoint").checked },
       sharepointHost: spHost,
