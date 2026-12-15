@@ -13,7 +13,7 @@
 
 Chrome, Edge and Firefox extension for searching Outlook on the web (Microsoft 365 work/school accounts and Outlook.com).
 
-Outlook search requires exact prefixes, prioritizes "Top results" over date order, and caps results near 1,000 per query. This extension runs a sequence of paced searches in your open Outlook tab (strictest pass first) and displays combined, scored results in a panel docked at the bottom of that tab (or in a window or tab, if you prefer). Everything runs locally in your browser with no external server.
+Outlook search requires exact prefixes, prioritizes "Top results" over date order, and caps results near 1,000 per query. This extension runs a sequence of paced searches in your open Outlook tab (strictest pass first) and displays combined, scored results in a panel docked at the bottom of that tab (or in a window or tab, if you prefer). Everything runs locally in your browser with no external server. This extension was developed with AI (Claude Opus 5.5 and Gemini Neon). Behaviors, edge-cases, and general usage was manually tested on Chrome, Firefox, Edge. 
 
 > Not affiliated with or endorsed by Microsoft. Outlook and Microsoft 365 are trademarks of Microsoft Corporation.
 
