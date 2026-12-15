@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.0.4
+- AMO validation & DOM security: eliminated all 33 Firefox Add-on Developer Hub validation warnings (`0 errors, 0 warnings, 0 notices`).
+- Pure DOM construction: replaced all 32 `innerHTML`/`outerHTML` assignments across `icons.js`, `form.js`, `popup.js`, `content.js`, and `report.js` with `createElement`/`createElementNS`, `textContent`, `replaceChildren`, and `replaceWith`; added `DeepScore.highlightNodes()` in `score.js` for safe DOM highlighting (benefiting Chrome, Edge, and Firefox alike).
+- Firefox compatibility: kept `gecko.strict_min_version` at `140.0` (preserving Firefox ESR 140 support on desktop) and set `gecko_android.strict_min_version` to `142.0` in `scripts/build.sh` for `data_collection_permissions`.
+
 ## 4.0.3
 - Light theme & live theme sync: fixed invisible Deep Search button in Outlook's light-mode search bar using ancestor surface-shade detection (`.m365ds-light`); live Light/Dark switches in Outlook Settings now immediately update the search-bar button, dropdown form, dock header, docked results iframe, and search banner without reloading.
 - Advanced form & query engine: reorganized fields by strictness (`Must be exact`, `Must be similar`, `Could be present`) with descriptive placeholders and tooltips; merged `CC` and `BCC` into `To (CC/BCC)`; strict passes now `AND` all words first before relaxing `Could be present` words to `OR` (preserving `+must` relaxation even when fuzzy matching is off); fixed quote-aware comma/AND/OR clause splitting, `-(...)` / `+(...)` group syntax, multi-word negated people (`NOT (...)`), and `plainQuery()` deduplication.
