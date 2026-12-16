@@ -234,11 +234,17 @@ test("OR alternatives count as one requirement, with a bonus when multiple match
 });
 test("exact phrases are heavily weighted when present and clearly penalized when absent", () => {
   const info = S.extractTerms('+"annual review" budget');
-  const withPhrase = S.scoreRow({ from: "x", subject: "annual review notes", preview: "" }, info, "exact").score;
-  const withoutPhrase = S.scoreRow({ from: "x", subject: "budget notes", preview: "" }, info, "exact").score;
-  const absentAny = S.scoreRow({ from: "x", subject: "budget notes", preview: "" }, info, "any").score;
-  assert.ok(withPhrase > withoutPhrase + 20, "present phrase (" + withPhrase + ") should heavily beat absent (" + withoutPhrase + ")");
-  assert.ok(absentAny < withoutPhrase, "absent phrase in any pass (" + absentAny + ") should drop even further");
+  const sc = (subject, pass, extra) => S.scoreRow(Object.assign({ from: "x", subject, preview: "" }, extra || {}), info, pass).score;
+  const inSubject = sc("annual review notes", "exact");
+  // Every step searches quoted text exactly, so an email it found has it, even when it doesn't show.
+  const inBody = sc("budget notes", "exact");
+  const notSure = sc("budget notes", "exact", { fallback: true }); // the plain-word retry proves nothing
+  assert.ok(inSubject > inBody, "subject (" + inSubject + ") beats body (" + inBody + ")");
+  assert.ok(inBody >= 75, "a phrase surely in the email ranks as a good match: " + inBody);
+  assert.ok(inSubject > notSure + 20, "present phrase (" + inSubject + ") should heavily beat unproven (" + notSure + ")");
+  assert.ok(sc("budget notes", "any") >= 75, "'any of your words' still requires + phrases");
+  const loose = S.extractTerms('"annual review" budget'); // not required: "any" may drop it
+  assert.ok(S.scoreRow({ from: "x", subject: "budget notes", preview: "" }, loose, "any").score < 40);
   assert.strictEqual(S.scoreRow({ from: "x", subject: "budget notes", preview: "" }, info, "exact").hits[0].phrase, true);
 });
 test("score ranks exact over stem, subject over preview, and more occurrences higher", () => {
@@ -394,11 +400,13 @@ test("formToQuery supports AND/OR and commas in Must have and Exact phrase", () 
   assert.strictEqual(D.formToQuery({ must: "budget OR forecast" }), "(budget OR forecast)");
   assert.strictEqual(D.formToQuery({ must: "budget OR forecast, contract" }), "(budget OR forecast) AND +contract");
   assert.strictEqual(D.formToQuery({ phrase: "tractography, connectome" }), '+"tractography" +"connectome"');
-  assert.strictEqual(D.formToQuery({ phrase: "annual review; q3 budget" }), '+"annual review" +"q3 budget"');
+  assert.strictEqual(D.formToQuery({ phrase: "annual review; q3 budget" }), '+"annual" +"review" +"q3" +"budget"');
+  assert.strictEqual(D.formToQuery({ phrase: '"annual review" q3' }), '+"annual review" +"q3"');
+  assert.strictEqual(D.formToQuery({ phrase: "annual review OR q3" }), '(("annual" AND "review") OR "q3")');
   assert.strictEqual(D.formToQuery({ phrase: '"annual review" AND "q3 budget"' }), '+"annual review" +"q3 budget"');
   assert.strictEqual(D.formToQuery({ phrase: "connectome OR tractography" }), '("connectome" OR "tractography")');
   assert.strictEqual(D.formToQuery({ phrase: "connectome OR tractography", from: "sami, guillaume" }), '("connectome" OR "tractography") AND (from:sami OR from:guillaume)');
-  assert.strictEqual(D.formToQuery({ phrase: "annual review" }), '+"annual review"');
+  assert.strictEqual(D.formToQuery({ phrase: "annual review" }), '+"annual" +"review"', "spaces separate exact words");
 });
 test("formToQuery preserves quoted phrases and strips redundant +/- in Must, Any, Exclude", () => {
   assert.strictEqual(D.formToQuery({ must: '"annual review"' }), '+"annual review"');
@@ -576,6 +584,8 @@ test("review: quotes stay on excluded words and KQL keywords", () => {
   assert.strictEqual(D.stripWordQuotes('budget AND NOT "bradipho"'), 'budget AND NOT "bradipho"');
   assert.strictEqual(D.stripWordQuotes('"a" AND NOT ("draft" OR "x") AND "y"'), 'a AND NOT ("draft" OR "x") AND y');
   assert.strictEqual(D.stripWordQuotes('"NOT" AND "budget"'), '"NOT" AND budget');
+  assert.strictEqual(D.stripWordQuotes('"budget" AND NOT from:"bob"'), 'budget AND NOT from:"bob"'); // a field exclusion keeps its quotes
+  assert.strictEqual(D.stripWordQuotes('"budget" AND from:"bob"'), 'budget AND from:bob');
   const ids = (q) => D.buildPasses(q, {}).map((p) => p.id).join(",");
   assert.strictEqual(ids("budget -bradipho"), "quoted,exact,forms,typos"); // no extra step for a typed exclusion
   assert.ok(D.buildPasses('budget -"bradipho"', {}).every((p) => /NOT "bradipho"/.test(p.kql)));
@@ -587,6 +597,169 @@ test("review: the quick check leaves exclusions out, or is skipped", () => {
   const now = Date.UTC(2026, 11, 16), since = now - 864e5;
   const passes = [{ id: "quoted", kql: '"budget" AND NOT "bradipho"', since }, { id: "forms", kql: "(budget OR budgets) AND NOT (bradipho OR bradiphos)", since }];
   assert.strictEqual(D.quickCheckFor(passes, [now - 1, now - 1], now - 1e7, now).kql, "(budget OR budgets)");
+});
+test("excluded words drop only themselves and their forms, in every step", () => {
+  // Seen live: -CV became NOT (CV OR resume OR resumes OR bio OR bios) in the looser steps, so
+  // "Word forms" found 0 where "Your words as typed" found 1.
+  const passes = D.buildPasses("budget review -CV -newsletter -(draft OR memo)", {}, { history: 0 });
+  assert.ok(passes.some((p) => p.id === "typos"), passes.map((p) => p.id).join(","));
+  passes.forEach((p) => {
+    const not = p.kql.slice(p.kql.indexOf("NOT"));
+    assert.ok(!/\b(resume|resumes|bio|bios)\b/i.test(not), p.id + ": synonyms excluded: " + not);
+    assert.ok(!/\*/.test(not), p.id + ": a root (word*) excluded: " + not);
+    const words = (not.match(/[a-z]+/gi) || []).filter((w) => !/^(NOT|OR|AND)$/.test(w)).map((w) => w.toLowerCase());
+    assert.ok(words.every((w) => /^(cvs?|newsletters?|drafts?|memos?)$/.test(w)), p.id + ": typos or other words excluded: " + not);
+  });
+  const forms = passes.find((p) => p.id === "forms").kql;
+  assert.ok(/NOT \(newsletter OR newsletters\)/.test(forms), forms); // plurals still excluded
+  // Included words keep their synonyms, roots and typos.
+  assert.ok(/\(budget OR budgets OR [^)]*\*/.test(forms), forms);
+  assert.ok(/review OR [^)]*\b(revue|reviews)\b/.test(passes.find((p) => p.id === "typos").kql));
+});
+test("one step count for Outlook's banner and the results page", () => {
+  // Seen live: the banner said "step 1 of 7" while the page said "Step 2 of 4".
+  const passes = D.buildPasses('github "bradipho" laurent', { relax: false }, { history: 3, now: new Date(2026, 11, 16).getTime() });
+  assert.deepStrictEqual(passes.map((p) => p.id), ["quoted", "unquoted", "forms", "typos", "slice", "slice", "slice", "slice"]);
+  const order = passes.map((_, i) => i);
+  assert.strictEqual(D.stepGroups(passes, order).length, 4);
+  const at = (i) => { const s = D.stepOf(passes, order, i); return s.step + "/" + s.total + " " + s.label; };
+  assert.strictEqual(at(0), "1/4 Exact words");
+  assert.strictEqual(at(1), "1/4 Exact words"); // the unquoted rerun is part of step 1
+  assert.strictEqual(at(2), "2/4 Word forms, roots and synonyms");
+  assert.strictEqual(at(3), "3/4 Likely typos");
+  assert.strictEqual(at(4), "4/4 Split by date (1 of 4): Year 2026");
+  assert.strictEqual(at(7), "4/4 Split by date (4 of 4): Year 2023");
+  // Run order other than strictness order: steps follow the run order.
+  const ran = [2, 0, 1, 3, 4, 5, 6, 7];
+  assert.strictEqual(D.stepOf(passes, ran, 2).step, 1);
+  assert.strictEqual(D.stepOf(passes, ran, 0).step, 2);
+  // No date split: no slice step.
+  const plain = D.buildPasses("simon etienne +github +recobundle", {});
+  assert.strictEqual(D.stepGroups(plain, plain.map((_, i) => i)).length, plain.length);
+});
+
+test("a field before a group applies to every word in it", () => {
+  const p = D.buildPasses('docker subject:(transformation OR "file conversion")', { relax: false }, {});
+  assert.strictEqual(p[0].kql, '"docker" AND (subject:"transformation" OR subject:"file conversion")');
+  assert.ok(!/subject:(""|\s|\))/.test(p.map((x) => x.kql).join(" ")), "no empty subject: in any step");
+  assert.strictEqual(D.buildQuery("report -subject:(draft OR memo)", { includeSynonyms: false, wordForms: false, stemming: false, typosOn: false }).kql,
+    "report AND NOT (subject:draft OR subject:memo)");
+});
+test("c#, c++ stay whole; a lone letter is left out; *text under an OR is searched", () => {
+  const off = { includeSynonyms: false, wordForms: false, stemming: false, typosOn: false };
+  assert.strictEqual(D.buildQuery("c# tutorial", off).kql, '"c#" AND tutorial');
+  assert.strictEqual(D.buildQuery("c++", off).kql, '"c++"');
+  assert.strictEqual(D.buildQuery("b budget", off).kql, "budget");
+  assert.strictEqual(D.buildQuery("+b budget", off).kql, "b AND budget");
+  assert.strictEqual(D.stripWordQuotes('"c#" AND "tutorial"'), '"c#" AND tutorial');
+  // *w65 alone is a filter on the results page; under an OR it would drop the other side's emails
+  assert.deepStrictEqual(D.buildQuery("budget *w65", off).local, ["w65"]);
+  const orq = D.buildQuery('"C++" OR c# *.trk', off);
+  assert.deepStrictEqual(orq.local, []);
+  assert.strictEqual(orq.kql, '("C++" OR ("c#" AND trk*))');
+});
+test("a same-root match counts less the further the email's word goes", () => {
+  const info = S.extractTerms("atlas");
+  const sc = (w) => S.scoreRow({ from: "x", subject: w + " notes", preview: "" }, info, "forms").score;
+  assert.ok(sc("atlas") > sc("atlases") && sc("atlases") > sc("atlanta") && sc("atlanta") > sc("atlantic") && sc("atlantic") > sc("atlantique"),
+    ["atlas", "atlases", "atlanta", "atlantic", "atlantique"].map((w) => w + " " + sc(w)).join(", "));
+  // Quoted words match exactly only: no root matches, so their scores don't move.
+  const q = S.extractTerms('"atlas"');
+  assert.strictEqual(S.scoreRow({ from: "x", subject: "atlanta notes", preview: "" }, q, "forms").hits[0].kind, null);
+});
+
+test("one search per word family: forms and typos together, only plain words", () => {
+  const f = D.wordFamilies('"docker" trk subject:(a OR b) -cv (tractography OR tractographie)', {}, {});
+  assert.deepStrictEqual(f.map((x) => x.term), ["trk", "tractography", "tractographie"]);
+  assert.ok(f.every((x) => !/ AND /.test(x.kql)), "one OR group per word");
+  assert.deepStrictEqual(f.map((x) => x.inOr), [false, true, true]);
+  const b = D.wordFamilies("budjet", {}, {})[0];
+  assert.ok(/\bbudget\b/.test(b.kql) && /budjets/.test(b.kql), "typos and forms in the same search: " + b.kql);
+  assert.strictEqual(D.wordFamilies("budjet", {}, { fuzzy: false })[0].kql, "budjet");
+  assert.strictEqual(D.wordFamilies('"bradipho" -git', {}, {}).length, 0, "quoted words and exclusions are not checked");
+});
+test("a word that doesn't show: proven in the email > unknown > proven absent", () => {
+  const info = S.extractTerms("docker trk");
+  const row = { from: "x", subject: "docker setup", preview: "hello" };
+  const sc = (extra, pass) => S.scoreRow(Object.assign({}, row, extra), info, pass);
+  const byExact = sc({}, "exact"), unknown = sc({}, "any"), checked = sc({ wordsIn: ["trk"] }, "any"), absent = sc({ wordsOut: ["trk"] }, "any");
+  assert.ok(byExact.score > unknown.score, "the exact step requires trk: " + byExact.score + " > " + unknown.score);
+  assert.ok(checked.score > unknown.score && unknown.score > absent.score, [checked.score, unknown.score, absent.score].join(" > "));
+  assert.strictEqual(byExact.hits.find((h) => h.term === "trk").inEmail, "exact");
+  assert.strictEqual(checked.hits.find((h) => h.term === "trk").inEmail, "check");
+  assert.ok(absent.hits.find((h) => h.term === "trk").notInEmail);
+  // the step proves it less when looser
+  assert.ok(sc({}, "exact").score > sc({}, "forms").score && sc({}, "forms").score > sc({}, "typos").score);
+  // OR alternatives: the step doesn't say which one, so no proof
+  const orInfo = S.extractTerms("docker (trk OR tck)");
+  assert.ok(!S.scoreRow(row, orInfo, "exact").hits.some((h) => h.inEmail));
+  // the plain-word retry (filters not applied) proves nothing
+  assert.ok(!sc({ fallback: true }, "exact").hits.some((h) => h.inEmail));
+});
+test("quoted words: exact-only, weight 2, proven by the step that found the email, never by word checks", () => {
+  const info = S.extractTerms('"bradipho" docker');
+  const row = { from: "x", subject: "docker notes", preview: "" };
+  ["quoted", "exact", "forms", "typos"].forEach((p) => {
+    const a = S.scoreRow(row, info, p), b = S.scoreRow(Object.assign({}, row, { wordsIn: ["bradipho"], wordsOut: ["bradipho"] }), info, p);
+    assert.strictEqual(a.score, b.score, p);
+    const h = a.hits.find((x) => x.phrase);
+    assert.ok(h && h.inEmail === p && !h.notInEmail, p); // searched exactly in every step
+  });
+  const anyRow = S.scoreRow(row, info, "any").hits.find((x) => x.phrase);
+  assert.ok(!anyRow.inEmail, "'any of your words' may have dropped it");
+  assert.strictEqual(S.scoreRow({ from: "x", subject: "bradiphos", preview: "" }, info, "any").hits.find((x) => x.phrase).kind, null, "no forms");
+  // Weight 2: the quoted word missing costs twice what the plain word missing costs.
+  const noQuoted = S.scoreRow({ from: "x", subject: "docker", preview: "" }, info, "any").score;
+  const noPlain = S.scoreRow({ from: "x", subject: "bradipho", preview: "" }, info, "any").score;
+  assert.ok(noPlain > noQuoted + 15, noPlain + " vs " + noQuoted);
+});
+test("a word surely in the email scores like a visible one: subject > body > attachment", () => {
+  const info = S.extractTerms("tractography atlas");
+  const sc = (r, pass) => S.scoreRow(Object.assign({ from: "x", subject: "", preview: "" }, r), info, pass || "exact").score;
+  const subject = sc({ subject: "tractography atlas" });
+  const preview = sc({ subject: "notes", preview: "tractography atlas" });
+  const hidden = sc({ subject: "notes", preview: "see below" });            // the exact step requires both
+  const clip = sc({ subject: "notes", preview: "see below", attachment: true });
+  const checked = sc({ subject: "notes", preview: "see below", wordsIn: ["tractography", "atlas"] }, "any");
+  const unsure = sc({ subject: "notes", preview: "see below" }, "any");
+  assert.ok(subject > preview && preview > clip && hidden > clip, [subject, preview, hidden, clip].join(" "));
+  assert.ok(preview - hidden <= 8, "preview " + preview + " ~ proven body " + hidden + " (only the words-close-together bonus differs)");
+  const one = S.extractTerms("tractography");
+  const sc1 = (preview) => S.scoreRow({ from: "x", subject: "notes", preview }, one, "exact").score;
+  assert.ok(Math.abs(sc1("tractography") - sc1("see below")) <= 3, sc1("tractography") + " vs " + sc1("see below"));
+  assert.ok(checked >= 60 && unsure < 20, checked + " vs " + unsure);
+  // Repeats in the preview add a bonus.
+  assert.ok(sc({ subject: "notes", preview: "tractography atlas tractography atlas tractography" }) > preview);
+});
+
+test("c#, f# and c++ never match a lone letter c", () => {
+  const info = S.extractTerms("c# tutorial");
+  assert.ok(!/<b>c<\/b>/i.test(S.highlight("c'est un tutorial", info)));
+  assert.ok(/<b>C#<\/b>/.test(S.highlight("Learn C# today", info)));
+  assert.ok(/<b>C\+\+<\/b>/.test(S.highlight("C++ and C", S.extractTerms("c++"))));
+  assert.ok(/<b>Google<\/b>\+/.test(S.highlight("Google+ page", S.extractTerms("google"))), "longer words keep their own meaning");
+});
+test("a required group keeps 'any of your words' running (not a suggestion)", () => {
+  ["+subject:(alpha OR beta) budget", "+(alpha OR beta) budget"].forEach((q) => {
+    const a = D.buildPasses(q, {}, {}).find((p) => p.id === "any");
+    assert.ok(a && !a.suggestOnly, q);
+  });
+  assert.ok(D.buildPasses("alpha beta", {}, {}).find((p) => p.id === "any").suggestOnly);
+});
+test("a word check proves the plain word of a quoted-or-plain OR group", () => {
+  const info = S.extractTerms('"annual review" OR budget');
+  const row = { from: "x", subject: "notes", preview: "x" };
+  assert.ok(S.scoreRow(Object.assign({ wordsIn: ["budget"] }, row), info, "any").score > S.scoreRow(row, info, "any").score + 30);
+});
+test("the typos step proves a likely typo, not the 'did you mean' word", () => {
+  const info = S.extractTerms("bugdet", {}, [{ word: "bugdet", fix: "budget" }]);
+  const hidden = S.scoreRow({ from: "x", subject: "notes", preview: "see below" }, info, "typos").score;
+  const forms = S.scoreRow({ from: "x", subject: "notes", preview: "see below" }, info, "forms").score;
+  assert.ok(hidden < forms, hidden + " < " + forms);
+});
+test("punctuation-only text inside words under an OR is dropped, not an empty word", () => {
+  const b = D.buildQuery("budget OR *---*");
+  assert.deepStrictEqual(b.explain.map((e) => e.text), ["budget"]);
 });
 
 console.log("\n" + passed + " passed, " + failed + " failed");

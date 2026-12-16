@@ -100,8 +100,8 @@
     ["Put ", ["code", "+"], " before a word that must appear: ", ["code", "+invoice"]],
     ["Leave a word out with a minus: ", ["code", "-newsletter"]],
     ["Use ", ["code", "OR"], " in capitals for either word: ", ["code", "q3 OR q4"]],
-    ["Quotes find an exact phrase: ", ["code", '"annual review"'], " (separate multiple with commas or ", ["code", "OR"], ")"],
-    ["In Must be exact or Must be similar, commas mean ", ["code", "AND"], " and ", ["code", "OR"], " means either"],
+    ["Quotes keep words together as an exact phrase: ", ["code", '"annual review"']],
+    ["In Must be exact or Must be similar, spaces and commas mean ", ["code", "AND"], " and ", ["code", "OR"], " means either"],
     ["Star a search with ", ["b", "Save search"], " to pin it at the top of Outlook\u2019s ", ["code", "\u25be"], " menu"],
     [["code", "subject:budget"], " looks only in subject lines"],
     [["code", "from:marie"], " and ", ["code", "to:bob"], " narrow by people"],
@@ -167,16 +167,8 @@
   // slices (periods) are grouped into a single line.
   // Steps as people see them: the date slices are one step, and the unquoted rerun of the exact
   // pass belongs to that pass's step. Each group lists the pass indexes it covers, in run order.
-  function stepGroups(passes, order) {
-    const groups = [];
-    order.forEach((i) => {
-      const p = passes[i], last = groups[groups.length - 1];
-      if (p.id === "slice" && last && last.slice) last.ids.push(i);
-      else if (p.id === "unquoted" && last && !last.slice) last.ids.push(i);
-      else groups.push({ slice: p.id === "slice", ids: [i], label: p.label });
-    });
-    return groups;
-  }
+  // (Shared with Outlook's banner, so every counter agrees: see query.js.)
+  function stepGroups(passes, order) { return DeepSearch.stepGroups(passes, order); }
   function renderSteps() {
     const passes = job.passes || [];
     const counts = passes.map(() => 0);
@@ -198,13 +190,14 @@
       let count = "";
       if (state !== "todo") {
         const info = job.passInfo || {};
-        let seen = 0, skipped = 0, doneN = 0, unsure = 0, unneeded = 0, dupStop = 0, quick = 0;
+        let seen = 0, skipped = 0, doneN = 0, unsure = 0, unneeded = 0, dupStop = 0, quick = 0, suggested = 0;
         l.ids.forEach((k) => {
-          if (info[k]) { doneN++; seen += info[k].scanned || 0; if (info[k].quick) quick++; if (info[k].skipped) skipped++; if (info[k].unneeded) unneeded++; if (info[k].dupStop) dupStop++; else if (info[k].complete === false) unsure++; }
+          if (info[k]) { doneN++; seen += info[k].scanned || 0; if (info[k].quick) quick++; if (info[k].suggested) suggested++; if (info[k].skipped) skipped++; if (info[k].unneeded) unneeded++; if (info[k].dupStop) dupStop++; else if (info[k].complete === false && !info[k].noResults) unsure++; }
         });
         const finished = doneN === l.ids.length;
         const already = Math.max(0, seen - l.count);
         if (quick && quick === doneN && finished) count = "nothing new since your last search";
+        else if (suggested && suggested === doneN && finished) count = "not run: the steps above found your words";
         else if (unneeded && unneeded === doneN && finished) count = "not needed: no search came close to Outlook\u2019s 1,000 limit";
         else if (skipped && skipped === doneN && finished) count = "skipped: Outlook showed no results page";
         else if (state === "active") {
@@ -225,12 +218,25 @@
         })
       ]);
     });
+    const wordsLi = wordsStepNode();
+    if (wordsLi) stepItems.push(wordsLi);
     const attachLi = attachStepNode(ended);
     if (attachLi) stepItems.push(attachLi);
     $("steps").replaceChildren(...stepItems);
   }
 
   // The attachment step: listed once a word needs checking.
+  function wordsStepNode() {
+    const w = job.words, active = job.phase === "words" && job.status === "running";
+    if (!active && !w) return null;
+    const iconNode = active ? el("span", { class: "spinner" }) : ic("checkCircle");
+    const count = active ? "checking \u201c" + (job.passLabel || "") + "\u201d"
+      : Object.keys(w).map((t) => w[t].unknown && !w[t].confirmed ? "\u201c" + t + "\u201d: couldn\u2019t tell"
+        : "\u201c" + t + "\u201d in " + w[t].confirmed + (w[t].unknown ? "" : ", not in " + w[t].absent)).join(" \u00b7 ");
+    return el("li", { class: active ? "active" : "done" }, [iconNode,
+      el("span", { text: "Which emails contain your words", title: "One search per word (with its forms and typos), limited to the emails found, for the emails where the word doesn\u2019t show." }),
+      el("span", { class: "count", text: count })]);
+  }
   function attachStepNode(ended) {
     const a = job.attach, active = job.phase === "attach" && job.status === "running";
     if (!active && !a) return null;
@@ -251,6 +257,7 @@
     pass: (j) => "Step " + ((j.passStep != null ? j.passStep : j.passIndex || 0) + 1) + " of " + (j.passCount || 1) + " \u00b7 " + (j.passLabel || "") +
       " \u00b7 " + (j.count || 0) + " found",
     attach: (j) => "Checking attachments for \u201c" + (j.passLabel || "") + "\u201d \u00b7 " + (j.count || 0) + " found",
+    words: (j) => "Checking which emails contain \u201c" + (j.passLabel || "") + "\u201d \u00b7 " + (j.count || 0) + " found",
     loading: (j) => "Collecting results: " + (j.count || 0) + " emails so far",
     scoring: (j) => "Scoring " + (j.count || 0) + " emails",
     done: (j) => "Done: " + (j.count || 0) + " emails"
@@ -280,6 +287,9 @@
     const text = paused ? "Paused: Outlook tab is hidden" : (PHASE[job.phase] || PHASE.start)(job);
     $("dockFill").style.width = p + "%";
     $("dockBar").setAttribute("aria-valuenow", String(p));
+    const working = job.status === "running" && !paused;
+    $("fill").classList.toggle("working", working);
+    $("dockFill").classList.toggle("working", working);
     $("dockSub").textContent = text;
     if ($("hiddenNotice")) $("hiddenNotice").hidden = !paused;
     if (!resultsShown) renderSteps();
@@ -296,22 +306,32 @@
     const stateOf = (g) => g.ids.every((k) => info[k]) ? "done"
       : job.phase === "pass" && g.ids.includes(job.passIndex) ? "active" : g.ids.some((k) => info[k]) ? "active" : "";
     const states = groups.map(stateOf);
-    const attaching = job.phase === "attach";
-    const cur = attaching ? groups.length : Math.min(groups.length, states.filter((x) => x === "done").length + 1);
+    const attaching = job.phase === "attach", wording = job.phase === "words";
+    const cur = attaching || wording ? groups.length : Math.min(groups.length, states.filter((x) => x === "done").length + 1);
     box.replaceChildren(
       ...states.map((x) => el("i", x ? { class: x } : null)),
-      el("span", { text: attaching ? "Checking attachments" : "Step " + cur + " of " + groups.length })
+      el("span", { text: attaching ? "Checking attachments" : wording ? "Checking which emails contain your words" : "Step " + cur + " of " + groups.length })
     );
     box.title = (PHASE[job.phase] || PHASE.start)(job);
     box.hidden = false;
   }
 
+  // Why a word that doesn't show is known to be in the email.
+  function inEmailWhy(h, r) {
+    if (h.inEmail === "check") return "In the email, not in the preview: Outlook confirmed it (a search for this word, its forms and typos, among the emails found).";
+    const p = (job.passes || [])[r && r.pass];
+    const where = r && r.attachment ? "In the email or its attachment" : "In the email";
+    if (h.phrase) return where + ", not in the preview: every step searches \u201c" + h.term + "\u201d exactly, and found this email.";
+    if (p && p.id === "any") return where + ", not in the preview: \u201c" + p.label + "\u201d still requires your + words (or a form or likely typo of them).";
+    return where + ", not in the preview: the \u201c" + ((p && p.label) || "search") + "\u201d step only finds emails containing every word" +
+      (h.inEmail === "forms" || h.inEmail === "slice" ? " (or a form of it)" : h.inEmail === "typos" ? " (or a form or likely typo of it)" : "") + ".";
+  }
   function hitsNodes(hits, r) {
     const clip = !!(r && r.attachment);
     const seen = new Set();
-    const okGroups = new Set(hits.filter((h) => h.kind).map((h) => h.group));
+    const okGroups = new Set(hits.filter((h) => h.kind || h.inEmail || h.attach).map((h) => h.group)); // shown, or known to be in it
     return hits.filter((h) => (seen.has(h.term) ? false : seen.add(h.term)))
-      .filter((h) => h.kind || !okGroups.has(h.group)) // an OR already satisfied
+      .filter((h) => h.kind || h.inEmail || h.attach || !okGroups.has(h.group)) // an OR already satisfied
       .map((h) => {
         const label = h.phrase ? "\u201c" + h.term + "\u201d" : h.term;
         if (h.kind) {
@@ -327,6 +347,16 @@
             class: "hit attach",
             title: "In an attachment: Outlook found this in one of the email\u2019s attachments."
           }, [ic("attach"), label]);
+        }
+        if (h.inEmail) {
+          return el("span", { class: "hit inmail", title: inEmailWhy(h, r), text: label });
+        }
+        if (h.notInEmail) {
+          return el("span", {
+            class: "hit notin",
+            title: "Not in this email: Outlook searched the emails found for this word (with its forms and typos) and this one didn\u2019t come back.",
+            text: label
+          });
         }
         if (h.phrase) {
           return el("span", {
@@ -486,7 +516,8 @@
     return b;
   }
 
-  let lastRenderedList = [];
+  let lastRenderedList = [];  // what is drawn: a collapsed conversation shows only its first email
+  let lastExportList = [];    // the same emails, sorted the same way, with every email of each conversation
   function renderTable() {
     pending = 0;
     $("pill").hidden = true;
@@ -527,7 +558,9 @@
     const hasWords = !!(ai.terms && ai.terms.length);
     // Emails whose words are only in attachments (see below). Whether their box shows is decided
     // before the plain-word rows are dropped, so ticking one box never makes the other appear or go.
-    const attachOnly = (r) => hasWords && Array.isArray(r.hits) && !r.hits.some((h) => h.kind) && (r.hits.some((h) => h.attach) || !!r.attachment);
+    // Only when Outlook confirmed it (attachment check): a paperclip and nothing in the short preview
+    // usually means the words are further down the body, so those emails are never hidden on a guess.
+    const attachOnly = (r) => hasWords && Array.isArray(r.hits) && !r.hits.some((h) => h.kind) && r.hits.some((h) => h.attach);
     if (!showMismatch && mismatch.length) { const drop = new Set(mismatch); list = list.filter((r) => !drop.has(r)); }
     $("mismatchWrap").hidden = !mismatch.length;
     // Same words ticked or not: the line must not change length (and wrap) when toggled.
@@ -538,7 +571,7 @@
     if (userFlags.length) list = list.filter((r) => !userFlags.some((k) => lacks(r, k)));
     const flagHidden = beforeFlags - list.length;
     if (flagHidden !== lastFlagHidden) { lastFlagHidden = flagHidden; renderMessages(); }
-    const unseen = (r) => hasWords && Array.isArray(r.hits) && !r.hits.some((h) => h.kind || h.attach) && !r.attachment;
+    const unseen = (r) => hasWords && Array.isArray(r.hits) && !r.hits.some((h) => h.kind || h.attach || h.inEmail); // a paperclip proves nothing either
     const unseenN = list.filter(unseen).length;
     // Emails where none of your words shows anywhere are Outlook matching loosely: left out,
     // unless that is every email (then there would be nothing to show at all).
@@ -576,6 +609,7 @@
     const listAll = list;
     list = foldThreads(list);
     lastRenderedList = list.slice();
+    lastExportList = listAll.slice();
     if (peekOpen) {
       if (!list.length) selectedKey = null;
       else if (!list.some((x) => x.key === selectedKey)) selectedKey = list[0].key;
@@ -663,9 +697,7 @@
       } else if (attachOnly(r)) {
         passBadge = el("span", {
           class: "pass attachp",
-          title: r.hits.some((h) => h.attach)
-            ? "Your words are not in this email\u2019s text: Outlook found them in its attachment."
-            : "Your words don\u2019t show in the sender, subject or preview, and the email has an attachment: they are most likely in the attachment."
+          title: "Your words are not in this email\u2019s text: Outlook found them in its attachment."
         }, [ic("attach"), "In attachment"]);
       } else if (r.fallback) {
         passBadge = el("span", {
@@ -757,7 +789,9 @@
     const hits = Array.isArray(r.hits) ? r.hits : [];
     const matched = hits.filter((h) => h.kind);
     const inAttach = hits.filter((h) => !h.kind && h.attach);
-    const missed = hits.filter((h) => !h.kind && !h.attach);
+    const inMail = hits.filter((h) => !h.kind && !h.attach && h.inEmail);
+    const notIn = hits.filter((h) => !h.kind && !h.attach && h.notInEmail);
+    const missed = hits.filter((h) => !h.kind && !h.attach && !h.inEmail && !h.notInEmail);
     const parts = [];
     if (matched.length) {
       const desc = matched.map((h) => h.term + " (" + DeepScore.KIND_LABEL[h.kind] + (h.count > 1 ? " ×" + h.count : "") + ")");
@@ -766,8 +800,14 @@
     if (inAttach.length) {
       parts.push("Found in attachment: " + inAttach.map((h) => h.term).join(", ") + ".");
     }
+    if (inMail.length) {
+      parts.push("In the email but not in the preview: " + inMail.map((h) => h.term + " (" + (h.inEmail === "check" ? "confirmed by Outlook" : "the step that found it requires it") + ")").join(", ") + ".");
+    }
+    if (notIn.length) {
+      parts.push("Not in the email (Outlook checked): " + notIn.map((h) => h.term).join(", ") + ".");
+    }
     if (missed.length) {
-      parts.push("Not visible in preview: " + missed.map((h) => h.term).join(", ") + ".");
+      parts.push("Not visible in preview, unknown if in the email: " + missed.map((h) => h.term).join(", ") + ".");
     }
     const pLabel = passLabel(p, r);
     if (pLabel) parts.push("Found by: " + pLabel + (r.occ ? " · " + r.occ + " total hit" + (r.occ === 1 ? "" : "s") : "") + ".");
@@ -801,7 +841,9 @@
       if (r.flagged) icons.push(ic("flag", { class: "ic flag", role: "img", "aria-label": "Flagged" }));
       if (r.important) icons.push(el("span", { class: "gn-imp", title: "High importance", text: "!" }));
 
-      const visibleHits = hitsNodes((r.hits || []).filter((h) => h.kind || h.attach), r).slice(0, 4);
+      // Words in the email first, then words Outlook confirmed aren't in it (struck through).
+      const cardHits = (r.hits || []).filter((h) => h.kind || h.attach || h.inEmail);
+      const visibleHits = hitsNodes(cardHits.concat((r.hits || []).filter((h) => !h.kind && !h.attach && !h.inEmail && h.notInEmail)), r).slice(0, 5);
       if (!visibleHits.length && attachOnly(r)) {
         visibleHits.push(el("span", { class: "hit attach" }, [ic("attach"), "In attachment"]));
       }
@@ -860,6 +902,7 @@
       ]);
     };
 
+    syncSortScope();
     const frag = document.createDocumentFragment();
     if (groupBy === "none") {
       frag.appendChild(el("div", { class: "gn-cards" }, list.map(makeCard)));
@@ -1099,7 +1142,8 @@
       if (ex) {
         // Same email, new state (confirmed by this run, no longer found, marked new...).
         if (ex.cached !== r.cached || ex.confirmed !== r.confirmed || ex.gone !== r.gone || ex.isNew !== r.isNew || ex.pass !== r.pass ||
-            String(ex.attachTerms || "") !== String(r.attachTerms || "")) {
+            String(ex.attachTerms || "") !== String(r.attachTerms || "") ||
+            String(ex.wordsIn || "") !== String(r.wordsIn || "") || String(ex.wordsOut || "") !== String(r.wordsOut || "")) {
           Object.assign(ex, r);
           computeRow(ex);
           changed++;
@@ -1167,7 +1211,7 @@
   // Notes above the table: "did you mean", syntax fallback, Outlook's result limit.
   function renderMessages() {
     const msgs = [];
-    const pushMsg = (iconName, kids) => msgs.push({ kind: iconName === "warning" ? "warn" : "info", iconName, kids });
+    const pushMsg = (iconName, kids, pin) => msgs.push({ kind: iconName === "warning" ? "warn" : "info", iconName, kids, pin: !!pin });
     if (job.outlookHidden && job.status === "running") {
       pushMsg("warning", [
         el("b", { text: "Paused:" }),
@@ -1185,6 +1229,12 @@
       });
       kids.push("? Emails with that spelling are included and ranked near the top.");
       pushMsg("info", kids);
+    }
+    if (job.status === "done" && Object.values(job.passInfo || {}).some((x) => x && x.suggested)) {
+      pushMsg("info", [
+        "Only emails with all your words were searched. ",
+        el("button", { type: "button", class: "linkbtn", id: "anyWordsMsg", text: "Also find emails with any of your words" })
+      ], true); // never folded away behind "1 more note": it is the way to the rest of the results
     }
     if (job.status === "done" && job.reusedAt && job.finished && job.reusedAt > job.finished) {
       pushMsg("history", [
@@ -1286,8 +1336,9 @@
       // Missing results must never be folded away behind "1 more note".
       pushMsg(job.truncated ? "warning" : "history", kids);
     }
-    const order = msgs.map((_, i) => i).sort((a, b) => (msgs[a].kind === "warn" ? 0 : 1) - (msgs[b].kind === "warn" ? 0 : 1) || a - b);
-    const keep = Math.max(1, order.filter((i) => msgs[i].kind === "warn").length);
+    const shown = (m) => m.kind === "warn" || m.pin; // always visible
+    const order = msgs.map((_, i) => i).sort((a, b) => (shown(msgs[a]) ? 0 : 1) - (shown(msgs[b]) ? 0 : 1) || a - b);
+    const keep = Math.max(1, order.filter((i) => shown(msgs[i])).length);
     const folded = Math.max(0, order.length - keep);
     const dymNodes = order.map((i, n) => {
       const m = msgs[i];
@@ -1310,6 +1361,8 @@
     if (mm) mm.addEventListener("click", () => { msgsOpen = !msgsOpen; renderMessages(); });
     const dig = $("digOlder");
     if (dig) dig.addEventListener("click", () => newSearch(job.raw, { history: true, fuzzy: job.fuzzy, folder: job.folder || "all", form: job.form || null }));
+    const aw = $("anyWordsMsg");
+    if (aw) aw.addEventListener("click", () => newSearch(job.raw, { history: !!job.history, fuzzy: job.fuzzy, folder: job.folder || "all", form: job.form || null, anyWords: true }));
     const rm = $("refreshMsg");
     if (rm) rm.addEventListener("click", () => $("refresh").click());
     const rf = $("redoFilters");
@@ -1340,7 +1393,7 @@
     shownDone = true;
     $("note").textContent = (job.truncated ? "Stopped at " + job.max + " emails (change the limit in Settings). " : "") +
       (job.stoppedByUser ? "Stopped early from the Outlook tab. " : "") +
-      "Score = how well each search word matches (exact beats other forms, typos and part-of-word), where it appears (subject, then sender, then preview), and how often. Words you can see count fully; a word that doesn't show (marked with ?) may be in the rest of the email and counts for little. Previews are the short excerpt (about 200 characters) that Outlook shows in its own list, not the full email: open the email to read the rest.";
+      "Score = how well each search word matches (exact beats other forms, typos and part-of-word), where it is (subject, then the email's text, then an attachment; the sender counts a little less than the text), and how often it shows. A word that doesn't show but is surely in the email (the step that found it requires it, or Outlook confirmed it) counts like a word in the text; one Outlook confirmed is not in it is struck through; a word that may or may not be there (marked with ?) counts for little. Previews are the short excerpt (about 200 characters) that Outlook shows in its own list, not the full email: open the email to read the rest.";
     $("dockTip").textContent = "";
     const ran = stepsRun();
     $("dockSub").textContent = job.stoppedByUser
@@ -1348,6 +1401,8 @@
       : "Search complete \u00b7 " + scored.length + " emails";
     $("dock").classList.add("finished");
     $("dockFill").style.width = "100%";
+    $("dockFill").classList.remove("working");
+    $("fill").classList.remove("working");
     setTimeout(() => $("dock").classList.add("out"), 2500);
     setTimeout(() => { $("dock").hidden = true; }, 3000);
   }
@@ -1442,7 +1497,7 @@
       if (info) {
         const ai = activeInfo();
         const hasWords = !!(ai.terms && ai.terms.length);
-        const attachOnly = (r) => hasWords && Array.isArray(r.hits) && !r.hits.some((h) => h.kind) && (r.hits.some((h) => h.attach) || !!r.attachment);
+        const attachOnly = (r) => hasWords && Array.isArray(r.hits) && !r.hits.some((h) => h.kind) && r.hits.some((h) => h.attach);
         const when = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
         renderPeek(lastRenderedList, ai, myName(), attachOnly, when);
       }
@@ -1450,12 +1505,25 @@
     }
     openKey(key);
   }
+  // With groups on, the sort only reorders emails inside each group: the Sort tooltip says so, unless the group
+  // order already follows the sort (bands follow Best match, years follow the date sort).
+  const SORT_TIP = "Change the order of the list. Best match uses the score.";
+  function syncSortScope() {
+    const wrap = $("sortByWrap");
+    if (!wrap) return;
+    const word = { band: "band", year: "year", folder: "folder" }[groupBy];
+    const follows = (groupBy === "band" && sort.key === "score") || (groupBy === "year" && sort.key === "date");
+    wrap.title = resultsLayout === "cards" && word && !follows
+      ? SORT_TIP + " Groups keep their " + word + " order, so this sorts the emails inside each " + word + ". Set Group to Flat to sort the whole list."
+      : SORT_TIP;
+  }
   function syncLayoutUI() {
     const isCards = resultsLayout === "cards";
     $("cardsView").hidden = !isCards;
     $("tableWrap").hidden = isCards;
     $("groupByWrap").hidden = !isCards;
     $("groupBy").value = groupBy;
+    syncSortScope();
     $("peekToggle").setAttribute("aria-pressed", String(peekOpen));
     $("peekToggle").title = peekOpen ? "Close Quick-Peek inspector" : "Open Quick-Peek inspector";
     $("peekPanel").hidden = !peekOpen;
@@ -1628,9 +1696,9 @@
       if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
       return '"' + t.replace(/"/g, '""') + '"';
     };
-    if (!lastRenderedList.length) { toast("No visible rows to export."); return; }
+    if (!lastExportList.length) { toast("No visible rows to export."); return; }
     const lines = [["Score", "Hits", "Date", "From", "Subject", "Preview", "Matched", "Found by", "New", "Unread", "Attachment", "Flagged", "Important"].map(cell).join(",")];
-    lastRenderedList.forEach((r) => lines.push([
+    lastExportList.forEach((r) => lines.push([
       r.score, r.occ || 0, r.ts ? new Date(r.ts).toISOString().slice(0, 16).replace("T", " ") : r.date, r.from, r.subject, r.preview,
       r.hits.filter((h) => h.kind).map((h) => h.term + " (" + DeepScore.KIND_LABEL[h.kind] + ")").join("; "),
       (r.gone ? "Not found now" : r.cached && !r.confirmed ? "Earlier search (not confirmed)" : r.fallback ? "Plain words (filters not applied)" : ((job.passes || [])[r.pass] || {}).label || ""),
@@ -1653,6 +1721,7 @@
       fuzzy: !(opts && opts.fuzzy === false),
       form: (opts && opts.form) || null,
       force: !!(opts && opts.force),
+      anyWords: !!(opts && opts.anyWords),
       sourceTabId: job && job.outlookTabId
     });
   }

@@ -29,7 +29,7 @@
     $("panelWidth").value = String(s.panelWidth || 540);
     if (!$("panelWidth").value) $("panelWidth").value = "540";
     $("dimOutlook").checked = s.dimOutlook !== false;
-    $("checkAttachments").checked = s.checkAttachments !== false;
+    $("checkAttachments").checked = s.checkAttachments === true; // off unless turned on
     $("serverFilters").checked = !!s.serverFilters;
     $("maxResults").value = String(s.maxResults);
     $("historyYears").value = String(s.historyYears || 3);

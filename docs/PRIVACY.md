@@ -13,7 +13,7 @@ When you run a search, the extension enters your query into Outlook on the web i
 | Data | Storage area | Protection | Retention |
 |---|---|---|---|
 | Current search results (sender, subject, date, preview, folder) | `chrome.storage.session` (RAM) | Memory only | Cleared when the browser closes (max 5 searches) |
-| Recently seen email rows for instant repeats | `chrome.storage.session` (RAM) | Memory only | Cleared when the browser closes (max 3,000 rows) |
+| Recently seen email rows for instant repeats, with which of your search words Outlook confirmed are or aren't in each one | `chrome.storage.session` (RAM) | Memory only | Cleared when the browser closes (max 3,000 rows) |
 | Repeat-search index (email IDs and query parts) | `chrome.storage.local` (disk) | Keyed HMAC-SHA-256 hashes (no plaintext) | 7, 30, or 90 days (configurable) or until cleared |
 | Past search history and saved searches | `chrome.storage.local` (disk) | AES-GCM-256 encrypted with a local key | History expires after 7/30/90 days; saved until removed |
 | Local crypto keys (`dc.secret`, `dc.enc`) | `chrome.storage.local` (disk) | Random 256-bit keys stored alongside the blobs in browser storage (obfuscates data at rest against casual inspection; does not protect against an attacker with full read access to your browser profile directory) | Rotated/erased when you click **Forget everything now** |

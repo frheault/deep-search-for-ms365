@@ -34,6 +34,8 @@ async function test(name, fn) {
   const swPromise = ctx.serviceWorkers()[0] ? null : ctx.waitForEvent("serviceworker", { timeout: 60000 });
   if (swPromise) swPromise.catch(() => {});
   await ctx.route("https://outlook.office.com/**", (r) => r.fulfill({ contentType: "text/html", body: MOCK }));
+  // The mock's stand-in for Outlook's search request: answered after 0.7 s, just before its list shows.
+  await ctx.route("https://outlook.office.com/searchservice/api/v2/query**", (r) => setTimeout(() => r.fulfill({ contentType: "application/json", body: "{}" }).catch(() => {}), 700));
   const sw = ctx.serviceWorkers()[0] || await swPromise;
   const extId = sw.url().split("/")[2];
   await sw.evaluate(() => chrome.storage.sync.set({ historyYears: 3, maxResults: 150, reportMode: "window" }));
@@ -54,7 +56,7 @@ async function test(name, fn) {
     const existing = ctx.pages().find((x) => x.url().includes("report.html"));
     const p = opts.reusePage ? Promise.resolve(opts.reusePage) : ctx.waitForEvent("page", { predicate: (x) => x.url().includes("report.html"), timeout: 15000 });
     const t0 = Date.now();
-    await sw.evaluate(([r, h, x, f, fo]) => startJob({ raw: r, sourceTabId: x, history: h, force: f, folder: fo }), [raw, !!history, olId, !!opts.force, opts.folder || "all"]);
+    await sw.evaluate(([r, h, x, f, fo, fz]) => startJob({ raw: r, sourceTabId: x, history: h, force: f, folder: fo, fuzzy: fz }), [raw, !!history, olId, !!opts.force, opts.folder || "all", opts.fuzzy !== false]);
     const rp = await p;
     if (!opts.reusePage) watch(rp, "report");
     await rp.setViewportSize({ width: 1280, height: 800 });
@@ -136,7 +138,16 @@ async function test(name, fn) {
   const yearsAsc = await r.rp.$$eval("#cardsView details.gn-grp > summary > span:nth-child(2)", (els) => els.map((x) => Number(x.textContent)).filter(Boolean));
   await r.rp.selectOption("#sortBy", "date:-1");
   const yearsDesc = await r.rp.$$eval("#cardsView details.gn-grp > summary > span:nth-child(2)", (els) => els.map((x) => Number(x.textContent)).filter(Boolean));
+  const tipYearDate = await r.rp.getAttribute("#sortByWrap", "title");
   await r.rp.selectOption("#groupBy", "band");
+  const tipBandDate = await r.rp.getAttribute("#sortByWrap", "title");
+  await r.rp.selectOption("#sortBy", "score:-1");
+  const tipBandScore = await r.rp.getAttribute("#sortByWrap", "title");
+  await test("Sort's tooltip says when it only sorts inside each group", () => {
+    assert.ok(/inside each band/.test(tipBandDate), tipBandDate);
+    assert.ok(!/inside each/.test(tipBandScore), tipBandScore);
+    assert.ok(!/inside each/.test(tipYearDate), tipYearDate);
+  });
   await test("grouping cards by year respects oldest-first and newest-first sort", () => {
     assert.ok(yearsAsc.length > 1, `yearsAsc=${JSON.stringify(yearsAsc)}`);
     assert.ok(yearsAsc.every((v, i) => i === 0 || v >= yearsAsc[i - 1]), `yearsAsc=${JSON.stringify(yearsAsc)}`);
@@ -147,6 +158,94 @@ async function test(name, fn) {
   await test("syntax Outlook ignores is retried as plain words, and flagged", async () => {
     assert.ok(/retried as plain words/.test(await r.rp.textContent("#dym")));
     assert.ok(r.foundBy["Plain words"] > 0, JSON.stringify(r.foundBy));
+  });
+
+  // Outlook said "no results" for the strict step (its plain-word retry is only kept in reserve):
+  // the step must read "no results", not "Outlook didn't answer in time".
+  r = await run("budgett from:Finance");
+  await test("a step Outlook found nothing for says no results, not 'didn't answer'", async () => {
+    const jobId = new URL(r.rp.url()).searchParams.get("job");
+    const job = await sw.evaluate((id) => getJob(id), jobId);
+    const first = job.passInfo[0];
+    assert.ok(first && first.noResults && first.complete === false, JSON.stringify(job.passInfo));
+    const steps = await r.rp.textContent("#steps");
+    assert.ok(!/didn.t answer/.test(steps), steps);
+  });
+
+  // Both steps (exact words, then as typed) find the same one email: once Outlook has answered, a step must not wait out the
+  // old fixed 3.5 s for a list that will not change.
+  r = await run("62 agenda", false, { fuzzy: false });
+  await test("steps that find the same emails end soon after Outlook answers", async () => {
+    const jobId = new URL(r.rp.url()).searchParams.get("job");
+    const job = await sw.evaluate((id) => getJob(id), jobId);
+    const steps = Object.keys(job.passInfo || {}).length;
+    assert.ok(n(r.summary) >= 1 && steps >= 2, r.summary + " / " + steps + " steps");
+    // Old code: ~5.5 s per step here (fixed 3.5 s wait); now ~2.9 s, page opening included.
+    assert.ok(r.total / steps < 4000, Math.round(r.total / steps) + " ms per step over " + steps + " steps");
+  });
+
+  // "Any of your words" mostly adds emails with one word: when the stricter steps found something it isn't
+  // run, and the results page offers it instead.
+  r = await run("budget attached");
+  {
+    const jobId = new URL(r.rp.url()).searchParams.get("job");
+    const job1 = await sw.evaluate((id) => getJob(id), jobId);
+    const anyI = (job1.passes || []).findIndex((p) => p.id === "any");
+    await test("'any of your words' is a suggestion when the other steps found emails", async () => {
+      assert.ok(anyI >= 0 && job1.passInfo[anyI] && job1.passInfo[anyI].suggested, JSON.stringify(job1.passInfo));
+      assert.ok(await r.rp.isVisible("#anyWordsMsg"), "suggestion button shown");
+    });
+    const t1 = Date.now();
+    await r.rp.click("#anyWordsMsg");
+    let job2 = null;
+    const prog = [];
+    let sweep = false;
+    for (let k = 0; k < 600; k++) {
+      await new Promise((res) => setTimeout(res, 250));
+      job2 = await sw.evaluate((id) => getJob(id), jobId).catch(() => null);
+      if (job2 && job2.started >= t1 && job2.status === "running") {
+        prog.push([job2.progress, job2.phase]);
+        if (await r.rp.$eval("#fill", (e) => e.classList.contains("working")).catch(() => false)) sweep = true;
+      }
+      if (job2 && job2.started >= t1 && job2.status !== "running") break;
+    }
+    await test("the progress bar never goes back and moves during the word checks", () => {
+      const p = prog.map((x) => x[0]);
+      assert.ok(p.every((x, k) => k === 0 || x >= p[k - 1]), JSON.stringify(p));
+      const w = prog.filter((x) => x[1] === "words").map((x) => x[0]);
+      assert.ok(!w.length || w[w.length - 1] > w[0] || w.length < 3, "words " + JSON.stringify(w));
+    });
+    await test("the bar shows time passing while searching, and stops when done", async () => {
+      assert.ok(sweep, "sweep seen while running");
+      await r.rp.waitForTimeout(500);
+      assert.ok(!(await r.rp.$eval("#fill", (e) => e.classList.contains("working"))), "no sweep when done");
+    });
+    await test("the suggestion runs 'any of your words' and checks which emails contain each word", () => {
+      assert.ok(job2 && job2.status === "done" && job2.anyWords, job2 && job2.status);
+      assert.ok(!job2.passInfo[anyI].suggested && job2.passInfo[anyI].scanned > 0, JSON.stringify(job2.passInfo[anyI]));
+      assert.ok(job2.words && Object.keys(job2.words).length >= 1, JSON.stringify(job2.words));
+    });
+    await r.rp.close();
+  }
+
+  // Outlook's first search of a session loads its search code first and sends the search only seconds after the
+  // click. The extension must wait for it, not press Enter too and send the same search twice.
+  // Let the last search finish, restore included: Outlook must be idle when the button appears.
+  { const prevJob = new URL(r.rp.url()).searchParams.get("job");
+    for (let k = 0; k < 80 && ((await sw.evaluate((id) => getJob(id), prevJob)) || {}).status === "running"; k++) await new Promise((res) => setTimeout(res, 250)); }
+  for (let k = 0, last = -1, same = 0; k < 60 && same < 6; k++) {
+    const n2 = await ol.evaluate(() => window.queries.length);
+    same = n2 === last ? same + 1 : 0; last = n2;
+    await new Promise((res) => setTimeout(res, 400));
+  }
+  await ol.evaluate(() => window.addSlowSearchButton());
+  const qBefore = await ol.evaluate(() => window.queries.length);
+  r = await run("70 agenda", false, { fuzzy: false });
+  const sent = (await ol.evaluate(() => window.queries)).slice(qBefore);
+  await ol.evaluate(() => window.removeSearchButton());
+  await test("the first search of a session goes out once", () => {
+    assert.ok(n(r.summary) >= 1, r.summary);
+    assert.ok(sent.length >= 2 && sent.every((q, i) => i === 0 || q !== sent[i - 1]), "sent twice in a row: " + JSON.stringify(sent));
   });
 
   r = await run("INV-2024-0457");

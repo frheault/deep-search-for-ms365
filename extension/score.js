@@ -70,6 +70,16 @@
     };
   }
 
+  // How much a match counts. A "same root" match counts less the more letters the email's word has past the
+  // shared start: for atlas (root atla), atlases counts nearly fully but atlanta and atlantic much less.
+  // Every other kind keeps its fixed weight.
+  function matchWeight(kind, w, term) {
+    if (kind !== "stem") return KIND_WEIGHT[kind] || 0;
+    const shared = w.startsWith(term.norm) ? term.norm.length : term.stem && w.startsWith(term.stem) ? term.stem.length : w.length;
+    const extra = Math.max(0, w.length - shared);
+    return Math.max(0.3, KIND_WEIGHT.stem / (1 + 0.15 * Math.max(0, extra - 1)));
+  }
+
   // How a single word of the text relates to a term.
   function wordKind(w, term) {
     if (term.phrase) return null;
@@ -97,9 +107,14 @@
     text = String(text || "");
     WORD_RE.lastIndex = 0;
     while ((m = WORD_RE.exec(text))) {
+      if (m.index < last) continue; // inside a language name already taken (c++)
       if (m.index > last) out.push({ sep: text.slice(last, m.index) });
-      out.push({ word: m[0], n: norm(m[0]) });
-      last = m.index + m[0].length;
+      // Language names such as c#, f#, c++: the sign is part of the word, so c# never matches a lone c.
+      const lang = /^[\p{L}]{1,3}$/u.test(m[0]) && text.slice(m.index + m[0].length).match(/^(#|\+\+?)(?![\p{L}\p{N}])/u);
+      const word = lang ? m[0] + lang[1] : m[0];
+      out.push({ word, n: norm(word) });
+      last = m.index + word.length;
+      if (lang) WORD_RE.lastIndex = last;
     }
     if (last < text.length) out.push({ sep: text.slice(last) });
     return out;
@@ -125,9 +140,10 @@
       let best = null;
       info.terms.forEach((term) => {
         const k = wordKind(w.n, term);
-        if (k && (!best || KIND_WEIGHT[k] > KIND_WEIGHT[best.k])) best = { k, term: term.text };
+        const wt = k ? matchWeight(k, w.n, term) : 0;
+        if (k && (!best || wt > best.wt)) best = { k, wt, term: term.text };
       });
-      if (best) { w.kind = best.k; w.term = best.term; }
+      if (best) { w.kind = best.k; w.wt = best.wt; w.term = best.term; }
     });
     return toks;
   }
@@ -168,20 +184,29 @@
   // Each search term (or group of OR alternatives) gets a 0-1 "term score"; the row score is the
   // weighted average over terms, so an email matching every term beats one matching a single term.
   //
-  //   base     = KIND_WEIGHT[match kind] x FIELD_WEIGHT[where it was seen]      (best over fields)
+  //   The preview is only the first line or two of the email, so what matters is whether a word is
+  //   surely in the email, and where: subject 1 > body .9 > attachment .8 (sender .75).
+  //   base     = KIND_WEIGHT[match kind] (same root: less per extra letter) x FIELD_WEIGHT[where it was seen]      (pooled over fields)
   //              exact 1 > did-you-mean .95 > other form .8 > same root .6 > part-of-word .5 > typo .45
-  //              subject 1 > sender .75 > preview .6
-  //   bonus    = .45 x occurrences + .35 x spread over fields + .20 x match opens the subject
+  //              subject 1 > preview (body) .9 > sender .75
+  //   bonus    = .6 x occurrences + .25 x spread over fields + .15 x match opens the subject
   //              occurrences = log2(matching words)/3 capped at 1 (2 hits .33, 8 hits 1)
   //   term     = .9 x base + .1 x bonus                       (exact in subject: 90, up to 100)
-  //   attached = a term Outlook found in an attachment (attachment:"term" after the search): .9 x .4
+  //   in email = not shown, but surely in the email: the step that found it requires it (every step but
+  //              "any word" requires all words; that step still requires + words; quoted text is always
+  //              exact), or a word check (one search per word, among the emails found) confirmed it.
+  //              Counts like a word in the body: .9 x .9 x how exact the proof is (exact 1, forms .8,
+  //              typos .6; word check .8). With a paperclip and no
+  //              visible match it may be the attachment instead: .9 x .8 x that.
+  //   attached = a term Outlook found in an attachment (attachment:"term" after the search): .9 x .8
+  //   not in   = a word check proved it isn't in the email: 0 (and a missing + word counts as missing)
   //   unseen   = Outlook also searches the full body, which we can't read. A term we cannot see
   //              only MAY be in the rest of the email (Outlook also matches attachments and other
   //              forms), so it gets little: .12 (body weight) x how strict the pass was
   //              (exact 1, forms .8, typos .45, any-word .15). What shows is proof; this isn't.
   //   row      = 100 x sum(weight x term) / sum(weight)       phrases weigh 2, other terms 1
-  //   coverage x (.7 + .3 x share of the terms you can see)   like Lucene's classic "coord": an
-  //              email showing all your words beats one showing a single word, even in the subject
+  //   coverage x (.7 + .3 x share of the terms known to be in it)   like Lucene's classic "coord": an
+  //              email with all your words beats one with a single word, even in the subject
   //   nearness + up to 6 points when different terms sit close together in one field (the
   //              smallest stretch of words holding the most terms, as in proximity ranking)
   //   then     x .6 if a required (+) term is missing in an any-word pass, x .3 if an excluded
@@ -189,13 +214,14 @@
   //              + up to 3 points when matched words make up much of the visible text.
   //   A term seen in several fields adds up (1 - product of what each field leaves), as BM25F
   //   pools a term's fields before capping, instead of keeping only the best field.
-  const FIELD_W = { subject: 1, from: 0.75, preview: 0.6 };
+  const FIELD_W = { subject: 1, from: 0.75, preview: 0.9 };
+  const BODY_IN = 0.9, ATTACH_IN = 0.8; // a word surely in the email but not visible: body, or attachment
   const BODY_W = 0.12;
   const COVER_MIN = 0.7, NEAR_PTS = 6;
-  // A word Outlook found in an attachment (attachment:"word"): proof it is in the email, but not in
-  // its text, so it counts less than a visible word and far more than "may be in the body".
-  const ATTACH_W = 0.4;
   const PASS_W = { quoted: 1, exact: 1, unquoted: 1, forms: 0.8, slice: 0.8, typos: 0.45, any: 0.15 };
+  // How exact a step's proof is: the word itself, or also its forms, or also its typos.
+  const PROOF_STEPS = { quoted: 1, unquoted: 1, exact: 1, forms: 0.8, slice: 0.8, typos: 0.6 };
+  const CHECK_W = 0.8; // a word check searches the word with its forms, synonyms and typos
 
   // row: { from, subject, preview, text }
   function scoreRow(row, info, passId) {
@@ -208,6 +234,8 @@
     const hits = [];
     const groups = new Map();
     const inAttach = new Set((row.attachTerms || []).map(norm));
+    const inEmail = new Set((row.wordsIn || []).map(norm)), notInEmail = new Set((row.wordsOut || []).map(norm));
+    const stepProof = !row.fallback && PROOF_STEPS[passId] ? PROOF_STEPS[passId] : 0;
     info.terms.forEach((t) => { if (!groups.has(t.group)) groups.set(t.group, []); groups.get(t.group).push(t); });
     groups.forEach((members) => {
       const isPhraseGroup = members.every((t) => t.phrase);
@@ -223,7 +251,8 @@
             if (w.term !== term.text) return;
             count++;
             if (f === "subject" && idx === 0) early = 1;
-            if (KIND_WEIGHT[w.kind] > fb) { fb = KIND_WEIGHT[w.kind]; fk = w.kind; fw = w.word; }
+            const wt = w.wt != null ? w.wt : KIND_WEIGHT[w.kind];
+            if (wt > fb) { fb = wt; fk = w.kind; fw = w.word; }
           });
           if (fb) fieldsHit++;
           const v = fb * (FIELD_W[f] != null ? FIELD_W[f] : 0.5);
@@ -239,7 +268,7 @@
           matchedWords += count;
           const occ = Math.min(1, Math.log2(count) / 3);
           const spread = Math.min(1, (fieldsHit - 1) / 2);
-          ts = Math.min(1, 0.9 * base + 0.1 * (0.45 * occ + 0.35 * spread + 0.2 * early));
+          ts = Math.min(1, 0.9 * base + 0.1 * (0.6 * occ + 0.25 * spread + 0.15 * early));
         } else {
           ts = 0; // handled below, once we know whether any alternative was seen
         }
@@ -252,10 +281,35 @@
       }
       if (groupSeen) seenW += weight;
       const attached = !groupSeen && members.some((t) => inAttach.has(t.norm));
+      // Proof the word is in the email, though not visible.
+      // Word checks search plain words only, never quoted text ("annual review" OR budget: budget is checked).
+      const plainWords = !members.some((t) => t.phrase);
+      const checkedIn = (t) => !t.phrase && inEmail.has(t.norm);
+      const checked = !groupSeen && !attached && members.some(checkedIn);
+      const one = members.length === 1 ? members[0] : null;
+      let proof = 0;
+      if (one && one.topLevel && !row.fallback && (stepProof || (passId === "any" && one.must))) {
+        // Quoted text is searched exactly in every step; "any of your words" still requires the + words.
+        // The typos step finds the word or any likely typo of it, so it proves no more than that, even
+        // when there is a "did you mean" spelling.
+        proof = one.phrase ? 1 : passId === "any" ? PROOF_STEPS.typos : stepProof;
+      }
+      const byStep = !groupSeen && !attached && !checked && proof > 0;
+      const absent = !groupSeen && !attached && !checked && !byStep && plainWords && members.every((t) => notInEmail.has(t.norm));
+      const where = row.attachment ? ATTACH_IN : BODY_IN; // paperclip and nothing visible: maybe the attachment
       if (attached) {
         hits.forEach((h) => { if (h.group === members[0].group && inAttach.has(h.norm)) h.attach = true; });
-        groupBest = 0.9 * ATTACH_W;
-        seenW += weight * 0.5;
+        groupBest = 0.9 * ATTACH_IN;
+        seenW += weight;
+      } else if (checked || byStep) {
+        hits.forEach((h) => { if (h.group === members[0].group && (byStep || (!h.phrase && inEmail.has(h.norm)))) h.inEmail = byStep ? passId : "check"; });
+        groupBest = 0.9 * where * (byStep ? proof : CHECK_W);
+        seenW += weight;
+      } else if (absent) {
+        // Outlook confirmed the email doesn't contain it (nor a form or typo of it).
+        hits.forEach((h) => { if (h.group === members[0].group) h.notInEmail = true; });
+        groupBest = 0;
+        if (groupMust) missingMust++;
       } else if (!groupSeen) {
         // Not visible in sender/subject/preview: it must be in the body (or an attachment).
         groupBest = 0.9 * BODY_W * passW;

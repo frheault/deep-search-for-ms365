@@ -121,7 +121,7 @@
         [[code("-draft")], ["Leave out emails with this word"]],
         [[code("q3 OR q4")], ["Either word (capitals; ", code("AND"), " works too)"]],
         [[code("(q3 OR q4) budget")], ["Group with parentheses"]],
-        [[code('"annual review"')], ["Exact phrase (in the form: commas = ", code("AND"), ", ", code("OR"), " = either)"]],
+        [[code('"annual review"')], ["Exact phrase, words together (in Must be exact, words without quotes are separate: ", code("AND"), "; ", code("OR"), " = either)"]],
         [[code("budg*")], ["Starts with"]]
       ]),
       el("h4", { text: "Where and when" }),
@@ -208,8 +208,8 @@
   }
 
   const FIELDS = [
-    ["phrase", "Must be exact", '("")', "annual review (exact text)",
-      "Exact text required as written — no typos, plurals, or word forms. Heavily weighted when matched; for codes or names with - or _ (e.g. PR-1337, file_v2), use 'Must be similar' instead."],
+    ["phrase", "Must be exact", '("")', 'tractography bundle · "annual review"',
+      "Every word is required exactly as written: no typos, plurals or word forms. Words are separate (tractography bundle = both words, anywhere); put text in quotes to keep it together (\"annual review\"). Heavily weighted when matched; for codes or names with - or _ (e.g. PR-1337, file_v2), use 'Must be similar' instead."],
     ["must", "Must be similar", "(AND)", "contract, invoice (typos, plurals & -/_ codes)",
       "Every word is required (never dropped), while allowing typos, plurals, word roots, partial words, synonyms, and codes with - or _ (e.g. INV-2024, PR-1337). Supports OR for either."],
     ["words", "Could be present", "(AND→OR)", "budget q3 (all first, then any)",
@@ -301,7 +301,7 @@
     inputs.inAttach = el("input", { type: "checkbox" });
     inputs.inAttach.checked = true;
     const attachWrap = el("div", { class: "dsf-checks" }, [
-      el("label", { title: "Keep emails where your words are only in an attachment (a CV, a grant, a report), not in the email's text. They are labelled In attachment. Untick to leave them out; you can change it on the results page." },
+      el("label", { title: "Keep emails where your words are only in an attachment (a CV, a grant, a report), not in the email's text. They are labelled In attachment. Untick to leave them out: Outlook is then asked which emails those are, a few extra searches. You can change it on the results page." },
         [inputs.inAttach, document.createTextNode("Include when found in attachment")])
     ]);
     moreGrid.append(el("span"), fuzzyWrap, el("span"), attachWrap);
@@ -396,7 +396,8 @@
       const combined = savedItems.map((x) => Object.assign({ _saved: true }, x))
         .concat(historyItems.map((x) => Object.assign({ _saved: false }, x)));
       const matches = combined.filter(matchItem)
-        .filter((item, i, all) => all.findIndex((o) => o.q === item.q && (o.folder || "all") === (item.folder || "all")) === i) // same text twice = one line (saved wins)
+        // Same text twice = one line (saved wins); a "by date" run and a plain run are two searches.
+        .filter((item, i, all) => all.findIndex((o) => o.q === item.q && (o.folder || "all") === (item.folder || "all") && !!o.history === !!item.history) === i)
         .slice(0, 6);
       if (!matches.length) { recentBox.hidden = true; return; }
       const hasSaved = matches.some((m) => m._saved);
@@ -417,6 +418,7 @@
         }
         const fillBtn = el("button", { type: "button", class: "dsf-recent-fill", title: item._saved ? "Saved search — click to fill form" : "Fill form with this search" });
         fillBtn.append(el("span", { text: item.q }));
+        if (item.history) fillBtn.append(el("span", { class: "dsf-recent-meta", text: "by date" }));
         if (item.folder && item.folder !== "all") {
           const fl = (root.DeepSearch.FOLDER_SCOPES || []).find(([k]) => k === item.folder);
           if (fl) fillBtn.append(el("span", { class: "dsf-recent-meta", text: fl[1] }));

@@ -22,7 +22,8 @@
     sliceBy: "year",          // "Split by date": one search per year | quarter | month
     cache: true,              // remember searches (hashes on disk, text in memory only)
     dimOutlook: true,         // grey out the Outlook page while a search is driving it
-    checkAttachments: true,   // after the search, ask Outlook which hidden words are in attachments
+    checkAttachments: false,  // after the search, ask Outlook which hidden words are in attachments (extra searches; off by default)
+    checkWords: true,         // after the search, one search per word family: which emails contain a word that does not show
     serverFilters: false,     // Has attachment / Unread / Flagged / Important go to Outlook's search (true) or filter the results page (false)
     cacheDays: 30,            // days to retain hashed cache and encrypted search history
     theme: "system",          // system | light | dark
@@ -392,6 +393,13 @@
       if (t === "NOT") { toks.push({ type: "NOT" }); continue; }
       let mod = null;
       if ((t[0] === "+" || t[0] === "-") && t.length > 1) { mod = t[0]; t = t.slice(1); }
+      // subject:(a OR b): the field applies to every word of the group that follows.
+      const fg = t.match(FIELD_RE);
+      if (fg && t.length === fg[0].length && s[re.lastIndex] === "(") {
+        if (mod === "-") toks.push({ type: "NOT" });
+        toks.push({ type: "FIELDGROUP", field: fg[1].toLowerCase(), must: mod === "+" });
+        continue;
+      }
       let node;
       const cmp = t.match(/^(\w+)(>=|<=|>|<)(.+)$/);
       if (cmp && /^(received|sent|size)$/i.test(cmp[1])) {
@@ -415,9 +423,11 @@
       } else {
         const v = t.replace(/^[^\wÀ-ɏ]+|[^\wÀ-ɏ*]+$/g, "");
         if (!v) continue;
-        node = { type: "word", value: v };
+        const lang = t.match(/^[\wÀ-ɏ]{1,3}(#|\+\+?)$/); // c#, f#, c++: one term, searched as typed
+        if (lang) { node = { type: "phrase", value: t }; }
+        else node = { type: "word", value: v };
         // Codes and names with inner punctuation: INV-2024-0457, rc-08.srv.local, PO#4471
-        if (/[\p{L}\p{N}][-._\/#:][\p{L}\p{N}]/u.test(v) && !/@/.test(v) && !/\*$/.test(v)) {
+        if (node.type === "word" && /[\p{L}\p{N}][-._\/#:][\p{L}\p{N}]/u.test(v) && !/@/.test(v) && !/\*$/.test(v)) {
           const parts = v.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
           if (parts.length > 1) { node.code = true; node.parts = parts; }
         }
@@ -474,6 +484,25 @@
       if (!t) return null;
       if (t.type === "NOT") { i++; const c = parseUnary(); return c ? { type: "not", child: c } : null; }
       if (t.type === "MUST") { i++; const c = parseUnary(); if (c) c.must = true; return c; }
+      if (t.type === "FIELDGROUP") {
+        i++;
+        const c = parseUnary();
+        if (!c) return null;
+        // Words and phrases inside take the field: subject:(a OR "b c") -> subject:a OR subject:"b c".
+        (function scope(n) {
+          if (!n) return;
+          if (n.type === "word" || n.type === "phrase") {
+            const value = String(n.value || ""), quoted = n.type === "phrase" || /[\s"]/.test(value);
+            Object.keys(n).forEach((k) => { if (!["must", "required"].includes(k)) delete n[k]; });
+            Object.assign(n, { type: "field", field: t.field, value, quoted });
+            return;
+          }
+          if (n.child) scope(n.child);
+          if (n.items) n.items.forEach(scope);
+        })(c);
+        if (t.must) c.must = true;
+        return c;
+      }
       if (t.type === "(") {
         i++;
         const e = parseOr();
@@ -485,6 +514,26 @@
       return t.node;
     }
     let tree = parseOr();
+    // *text* anywhere under an OR can't be a filter on the results page: that would also drop the other
+    // side's emails. Outlook searches its letters as a word instead (*.trk -> trk*).
+    (function unLocal(n, inOr) {
+      if (!n) return;
+      if (n.type === "local" && inOr) {
+        const w = n.value.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+        const must = n.must;
+        delete n.value;
+        if (w.length > 1) Object.assign(n, { type: "phrase", value: w.join(" ") });
+        else if (w.length) Object.assign(n, { type: "word", value: w[0] + "*" });
+        else n.type = "drop"; // punctuation only (*---*): nothing to search, removed below
+        if (must) n.must = true;
+        return;
+      }
+      if (n.child) unLocal(n.child, inOr);
+      if (n.items) {
+        n.items.forEach((x) => unLocal(x, inOr || n.type === "or"));
+        n.items = n.items.filter((x) => x && x.type !== "drop");
+      }
+    })(tree, false);
     if (globalNots.length) {
       tree = tree
         ? { type: "implicit", items: [tree.type === "or" ? { type: "group", child: tree } : tree, ...globalNots] }
@@ -534,7 +583,8 @@
         return '("' + n.value.replace(/"/g, "") + '" OR (' + n.parts.join(" AND ") + "))";
       }
       if (n.type === "word") {
-        if (STOPWORDS.has(n.value.toLowerCase()) && !n.must) return null;
+        // A lone letter (c, b) matches nearly every email: left out like "the", unless it is a must-have.
+        if ((STOPWORDS.has(n.value.toLowerCase()) || /^\p{L}$/u.test(n.value)) && !n.must) return null;
         if (s.quoteWords && !n.value.endsWith("*") && !/[@"]/.test(n.value)) {
           explain.push({ kind: n.must ? "must" : "word", text: n.value, forms: [], stem: null, syn: [] });
           return '"' + n.value + '"';
@@ -569,8 +619,14 @@
       switch (n.type) {
         case "word": case "phrase": case "field": case "local": return leaf(n);
         case "not": {
+          // An excluded word drops only itself and its forms (-CV: CV, CVs), never its synonyms,
+          // roots or typos: -CV must not also drop every email that says "resume" or "bio", which
+          // made the looser steps find less than the exact one.
           const before = explain.length;
-          const c = rec(n.child);
+          const outer = s;
+          s = Object.assign({}, s, { includeSynonyms: false, stemming: false, typosOn: false });
+          let c;
+          try { c = rec(n.child); } finally { s = outer; }
           explain.slice(before).forEach((e) => (e.kind = "not"));
           return c ? "NOT " + c : null;
         }
@@ -758,7 +814,8 @@
     }
     return s.replace(/(^|[\s(:])"([^\s":()]+)"(?=$|[\s)])/g, (m, pre, w, at) => {
       const q = at + pre.length;
-      if (/^(AND|OR|NOT|NEAR|ONEAR|TO)$/i.test(w) || negated[q] || /\bNOT\s*$/.test(s.slice(0, q))) return m;
+      // Exclusions keep their quotes: NOT "w" and NOT from:"bob" alike.
+      if (/^(AND|OR|NOT|NEAR|ONEAR|TO)$/i.test(w) || /[#+]/.test(w) || negated[q] || /\bNOT\s*(?:[A-Za-z]+:)?$/.test(s.slice(0, q))) return m;
       return pre + w;
     });
   }
@@ -782,11 +839,42 @@
     if (!passes || passes.length < 2 || passes.some((p) => p.id === "slice" || !(p.since > 0))) return null;
     const ok = passes.every((_, i) => { const t = lastStepped[i]; return t && t >= sessionStart && now - t < HOUR; });
     if (!ok) return null;
-    // Looser steps exclude more (NOT (word OR words OR word*)), so the question leaves exclusions
+    // Looser steps exclude word forms too (NOT (word OR words)), so the question leaves exclusions
     // out: it may then find emails the steps would drop, and the steps simply run as usual.
     const kql = dropExclusions(stripWordQuotes(passes[passes.length - 1].kql));
     if (!kql) return null;
     return { kql, since: Math.min(...passes.map((p) => p.since)) };
+  }
+
+  // One search per word family to learn which emails contain a word that doesn't show in their row:
+  // the word with its forms, synonyms and typos in one OR group, so typos don't cost a search each.
+  // Only plain words (not "quoted" ones, fields, exclusions or *text*), at most 5.
+  function wordFamilies(raw, settings, opts) {
+    const s = Object.assign({}, DEFAULTS, settings || {});
+    if (opts && opts.fuzzy === false) { s.wordForms = false; s.stemming = false; s.includeSynonyms = false; s.typos = 0; }
+    const plain = buildQuery(raw, Object.assign({}, s, { quoteWords: false, wordForms: false, stemming: false, includeSynonyms: false, typosOn: false, relaxOn: false }));
+    const terms = [], musts = new Set();
+    plain.explain.forEach((e) => {
+      if (!/^(word|must|optional)$/.test(e.kind)) return;
+      const t = String(e.text || "");
+      if (!/^[\p{L}\p{N}]{2,}$/u.test(t) || STOPWORDS.has(t.toLowerCase())) return;
+      if (!terms.some((x) => x.toLowerCase() === t.toLowerCase())) terms.push(t);
+      if (e.kind === "must") musts.add(t.toLowerCase());
+    });
+    // Words inside an OR: an email found by any step has one of the alternatives, not saying which.
+    const inOr = new Set();
+    (function walk(n, or) {
+      if (!n) return;
+      if (n.type === "not") return;
+      if (n.type === "word" && or) inOr.add(String(n.value).toLowerCase());
+      if (n.child) walk(n.child, or);
+      if (n.items) n.items.forEach((x) => walk(x, or || n.type === "or"));
+    })(parse(raw).tree, false);
+    return terms.slice(0, 5).map((term) => {
+      const q = buildQuery(term, Object.assign({}, s, { quoteWords: false, wordForms: s.wordForms, stemming: s.stemming,
+        includeSynonyms: s.includeSynonyms, typosOn: s.typos > 0, relaxOn: false }));
+      return { term, kql: q.kql, inOr: inOr.has(term.toLowerCase()), must: musts.has(term.toLowerCase()) };
+    }).filter((x) => x.kql);
   }
 
   // opts.history: years of older mail to search period by period (settings.sliceBy), to get past
@@ -809,13 +897,21 @@
       { id: "any", label: "Any of your words", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming, typosOn: s.typos > 0, relaxOn: true }, when: s.relax || /(?:^|\s)\+\S/.test(raw) }
     ];
     const passes = [];
+    let anyOnly = false;
     steps.forEach((st) => {
       if (st.when === false) return;
       const q = buildQuery(raw, Object.assign({}, s, st.o));
       if (st.id === "any") {
         const nOpt = q.explain.filter((e) => e.kind === "optional").length;
-        const nMust = q.explain.filter((e) => e.kind === "must").length;
+        // A required group (+(a OR b), +subject:(a OR b)) is required like a + word.
+        const top = (() => { const t = parse(raw).tree; return t && (t.type === "implicit" || t.type === "and") ? t.items : t ? [t] : []; })();
+        const mustGroups = top.filter((x) => x && x.must && x.type === "group").length;
+        const nMust = q.explain.filter((e) => e.kind === "must").length + mustGroups;
         if (nOpt === 0 || (nOpt === 1 && !nMust) || (!s.relax && !nMust)) return; // nothing to relax
+        // With required (+ or exact) words, this step keeps them and only lets the other words be
+        // missing: it always runs. With none, any single word is enough: often hundreds of emails, so
+        // it only runs when the stricter steps found nothing (otherwise the results page offers it).
+        anyOnly = !nMust;
       }
       const dup = passes.find((p) => p.kql === q.kql);
       if (dup) {
@@ -824,7 +920,7 @@
         return; // adds nothing new
       }
       if (!q.kql) return;
-      passes.push({ id: st.id, label: st.label, kql: q.kql });
+      passes.push(Object.assign({ id: st.id, label: st.label, kql: q.kql }, st.id === "any" && anyOnly ? { suggestOnly: true } : {}));
     });
     // Outlook handles bare words badly and quoted words strictly, so a single quoted word (added by
     // us or typed, e.g. +"bradipho") is searched both ways: quoted first, then unquoted, which also
@@ -904,6 +1000,36 @@
       }
     }
     return passes;
+  }
+
+  // Steps as people see them, used by every progress counter (Outlook's banner, the results page's
+  // step list, header and status line): the date slices are one step ("Split by date"), and the
+  // unquoted rerun of the exact pass belongs to that pass's step. `order` is the run order; each
+  // group lists the pass indexes it covers, in that order.
+  function stepGroups(passes, order) {
+    const groups = [];
+    (order || passes.map((_, k) => k)).forEach((i) => {
+      const p = passes[i], last = groups[groups.length - 1];
+      if (!p) return;
+      if (p.id === "slice" && last && last.slice) last.ids.push(i);
+      else if (p.id === "unquoted" && last && !last.slice) last.ids.push(i);
+      else groups.push({ slice: p.id === "slice", ids: [i], label: p.label });
+    });
+    return groups;
+  }
+  // Where pass i stands: { step, total } (1-based, as stepGroups counts), and for a date slice its
+  // place among the slices ({ part, parts }) and a label such as "Split by date (2 of 4): Year 2025".
+  function stepOf(passes, order, i) {
+    const groups = stepGroups(passes, order);
+    const g = groups.findIndex((x) => x.ids.includes(i));
+    if (g < 0) return { step: 1, total: Math.max(1, groups.length), label: (passes[i] && passes[i].label) || "" };
+    const grp = groups[g], out = { step: g + 1, total: groups.length, label: passes[i].label };
+    if (grp.slice) {
+      out.part = grp.ids.indexOf(i) + 1;
+      out.parts = grp.ids.length;
+      out.label = "Split by date (" + out.part + " of " + out.parts + "): " + passes[i].label;
+    }
+    return out;
   }
 
   // ---------- advanced form -> query text ----------
@@ -1005,20 +1131,23 @@
     if (phraseRaw) {
       const stripQ = (s) => s.replace(/"/g, "").trim();
       const fmtPhrase = (s) => pre + '"' + stripQ(s) + '"';
-      // Split on commas, semicolons, or AND (outside quotes).
+      // Each word is exact on its own (spaces, commas, semicolons and AND separate words); text the
+      // person put in "quotes" stays one exact phrase. "a b OR c" = (a and b) or c.
+      const exactWords = (s) => {
+        const quoted = [];
+        const rem = s.replace(/"([^"]+)"/g, (_m, p) => { if (p.trim()) quoted.push(p.trim()); return " "; });
+        return quoted.concat(rem.split(/[\s,;]+/).map(stripQ).filter((p) => p && !/^(AND|OR)$/.test(p)));
+      };
       splitClauses(phraseRaw).forEach((clause) => {
         const orAlts = splitOr(clause);
         if (orAlts.length > 1) {
-          const alts = orAlts.map(stripQ).filter(Boolean).map(fmtPhrase);
+          const alts = orAlts.map(exactWords).filter((a) => a.length).map((a) => a.length > 1 ? "(" + a.map(fmtPhrase).join(" AND ") + ")" : fmtPhrase(a[0]));
           if (alts.length > 1) {
             if (parts.length && !parts[parts.length - 1].startsWith("+") && !parts[parts.length - 1].startsWith("(")) parts.push("+(" + alts.join(" OR ") + ")");
             else pushGroup("(" + alts.join(" OR ") + ")");
           } else if (alts.length === 1) pushRequired("+" + alts[0]);
         } else {
-          const quoted = [];
-          const rem = clause.replace(/"([^"]+)"/g, (_m, p) => { if (p.trim()) quoted.push(p.trim()); return ","; });
-          quoted.concat(rem.split(/[,;]+/).map(stripQ).filter((p) => p && !/^(AND|OR)$/.test(p)))
-            .forEach((p) => pushRequired("+" + fmtPhrase(p)));
+          exactWords(clause).forEach((p) => pushRequired("+" + fmtPhrase(p)));
         }
       });
     }
@@ -1321,7 +1450,7 @@
   }
 
   const api = { cleanRowLines, hasMinChars, outlookCorrection, MIN_CHARS, SLICE_UNITS, DEFAULTS, parse, buildQuery, buildTargets, parseSynonyms, wordForms, stem, explainText,
-    formToQuery, makeMatcher, lev, maxTypos, typoVariants, buildPasses, cleanInput, suggest, isKnownWord, isCommonWord, differentWords, makeVisibilityTest, stripWordQuotes, dropExclusions, quickCheckFor,
+    formToQuery, makeMatcher, lev, maxTypos, typoVariants, buildPasses, cleanInput, suggest, isKnownWord, isCommonWord, differentWords, makeVisibilityTest, wordFamilies, stripWordQuotes, dropExclusions, quickCheckFor, stepGroups, stepOf,
     plainQuery, parseOutlookDate, FOLDER_SCOPES, classifyFolder, matchesFolderScope, searchId,
     sanitizeOutlookHost, sanitizeM365Host, sanitizeSharepointHost };
   root.DeepSearch = api;

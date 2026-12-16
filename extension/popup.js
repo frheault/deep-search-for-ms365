@@ -93,7 +93,8 @@
   let cachedHistory = [];
   // The same words searched again with other filters is one line (the latest run), tagged with
   // the filters it used, as in the search window on the Outlook page.
-  const sameSearch = (a, b) => a.q === b.q && (a.folder || "all") === (b.folder || "all");
+  // A "by date" run and a plain run of the same words are two searches: keep both.
+  const sameSearch = (a, b) => a.q === b.q && (a.folder || "all") === (b.folder || "all") && !!a.history === !!b.history;
   const dedupe = (list) => list.filter((e, i, all) => all.findIndex((o) => sameSearch(o, e)) === i);
   function filterTags(e) {
     const f = e.form || {};
@@ -115,6 +116,7 @@
       const btn = el("button", { type: "button", class: "q-run", "data-q": e.q, "data-h": e.history ? 1 : 0, "data-f": e.folder || "all", "data-i": i }, [
         DSIcons.el("search"),
         el("span", { class: "q-text", text: e.q }),
+        e.history ? el("span", { class: "q-tag", text: "by date" }) : null,
         ...filterTags(e).map((t) => el("span", { class: "q-tag", text: t })),
         when ? el("span", { class: "q-when", text: ago(when) }) : null
       ]);

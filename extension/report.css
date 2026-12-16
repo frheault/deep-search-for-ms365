@@ -150,6 +150,8 @@ tr.unread td:first-child, tbody tr:focus td:first-child { box-shadow: inset 3px 
 .hit.part { background: var(--ds-hl-part); }
 .hit.fuzzy { background: var(--ds-hl-fuzzy); }
 .hit.miss { border: 1px dashed var(--ds-stroke1); color: var(--ds-fg3); }
+.hit.inmail { border: 1px solid var(--ds-stroke1); color: var(--ds-fg2); }
+.hit.notin { border: 1px dashed var(--ds-stroke1); color: var(--ds-fg3); text-decoration: line-through; }
 .hit.attach { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--ds-stroke1); color: var(--ds-fg2); }
 .hit.attach .ic, .hit.miss.clip .ic { width: 12px; height: 12px; }
 .hit.miss.clip { display: inline-flex; align-items: center; gap: 2px; }
@@ -171,6 +173,13 @@ tr.fresh td { animation: fresh 2s ease-out; }
   box-shadow: var(--ds-shadow16); transition: transform .3s cubic-bezier(.33,0,.67,1); }
 .dock.out { transform: translateY(110%); }
 .dock-progress { border-radius: 0; height: 3px; }
+/* While searching, a light sweeps across the filled part: time is passing even when a step can't say
+   how far along it is (how long Outlook's list is isn't known until it has been read). */
+.progress-fill.working { overflow: hidden; }
+.progress-fill.working::after { content: ""; position: absolute; inset: 0; width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .55), transparent);
+  animation: ds-sweep 1.6s linear infinite; }
+@keyframes ds-sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 .dock-body { display: flex; align-items: center; gap: 12px; padding: 10px 24px; min-height: 44px; }
 .dock-status { font-weight: 600; white-space: nowrap; }
 .dock-tip { color: var(--ds-fg3); font-size: 12px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -186,6 +195,7 @@ tr.fresh td { animation: fresh 2s ease-out; }
 @media (prefers-reduced-motion: reduce) {
   .spinner, .sk-row::before, .sk-row::after, tr.fresh td { animation: none !important; }
   .progress-fill, .dock { transition: none; }
+  .progress-fill.working::after { animation: none; }
 }
 @media (max-width: 960px) {
   .results { padding: 12px 14px 88px; }

@@ -75,6 +75,43 @@
     return null;
   }
 
+  // ---------- knowing when Outlook has answered a search ----------
+  // Outlook's search request (/searchservice/api/v2/query, or /search/api/vN/query on other hosts) is
+  // made by the page itself, so the page's resource timeline shows when it started and finished.
+  // That says "Outlook has answered" directly, instead of waiting a fixed 3.5 s for a list that will
+  // not change. Only the start and end times of that address are kept, never what it returned.
+  // Without a timeline (or a different address) nothing is seen and the fixed waits apply as before.
+  const SEARCH_REQ_RE = /\/search(?:service)?\/api\/v\d+\/query(?:[?#/]|$)/i;
+  const searchReqs = []; // { start, end } in ms since 1970, oldest first
+  let lastSubmitAt = 0;  // when runInOutlook last pressed Search
+  let searchReqTotal = 0; // search requests seen so far (one more while scrolling = Outlook loaded a page)
+  // Outlook loading its search code (owa.*.js chunks, search/api/v2/init) or sending a search: what follows
+  // a click on Search when Outlook took it. Other page traffic (telemetry, avatars) does not count.
+  const SEARCH_LOAD_RE = /\/owa[.\-][^/?#]*\.js(?:[?#]|$)|\/search(?:service)?\/api\/v\d+\/(?:init|query)(?:[?#/]|$)/i;
+  let lastLoadStartAt = 0; // when the page last started one of those (only the time is kept)
+  (function watchSearchRequests() {
+    try {
+      new PerformanceObserver((list) => {
+        // Entry times are on the page's monotonic clock; submits use Date.now(). Convert now, so the two
+        // agree even after the computer slept or its clock was adjusted.
+        const off = Date.now() - performance.now();
+        list.getEntries().forEach((e) => {
+          if (SEARCH_LOAD_RE.test(e.name)) lastLoadStartAt = Math.max(lastLoadStartAt, off + e.startTime);
+          if (!SEARCH_REQ_RE.test(e.name)) return;
+          searchReqs.push({ start: off + e.startTime, end: off + e.responseEnd });
+          searchReqTotal++;
+          if (searchReqs.length > 40) searchReqs.shift();
+        });
+      }).observe({ type: "resource" });
+    } catch (e) { /* no resource timeline here: fixed waits only */ }
+  })();
+  // When the last search request sent since `since` finished (0: none seen yet).
+  function searchAnsweredAt(since) {
+    let end = 0;
+    searchReqs.forEach((r) => { if (r.start >= since - 50 && r.end > end) end = r.end; });
+    return end;
+  }
+
   // ---------- running a search ----------
   function findSearchSubmit(input) {
     if (!input) return null;
@@ -114,24 +151,41 @@
     dlog("runInOutlook", { kql, path: location.pathname });
     const pathBefore = location.pathname + location.search;
     const rowsBefore = findRows().map(rowKey).join("|");
+    const noResultsBefore = noResultsShown(); // a "no results" left by the last search proves nothing
     // Prefer clicking Outlook's Search button once when already present, avoiding a double-submit
     // (Enter followed 500 ms later by a button click that cancels the in-flight request).
     let submitBtn = findSearchSubmit(input);
     let clickedButton = false, moved = false;
+    // Outlook answering the search request is also proof (the same list may come back unchanged).
     const didMove = () => {
       const rowsNow = findRows().map(rowKey).join("|");
       return (/\/search\b/i.test(location.pathname) && location.pathname + location.search !== pathBefore) ||
         (!!rowsNow && rowsNow !== rowsBefore) ||
-        noResultsShown();
+        (!noResultsBefore && noResultsShown()) || !!searchAnsweredAt(lastSubmitAt);
     };
+    lastSubmitAt = Date.now();
     if (submitBtn) {
       submitBtn.click();
       clickedButton = true;
-      await sleep(700);
-      moved = didMove();
-      const anyBusy = !!document.querySelector('[role="progressbar"], [aria-busy="true"]');
+      // Up to 1.5 s for a sign that Outlook took the click (it usually shows at once; a search request
+      // is only seen once answered, which can take ~1 s), then press Enter only if there is none.
+      // The first search of a session is the exception: Outlook first
+      // loads its search code and only then sends the search, 2-4 s later, with nothing to see
+      // meanwhile. It fetches that code at once, though, so such a fetch after the click means "wait":
+      // pressing Enter then would send the same search twice.
+      const clickAt = lastSubmitAt; // set before the click: the page may start loading inside click()
+      let until = clickAt + 1500, waitedForLoad = false;
+      let anyBusy = false;
+      do {
+        await sleep(150);
+        moved = didMove();
+        anyBusy = !!document.querySelector('[role="progressbar"], [aria-busy="true"]');
+        if (!waitedForLoad && lastLoadStartAt >= clickAt - 50) { waitedForLoad = true; until = clickAt + 5000; }
+      } while (!moved && !anyBusy && Date.now() < until && !inSearchMode());
+      if (waitedForLoad) dlog("submit.waitedForLoad", { ms: Date.now() - clickAt, moved, anyBusy });
       if (!moved && !anyBusy && !inSearchMode()) {
         input.focus();
+        lastSubmitAt = Date.now(); // a new submit: answers before it are not its answers
         pressEnter(input);
       }
     } else {
@@ -139,7 +193,8 @@
       // Submit once: click the button only if Enter visibly did nothing.
       await sleep(500);
       // Focusing the search box often hides the message list behind suggestions, so "no rows" is not
-      // proof the search ran. Only a search page, a different non-empty list, or a "no results" notice counts.
+      // proof the search ran. Only a search page, a different non-empty list, a "no results" notice, or
+      // Outlook answering the search request counts.
       moved = didMove();
       submitBtn = moved ? null : findSearchSubmit(input);
       // A freshly opened Outlook tab (open in tab/window) shows the search button a moment after the
@@ -149,9 +204,10 @@
         moved = didMove();
         if (!moved) submitBtn = findSearchSubmit(input);
       }
-      if (submitBtn) { submitBtn.click(); clickedButton = true; }
+      if (submitBtn) { lastSubmitAt = Date.now(); submitBtn.click(); clickedButton = true; }
       else if (!moved) {
         // Last resort: submit the form around the box, and press Enter again.
+        lastSubmitAt = Date.now();
         try { input.form && input.form.requestSubmit && input.form.requestSubmit(); } catch (e) { /* ignore */ }
         input.focus();
         pressEnter(input);
@@ -696,6 +752,7 @@
       if (e.type === "keydown") { if (panelOpen) closePanel(); else if (dimStop) dimStop(); }
       e.preventDefault(); e.stopImmediatePropagation(); return;
     }
+    if (panel && !panel.host.hidden && e.composedPath().includes(panel.host)) return; // typing in the Deep Search window
     if (e.ctrlKey || e.metaKey || e.altKey) return; // browser and Outlook shortcuts are left alone
     if (e.key.length === 1 || /^(Enter|Backspace|Delete|Tab| )$/.test(e.key)) { e.preventDefault(); e.stopImmediatePropagation(); }
   };
@@ -824,10 +881,24 @@
       lastSame = same;
       const busy = isLoadingBusy();
       if (busy) sawBusy = true;
-      if (!same && keys.length && stable > 800) return { ok: true, unchanged: false }; // new list settled
-      if (noResultsShown() && visibleMs > 1200) return { ok: true, unchanged: false };       // nothing found
+      // Outlook's answer to this search arrived this long ago (-1: not seen).
+      const answered = searchAnsweredAt(lastSubmitAt);
+      const sinceAnswer = answered ? now - answered : -1;
+      if (!same && keys.length && stable > 800) return { ok: true, unchanged: false, answered: !!answered }; // new list settled
+      // Nothing found. The message may still be the previous search's: trust it once Outlook has
+      // answered this one, or after the time that used to pass before it was first looked at.
+      if (noResultsShown() && (sinceAnswer > 300 || (visibleMs > 1200 && now - lastSubmitAt > 1900))) {
+        return { ok: true, unchanged: false, answered: !!answered };
+      }
       if (same && !requireChange && sawBusy && !busy && visibleMs > 1500 && stable > 600) {
-        return { ok: true, unchanged: true };
+        return { ok: true, unchanged: true, answered: !!answered };
+      }
+      // Outlook answered a while ago and its list did not change: the same emails again. (A new list
+      // is drawn well within 1 s of the answer; the old wait was 3.5 s.) A request still in flight is
+      // invisible, and Outlook may send two (the list, then its next page), so the clock restarts at each
+      // answer and the search must also have been out 2 s.
+      if (same && !requireChange && !busy && sinceAnswer > 1200 && now - lastSubmitAt > 2000 && stable > 600) {
+        return { ok: true, unchanged: true, answered: true };
       }
       if (requireChange && !retried && same && visibleMs > 5000 && opts.retrySubmit) {
         retried = true;
@@ -860,7 +931,40 @@
   // After the search: for each word that doesn't show in an email with an attachment, ask Outlook for the
   // same search with body:"word" (the email's text only). Emails from the first pass that don't come
   // back have the word in an attachment. Only a list read to the end is trusted.
-  async function checkAttachments(jobId, attach, found, cancelled, scaled, onHidden, stopSearch) {
+  // 0 -> 1 as time passes, never reaching 1.
+  const timeFrac = (t0, ms) => 1 - Math.exp(-(Date.now() - t0) / ms);
+  // Scroll Outlook's current result list to the end, adding each row's key to `into`. Pauses while the
+  // tab is hidden (Outlook stops loading rows then, which would look like the end of the list).
+  // True when the end was reached; false when stopped by the cap, the time limit or a cancel.
+  async function readWholeList(into, cap, maxMs, idleWait, cancelled, scaled, onHidden, tick) {
+    const read = () => findRows().forEach((el) => into.add(rowKey(el)));
+    read();
+    const first = findRows()[0], sc = first && scrollParent(first);
+    if (!sc) return true;
+    let deadline = Date.now() + maxMs, idle = 0;
+    while (idle < 2 && into.size < cap && Date.now() < deadline && !cancelled()) {
+      if (document.hidden) {
+        const h0 = Date.now();
+        await waitWhileHidden(cancelled, onHidden);
+        deadline += Date.now() - h0;
+        idle = 0;
+        continue;
+      }
+      const n0 = into.size;
+      sc.scrollTop += Math.max(200, sc.clientHeight * 0.85);
+      // Move on as soon as Outlook has added rows; wait longer only at the bottom.
+      const atBottom = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4;
+      const waitEnd = Date.now() + scaled(atBottom || idle ? idleWait : 450);
+      do { await sleep(scaled(120)); read(); } while (Date.now() < waitEnd && !document.hidden && into.size === n0);
+      if (document.hidden) { idle = 0; continue; }
+      read();
+      idle = into.size === n0 && sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4 ? idle + 1 : 0;
+      if (tick) tick();
+    }
+    return idle >= 2;
+  }
+
+  async function checkAttachments(jobId, attach, found, cancelled, scaled, onHidden, stopSearch, prog) {
     const fold = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
     const rows = Array.from(found.values()).filter((r) => r.pass === 0 && r.attachment === true && !r.fallback);
     let ran = false;
@@ -874,7 +978,9 @@
       if (cancelled()) return ran;
       ran = true;
       showBanner("Deep Search: checking attachments for \u201c" + a.term + "\u201d. Keep this tab visible.", stopSearch);
-      report(jobId, { phase: "attach", passLabel: a.term });
+      const nA = Math.min(4, attach.length), tA = Date.now();
+      const progA = (sub) => (prog ? prog((k + sub) / nA) : undefined);
+      report(jobId, { phase: "attach", passLabel: a.term, progress: progA(0) });
       const before = new Set(findRows().map(rowKey));
       if (!(await runInOutlook(a.kql))) return ran;
       const wr = await waitForResults(before, cancelled, null, { retrySubmit: () => runInOutlook(a.kql), onHidden });
@@ -882,21 +988,7 @@
       if (wr.timedOut && !findRows().length) { dlog("attach.unknown", { term: a.term, why: "no answer" }); report(jobId, { attachDone: { term: a.term, keys: [], unknown: true } }); continue; }
       const inBody = new Set();
       let complete = noResultsShown();
-      if (!complete) {
-        const read = () => findRows().forEach((el) => inBody.add(rowKey(el)));
-        read();
-        const first = findRows()[0], sc = first && scrollParent(first);
-        const t0 = Date.now();
-        let idle = 0;
-        while (sc && idle < 2 && inBody.size < 1500 && Date.now() - t0 < 60000 && !cancelled()) {
-          const n0 = inBody.size;
-          sc.scrollTop += Math.max(200, sc.clientHeight * 0.85);
-          await sleep(scaled(idle ? 1500 : 450));
-          read();
-          idle = inBody.size === n0 && sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4 ? idle + 1 : 0;
-        }
-        complete = !sc || idle >= 2;
-      }
+      if (!complete) complete = await readWholeList(inBody, 1500, 60000, 1500, cancelled, scaled, onHidden, () => report(jobId, { progress: progA(0.2 + 0.75 * timeFrac(tA, 10000)) }));
       if (cancelled()) return ran;
       if (!complete) { dlog("attach.unknown", { term: a.term, why: "list not read to the end", listed: inBody.size }); report(jobId, { attachDone: { term: a.term, keys: [], unknown: true } }); continue; }
       // Self-check: emails whose preview (the start of their text) shows the word must come back
@@ -913,7 +1005,60 @@
     return ran;
   }
 
-  async function collect(jobId, passes, max, order, attach, probe) {
+  // After the search: for each of your words that doesn't show in the row of some found emails, one
+  // search for (the loosest step that found emails) AND (the word, its forms, synonyms and typos).
+  // Every email that comes back contains the word somewhere; an email missing from a list read to
+  // the end doesn't. Only those found emails where the word doesn't show are reported.
+  async function checkWords(jobId, words, scopeKql, passes, found, cancelled, scaled, onHidden, stopSearch, prog) {
+    let ran = false;
+    const rows = Array.from(found.values()).filter((r) => !r.fallback);
+    for (let k = 0; k < words.length && k < 5; k++) {
+      const w = words[k];
+      if (!w || typeof w.kql !== "string" || !w.kql) continue;
+      const shows = self.DeepSearch.makeVisibilityTest([w.kql]);
+      const visible = (r) => shows({ from: r.from, subject: r.subject, preview: r.preview }); // attachments don't count here
+      // A step that requires every word (all but "Any of your words") already proves the word is in each
+      // email it found. Left to check: emails found only by "Any of your words", and words inside an OR.
+      const proven = (r) => !w.inOr && passes[r.pass] && (passes[r.pass].id !== "any" || w.must); // "any" keeps + words
+      const need = rows.filter((r) => !visible(r) && !proven(r));
+      if (need.length < 2) continue; // one email: you can just open it
+      await sleep(scaled(600));
+      await waitWhileHidden(cancelled, onHidden);
+      if (cancelled()) return ran;
+      ran = true;
+      showBanner("Deep Search: checking which emails contain \u201c" + w.term + "\u201d. Keep this tab visible.", stopSearch);
+      const nW = Math.min(5, words.length), tW = Date.now();
+      const progW = (sub) => (prog ? prog((k + sub) / nW) : undefined);
+      report(jobId, { phase: "words", passLabel: w.term, progress: progW(0) });
+      const kql = "(" + scopeKql + ") AND " + w.kql;
+      const before = new Set(findRows().map(rowKey));
+      if (!(await runInOutlook(kql))) return ran;
+      const wr = await waitForResults(before, cancelled, null, { retrySubmit: () => runInOutlook(kql), onHidden });
+      if (cancelled()) return ran;
+      if (!wr.ok || (wr.timedOut && !findRows().length)) { dlog("words.unknown", { term: w.term, why: "no answer" }); report(jobId, { wordDone: { term: w.term, confirmed: [], absent: [], unknown: true } }); continue; }
+      const listed = new Set();
+      let complete = noResultsShown() && !findRows().length;
+      // Only the emails found matter, so the list is read to the end only when it isn't too long.
+      // Progress: rows read so far out of the emails found (the list can't be longer than that, much).
+      if (!complete) complete = await readWholeList(listed, 600, 45000, 1200, cancelled, scaled, onHidden,
+        () => report(jobId, { progress: progW(0.2 + 0.75 * Math.max(timeFrac(tW, 20000), Math.min(1, listed.size / Math.max(1, rows.length)))) }));
+      if (cancelled()) return ran;
+      const confirmed = need.filter((r) => listed.has(r.key)).map((r) => r.key);
+      // Self-check: emails showing the word must be in the list. If some aren't, Outlook didn't
+      // search as expected: what came back still contains the word, but absence proves nothing.
+      const controls = rows.filter(visible);
+      const missed = complete ? controls.filter((r) => !listed.has(r.key)).length : 0;
+      // An empty answer with no email to check it against may be Outlook refusing a too-long query:
+      // then absence proves nothing either.
+      const trusted = complete && !missed && (controls.length > 0 || listed.size > 0);
+      const absent = trusted ? need.filter((r) => !listed.has(r.key)).map((r) => r.key) : [];
+      dlog("words.done", { term: w.term, listed: listed.size, complete, checked: need.length, confirmed: confirmed.length, absent: absent.length, controls: controls.length, missed });
+      report(jobId, { wordDone: { term: w.term, confirmed, absent, unknown: !trusted } });
+    }
+    return ran;
+  }
+
+  async function collect(jobId, passes, max, order, attach, probe, words, anyWords) {
     max = max || 300;
     // Test hook (storage.local.timeScale, 0.1..1): shortens the built-in pauses so the test suite runs faster.
     let timeScale = 1;
@@ -944,10 +1089,23 @@
     // many have run (for the progress bar).
     if (!Array.isArray(order) || order.length !== total) order = passes.map((_, k) => k);
     // Numbering people see: the unquoted rerun of the exact pass is part of that step, not one more.
-    const shownTotal = passes.filter((p) => p.id !== "unquoted").length || 1;
-    const shownStep = (n) => Math.max(1, order.slice(0, n + 1).filter((k) => passes[k].id !== "unquoted").length);
+    // The same steps the results page lists (date slices are one step): see DeepSearch.stepGroups.
+    const shownTotal = self.DeepSearch.stepGroups(passes, order).length || 1;
+    const stepInfo = (i) => self.DeepSearch.stepOf(passes, order, i);
     let step = 0;
-    const pct = (_i, frac) => Math.round(8 + 88 * (step + Math.min(1, frac)) / total);
+    // The bar counts the steps people see (all date slices together are one), then the word and
+    // attachment checks; it never goes back. Within a step it moves with time (see stepFrac).
+    const groups = self.DeepSearch.stepGroups(passes, order);
+    const units = Math.max(1, groups.length + (Array.isArray(words) && words.length ? 1 : 0) + (Array.isArray(attach) && attach.length ? 1 : 0));
+    let lastPct = 0;
+    const unitPct = (u) => (lastPct = Math.max(lastPct, Math.round(8 + 88 * Math.min(1, Math.max(0, u) / units))));
+    const pct = (i, frac) => {
+      const g = groups.findIndex((x) => x.ids.includes(i));
+      if (g < 0) return unitPct(step);
+      const ids = groups[g].ids;
+      return unitPct(g + (ids.indexOf(i) + Math.min(1, Math.max(0, frac))) / ids.length);
+    };
+
     const stopSearch = () => {
       if (activeRun !== runId) { hideBanner(); return; } // stale banner: just remove it
       dlog("stoppedByUser", { jobId });
@@ -989,13 +1147,16 @@
     } catch (e) { /* default */ }
     let mayBeCut = false;
     let DUP_STOP = 35;
+    const SHORT_LIST = 20; // a list this short at its bottom is all Outlook has (see shortEnd)
     let dupStopCustom = false;
     try {
       const v = await new Promise((res) => chrome.storage.local.get("dupStopAfter", (x) => res(Number(x && x.dupStopAfter))));
       if (v > 0) { DUP_STOP = v; dupStopCustom = true; }
     } catch (e) { /* default */ }
     // The pass whose list had the most emails: Outlook is left showing it when the search ends.
+    // Each step's list (query, how many emails, strictness): the search ends on one of them.
     let best = null, lastQuery = "";
+    const lists = [];
 
     // Repeat search within the margin (searched step by step under an hour ago, this session): ask
     // once, with the loosest query, whether any mail arrived since. Every step's query is contained
@@ -1027,6 +1188,11 @@
       if (quickDone) {
         anyIncremental = true; // no plain-word retry: 0 here means no new mail, not a failed search
         passes.forEach((p, i) => {
+          if (p.id === "any" && p.suggestOnly && !anyWords) { // a suggestion unless asked for, as below
+            // Never run (left as a suggestion): still one, and not recorded as searched.
+            report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: 0, complete: false, earlyStop: false, fallback: true, skipped: true, unneeded: true, suggested: true } });
+            return;
+          }
           const oldest = p.since ? new Date(ymdLocal(p.since) + "T00:00:00").getTime() : null;
           // One question answered every step: count it once.
           report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: i === 0 ? 1 : 0, complete: true, earlyStop: true, oldest, fallback: false, quick: true } });
@@ -1038,6 +1204,13 @@
     for (let n = 0; n < total && !quickDone && !full() && !cancelled(); n++) {
       const i = order[n];
       step = n;
+      // "Any of your words" with no required word (any one word is enough) only runs when the stricter
+      // steps found nothing; otherwise the results page offers it (often hundreds of emails with one word).
+      if (passes[i].id === "any" && passes[i].suggestOnly && !anyWords && (found.size > 0 || passes.some((p, j) => j !== i && p.id !== "any" && (p.known || []).length))) {
+        dlog("pass.suggested", { i, found: found.size });
+        report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: 0, complete: false, earlyStop: false, fallback: true, skipped: true, unneeded: true, suggested: true } });
+        continue;
+      }
       if (passes[i].id === "slice" && !mayBeCut) {
         dlog("pass.unneeded", { i, label: passes[i].label, reason: "no earlier pass was cut short" });
         report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: 1, complete: false, earlyStop: false, fallback: true, skipped: true, unneeded: true } });
@@ -1045,14 +1218,16 @@
       }
       // Short cooldown between passes to avoid triggering Outlook rate limits.
       if (n > 0) {
-        await sleep(scaled(900 + Math.floor(Math.random() * 500)));
+        await sleep(scaled(300 + Math.floor(Math.random() * 200)));
         if (cancelled()) return;
       }
       await waitWhileHidden(cancelled, onHidden);
       if (cancelled()) return;
       const pass = passes[i];
-      if (!cancelled()) showBanner("Deep Search: step " + shownStep(n) + " of " + shownTotal + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch);
-      const meta = { phase: "pass", passIndex: i, passStep: shownStep(n) - 1, passCount: shownTotal, passLabel: pass.label, passStart: Date.now() };
+      const si = stepInfo(i);
+      const bannerCount = () => { if (!cancelled()) showBanner("Deep Search: step " + si.step + " of " + si.total + " (" + si.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch); };
+      bannerCount();
+      const meta = { phase: "pass", passIndex: i, passStep: si.step - 1, passCount: si.total, passLabel: si.label, passStart: Date.now() };
       report(jobId, Object.assign({ progress: pct(i, 0), outlookHidden: false }, meta));
       const before = new Set(findRows().map(rowKey));
       const passT0 = Date.now();
@@ -1069,7 +1244,7 @@
       const wr = await waitForResults(before, cancelled,
         (f) => report(jobId, Object.assign({ progress: pct(i, 0.2 * f) }, meta)),
         { requireChange: needFreshList, retrySubmit: () => runInOutlook(kql), onHidden });
-      dlog("pass.waited", { i, ok: wr.ok, timedOut: !!wr.timedOut, unchanged: wr.unchanged, ms: Date.now() - passT0, rows: findRows().length, noResults: noResultsShown(), path: location.pathname,
+      dlog("pass.waited", { i, ok: wr.ok, timedOut: !!wr.timedOut, unchanged: wr.unchanged, answered: !!wr.answered, seenRequests: searchReqs.length, ms: Date.now() - passT0, rows: findRows().length, noResults: noResultsShown(), path: location.pathname,
         // What Outlook shows when there is no list, to learn its "empty" wording.
         // Lines that could be Outlook's "empty" message, to learn its real wording.
         emptyHints: findRows().length ? undefined : String((document.body && document.body.innerText) || "").split(/\n+/)
@@ -1094,7 +1269,9 @@
       if (pass.fallback && noResultsShown()) {
         if (!sinceMs && !deferredFallback) deferredFallback = { i, plain: pass.fallback, meta };
         const incOldest = sinceMs ? new Date(ymdLocal(sinceMs) + "T00:00:00").getTime() : null;
-        report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: 1, complete: !!sinceMs, earlyStop: !!sinceMs, oldest: incOldest, fallback: !sinceMs } });
+        // Outlook did answer ("no results"): only the plain-word retry is pending, so this is not
+        // remembered as complete, but the results page must say "no results", not "didn't answer".
+        report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: 1, complete: !!sinceMs, earlyStop: !!sinceMs, oldest: incOldest, fallback: !sinceMs, noResults: true } });
         flushEmpty(i, meta);
         continue;
       }
@@ -1137,7 +1314,6 @@
       const flush = (frac) => {
         report(jobId, Object.assign({ progress: pct(i, frac), newRows: batch.splice(0) }, meta));
       };
-      const bannerCount = () => { if (!cancelled()) showBanner("Deep Search: step " + shownStep(n) + " of " + shownTotal + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch); };
       if (!noResultsShown()) grab();
       flush(0.25);
       bannerCount(); // a short list is never scrolled: show its count now
@@ -1149,7 +1325,9 @@
       if (!findRows().length && !noResultsShown() && !usedFallback) complete = false;
       if (scroller) {
         let deadline = Date.now() + 60000;
+        const passT0 = Date.now();
         let idleAtBottom = 0;
+        let reqsSeen = searchReqTotal;
         while (!full() && idleAtBottom < 2 && Date.now() < deadline && !cancelled()) {
           if (document.hidden) {
             const h0 = Date.now();
@@ -1158,6 +1336,8 @@
             if (cancelled()) return;
             continue;
           }
+          // Outlook fetched another page of this list: log how long the list was, to learn its page size.
+          if (searchReqTotal > reqsSeen) { dlog("pass.paged", { i, rows: passKeys.size }); reqsSeen = searchReqTotal; }
           if (reachedKnown()) { earlyStop = true; break; }
           const dupLimit = !dupStopCustom && wr.unchanged ? Math.min(DUP_STOP, 20) : DUP_STOP;
           if (n > 0 && sinceNew >= dupLimit) { dupStop = true; dlog("pass.dupStop", { i, sinceNew, dupLimit, unchanged: !!wr.unchanged, passRows: passKeys.size }); break; }
@@ -1165,9 +1345,10 @@
           const rowsBefore = findRows().length, heightBefore = scroller.scrollHeight;
           scroller.scrollTop += Math.max(200, scroller.clientHeight * 0.85);
           const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
-          // Outlook pages results in chunks of 20-50: when a pass has < 15 total rows at the bottom,
-          // it already returned the full set — use a brief settle check instead of a 3.7s lazy-load nudge.
-          const shortEnd = atBottom && passKeys.size < 15;
+          // Outlook pages results in chunks of 20-50: when a pass has fewer than SHORT_LIST rows at the
+          // bottom, it already returned the full set — use a brief settle check instead of a 3.7 s
+          // lazy-load nudge. (The live log showed a 15-email list spend 3.7 s on that nudge.)
+          const shortEnd = atBottom && passKeys.size < SHORT_LIST;
           const waitEnd = Date.now() + scaled(atBottom ? (shortEnd ? 400 : 2000) : 350);
           while (Date.now() < waitEnd && !document.hidden) {
             await sleep(scaled(150));
@@ -1180,7 +1361,7 @@
           const nowBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
           idleAtBottom = found.size === nBefore && atBottom && nowBottom ? idleAtBottom + 1 : 0;
           if (idleAtBottom === 1) {
-            if (shortEnd && passKeys.size < 15) { idleAtBottom = 2; break; }
+            if (shortEnd && passKeys.size < SHORT_LIST) { idleAtBottom = 2; break; }
             // Before concluding this is the end, nudge the list: some lists only load more
             // when they see a fresh scroll.
             scroller.scrollTop -= 120;
@@ -1194,8 +1375,7 @@
             else { idleAtBottom = 2; break; }
           }
           bannerCount();
-          const frac = 0.25 + 0.75 * Math.min(1, scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight));
-          flush(frac);
+          flush(0.25 + 0.7 * timeFrac(passT0, 15000));
         }
         complete = idleAtBottom >= 2 || earlyStop;
         scroller.scrollTop = 0;
@@ -1216,7 +1396,7 @@
       // A pass stopped for repeating known emails was not cut by Outlook's limit.
       if (pass.id !== "slice" && !((complete || dupStop) && !earlyStop && passKeys.size < CAP_NEAR)) mayBeCut = true;
       lastQuery = usedFallback ? pass.fallback : kql;
-      if (passKeys.size && (!best || passKeys.size > best.n)) best = { q: lastQuery, n: passKeys.size };
+      if (passKeys.size) lists.push({ q: lastQuery, n: passKeys.size, i });
       report(jobId, { passDone: {
         i, keys: Array.from(passKeys), scanned: passKeys.size, queriesRun,
         complete: !usedFallback && complete && !full(), earlyStop: earlyStop || incremental, newest, oldest, fallback: usedFallback, dupStop
@@ -1302,8 +1482,14 @@
       }
     }
     if (cancelled()) return;
+    if (Array.isArray(words) && words.length && found.size && !quickDone) {
+      // Limited to the loosest step that found emails (not a date slice: that covers one period only).
+      const scope = lists.filter((x) => passes[x.i] && passes[x.i].id !== "slice").sort((a, b) => order.indexOf(b.i) - order.indexOf(a.i))[0];
+      if (scope && await checkWords(jobId, words, passes[scope.i].kql, passes, found, cancelled, scaled, onHidden, stopSearch, (f) => unitPct(groups.length + f))) lastQuery = "";
+      if (cancelled()) return;
+    }
     if (Array.isArray(attach) && attach.length && found.size) {
-      if (await checkAttachments(jobId, attach, found, cancelled, scaled, onHidden, stopSearch)) lastQuery = "";
+      if (await checkAttachments(jobId, attach, found, cancelled, scaled, onHidden, stopSearch, (f) => unitPct(units - 1 + f))) lastQuery = "";
       if (cancelled()) return;
     }
     activeJob = null;
@@ -1318,6 +1504,11 @@
     // Answered from memory (quick check, or date-limited steps that found nothing new): no step
     // showed emails, and Outlook is left on an empty "since yesterday" search. Show the step with
     // the most remembered emails, without the date limit, instead.
+    // Leave Outlook on the simplest step (the strictest one, whose query is the shortest and most
+    // readable) whose list is nearly as long as the longest; not on a long typo-expanded query that
+    // shows only a few more emails.
+    const most = lists.reduce((m, x) => Math.max(m, x.n), 0);
+    best = lists.filter((x) => x.n >= 0.8 * most).sort((a, b) => a.i - b.i)[0] || null;
     if (!best && anyIncremental) {
       const top = passes.reduce((a, p) => ((p.known || []).length > (a ? a.n : 0) ? { q: p.kql, n: p.known.length } : a), null);
       if (top) best = top;
@@ -1461,7 +1652,8 @@
     }
     if (msg.type === "collect") {
       const passes = msg.passes || [{ id: "all", label: "Search", kql: msg.kql }];
-      collect(msg.jobId, passes, msg.max, msg.order, msg.attach, msg.probe && typeof msg.probe === "object" && typeof msg.probe.kql === "string" ? { kql: msg.probe.kql, since: Number(msg.probe.since) || 0 } : null);
+      collect(msg.jobId, passes, msg.max, msg.order, msg.attach, msg.probe && typeof msg.probe === "object" && typeof msg.probe.kql === "string" ? { kql: msg.probe.kql, since: Number(msg.probe.since) || 0 } : null,
+        Array.isArray(msg.words) ? msg.words.filter((w) => w && typeof w.term === "string" && typeof w.kql === "string").slice(0, 5).map((w) => ({ term: w.term, kql: w.kql, inOr: !!w.inOr, must: !!w.must })) : [], !!msg.anyWords);
       sendResponse({ ok: true });
       return;
     }

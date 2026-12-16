@@ -124,10 +124,18 @@
   async function rememberRows(rows) {
     if (!rows.length) return;
     const put = {};
+    // Which of your words Outlook confirmed are (or aren't) in an email is a fact about that email:
+    // kept with it (memory only, like the rest of the row), and merged with what earlier searches found.
+    const prev = await getMany("session", rows.filter((r) => r.hk).map((r) => ROW + r.hk));
+    const union = (a, b) => { const u = Array.from(new Set((a || []).concat(b || []))); return u.length ? u.slice(0, 40) : undefined; };
     rows.forEach((r) => {
       if (!r.hk) return;
+      const old = prev[ROW + r.hk] || {};
+      const wordsIn = union(old.wordsIn, r.wordsIn);
+      const wordsOut = union((old.wordsOut || []).filter((w) => !(r.wordsIn || []).includes(w)), r.wordsOut);
       put[ROW + r.hk] = { key: r.key, hk: r.hk, from: r.from, subject: r.subject, preview: r.preview, date: r.date,
-        ts: r.ts || null, text: r.text, folder: r.folder || "", unread: r.unread, attachment: r.attachment, flagged: r.flagged, important: r.important };
+        ts: r.ts || null, text: r.text, folder: r.folder || "", unread: r.unread, attachment: r.attachment, flagged: r.flagged, important: r.important,
+        wordsIn, wordsOut };
     });
     const { [ROW_LRU]: lru = [] } = await chrome.storage.session.get(ROW_LRU);
     const added = Object.keys(put).map((k) => k.slice(ROW.length));
@@ -145,7 +153,9 @@
   // ---------- before a search ----------
   // Returns, per pass: what was seen last time, which of those rows we can show from memory,
   // and whether Outlook may stop scrolling once it reaches emails already known.
-  async function prepare(mailbox, passes) {
+  // opts.hide(pass): passes whose remembered emails aren't shown this time (a step left as a suggestion).
+  async function prepare(mailbox, passes, opts) {
+    const hide = (opts && opts.hide) || (() => false);
     const ixKeys = await Promise.all(passes.map((p) => h("pass|" + mailbox + "|" + p.kql)));
     const entries = await getMany("local", ixKeys.map((k) => IX + k));
     const out = [];
@@ -159,7 +169,7 @@
         // Safe to stop early only if last time's list was read to the end and every email
         // from it is still in memory to show.
         info.canStop = !!e.c && mem.length === e.k.length;
-        e.k.forEach((x) => { if (!seenHk.has(x)) seenHk.set(x, { pass: i, at: e.t }); });
+        if (!hide(passes[i])) e.k.forEach((x) => { if (!seenHk.has(x)) seenHk.set(x, { pass: i, at: e.t }); });
       }
       out.push(info);
     }
@@ -167,6 +177,7 @@
     const related = new Map();
     for (let i = 0; i < passes.length; i++) {
       if (passes[i].id === "slice" && i > 0 && passes[i - 1].id === "slice") continue; // keep it cheap
+      if (hide(passes[i])) continue;
       const parts = splitAnd(passes[i].kql);
       if (parts.length < 2) continue;
       const cxKeys = await Promise.all(parts.map((p) => h("part|" + mailbox + "|" + p)));
