@@ -165,6 +165,18 @@
 
   // One line per search pass: done (with count), running, or waiting. Older-mail
   // slices (periods) are grouped into a single line.
+  // Steps as people see them: the date slices are one step, and the unquoted rerun of the exact
+  // pass belongs to that pass's step. Each group lists the pass indexes it covers, in run order.
+  function stepGroups(passes, order) {
+    const groups = [];
+    order.forEach((i) => {
+      const p = passes[i], last = groups[groups.length - 1];
+      if (p.id === "slice" && last && last.slice) last.ids.push(i);
+      else if (p.id === "unquoted" && last && !last.slice) last.ids.push(i);
+      else groups.push({ slice: p.id === "slice", ids: [i], label: p.label });
+    });
+    return groups;
+  }
   function renderSteps() {
     const passes = job.passes || [];
     const counts = passes.map(() => 0);
@@ -173,16 +185,8 @@
     const info0 = job.passInfo || {};
     // Passes can run in any order: done = reported back, active = the one running now.
     const stateOf = (k) => ended || info0[k] ? "done" : job.phase === "pass" && (job.passIndex || 0) === k ? "active" : "todo";
-    const lines = [];
     const runOrder = Array.isArray(job.order) && job.order.length === passes.length ? job.order : passes.map((_, k) => k);
-    runOrder.forEach((i) => {
-      const p = passes[i];
-      if (p.id === "slice") {
-        let g = lines[lines.length - 1];
-        if (!g || !g.slice) { g = { slice: true, ids: [], count: 0, label: "" }; lines.push(g); }
-        g.ids.push(i); g.count += counts[i];
-      } else lines.push({ ids: [i], count: counts[i], label: p.label });
-    });
+    const lines = stepGroups(passes, runOrder).map((g) => Object.assign(g, { count: g.ids.reduce((n, k) => n + counts[k], 0) }));
     const stepItems = lines.map((l) => {
       const states = [];
       l.ids.forEach((k) => states.push(stateOf(k)));
@@ -194,13 +198,14 @@
       let count = "";
       if (state !== "todo") {
         const info = job.passInfo || {};
-        let seen = 0, skipped = 0, doneN = 0, unsure = 0, unneeded = 0, dupStop = 0;
+        let seen = 0, skipped = 0, doneN = 0, unsure = 0, unneeded = 0, dupStop = 0, quick = 0;
         l.ids.forEach((k) => {
-          if (info[k]) { doneN++; seen += info[k].scanned || 0; if (info[k].skipped) skipped++; if (info[k].unneeded) unneeded++; if (info[k].dupStop) dupStop++; else if (info[k].complete === false) unsure++; }
+          if (info[k]) { doneN++; seen += info[k].scanned || 0; if (info[k].quick) quick++; if (info[k].skipped) skipped++; if (info[k].unneeded) unneeded++; if (info[k].dupStop) dupStop++; else if (info[k].complete === false) unsure++; }
         });
         const finished = doneN === l.ids.length;
         const already = Math.max(0, seen - l.count);
-        if (unneeded && unneeded === doneN && finished) count = "not needed: no search came close to Outlook\u2019s 1,000 limit";
+        if (quick && quick === doneN && finished) count = "nothing new since your last search";
+        else if (unneeded && unneeded === doneN && finished) count = "not needed: no search came close to Outlook\u2019s 1,000 limit";
         else if (skipped && skipped === doneN && finished) count = "skipped: Outlook showed no results page";
         else if (state === "active") {
           const secs = job.passStart ? Math.max(0, Math.round((Date.now() - job.passStart) / 1000)) : 0;
@@ -241,6 +246,7 @@
     start: () => "Getting ready",
     opening: () => "Opening Outlook in a background tab",
     connecting: () => "Connecting to Outlook",
+    probe: () => "Checking for new mail since your last search",
     searching: () => "Outlook is searching",
     pass: (j) => "Step " + ((j.passStep != null ? j.passStep : j.passIndex || 0) + 1) + " of " + (j.passCount || 1) + " \u00b7 " + (j.passLabel || "") +
       " \u00b7 " + (j.count || 0) + " found",
@@ -286,12 +292,7 @@
     if (!resultsShown || job.status !== "running" || !passes.length) { box.hidden = true; return; }
     const order = Array.isArray(job.order) && job.order.length === passes.length ? job.order : passes.map((_, i) => i);
     const info = job.passInfo || {};
-    const groups = [];
-    order.forEach((i) => {
-      const last = groups[groups.length - 1];
-      if (passes[i].id === "slice" && last && last.slice) last.ids.push(i);
-      else groups.push({ slice: passes[i].id === "slice", ids: [i] });
-    });
+    const groups = stepGroups(passes, order);
     const stateOf = (g) => g.ids.every((k) => info[k]) ? "done"
       : job.phase === "pass" && g.ids.includes(job.passIndex) ? "active" : g.ids.some((k) => info[k]) ? "active" : "";
     const states = groups.map(stateOf);
@@ -428,6 +429,63 @@
     return true;
   }
 
+  // ---- Conversations ----
+  // Outlook's search list shows each message on its own, without a conversation id we can read, so a
+  // thread is found by its subject without reply/forward prefixes. Short one-word subjects
+  // ("Question", "Meeting") are too common to mean "same conversation" and are left alone.
+  const REPLY_PREFIX = /^\s*(?:(?:re|r|tr|fw|fwd|ref|aw|wg|sv|vs|antw|rv|rif|réf)\s*(?:\[\d+\])?\s*:|\[(?:ext|extern|external|externe)\]|\((?:ext|externe)\))\s*/i;
+  function threadKey(subject) {
+    let t = String(subject || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim(), prev;
+    do { prev = t; t = t.replace(REPLY_PREFIX, ""); } while (t !== prev);
+    t = t.replace(/\s+/g, " ").trim();
+    return t.length >= 12 && /\s/.test(t) ? t : "";
+  }
+  // Subject for A-Z: without reply/forward prefixes and leading [list] tags ("[scilus/scilpy] Fix x" sorts under F).
+  function subjectSortKey(subject) {
+    let t = String(subject || "").trim(), prev;
+    do { prev = t; t = t.replace(REPLY_PREFIX, "").replace(/^\s*\[[^\]]{1,40}\]\s*/, ""); } while (t !== prev);
+    return t || String(subject || "");
+  }
+  let threadView = { lead: new Map(), childOf: new Map() };
+  const openThreads = new Set();
+  function foldThreads(list) {
+    const lead = new Map(), childOf = new Map();
+    const mates = new Map();
+    list.forEach((r) => { const k = threadKey(r.subject); if (k) { if (!mates.has(k)) mates.set(k, []); mates.get(k).push(r); } });
+    const out = [];
+    list.forEach((r) => {
+      const k = threadKey(r.subject), m = k && mates.get(k);
+      if (!m || m.length < 2) { out.push(r); return; }
+      if (m[0] !== r) return; // placed under the thread's first email
+      lead.set(r.key, { k, n: m.length - 1, open: openThreads.has(k) });
+      out.push(r);
+      if (openThreads.has(k)) m.slice(1).forEach((c) => { childOf.set(c.key, r); out.push(c); });
+    });
+    threadView = { lead, childOf };
+    return out;
+  }
+  function threadButton(r) {
+    const t = threadView.lead.get(r.key);
+    if (!t) return null;
+    const b = el("button", {
+      type: "button", class: "thread-btn" + (t.open ? " open" : ""), "aria-expanded": String(t.open),
+      title: t.open ? "Hide the other emails of this conversation" : "Show the other emails of this conversation",
+      text: (t.open ? "\u2212" : "+") + t.n + " in thread", "data-thread": t.k
+    });
+    const toggle = (e) => {
+      e.stopPropagation(); e.preventDefault();
+      if (openThreads.has(t.k)) openThreads.delete(t.k); else openThreads.add(t.k);
+      renderTable();
+      // The list was redrawn: keep the keyboard on this conversation's button.
+      const again = Array.from(document.querySelectorAll(".thread-btn")).find((x) => x.dataset.thread === t.k && x.offsetParent);
+      if (again) again.focus();
+    };
+    b.addEventListener("click", toggle);
+    b.addEventListener("dblclick", (e) => e.stopPropagation());
+    b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") toggle(e); });
+    return b;
+  }
+
   let lastRenderedList = [];
   function renderTable() {
     pending = 0;
@@ -501,7 +559,8 @@
     if ($("hideGrey").checked) list = list.filter((r) => !r.grey);
     const k = sort.key, d = sort.dir;
     list.sort((a, b) => {
-      if (k === "score") return d * ((a.sortScore != null ? a.sortScore : a.score) - (b.sortScore != null ? b.sortScore : b.score)) || a.index - b.index;
+      // Equal displayed scores: newest first (then Outlook's own order).
+      if (k === "score") return d * (Math.round(Number(a.score) || 0) - Math.round(Number(b.score) || 0)) || (b.ts || 0) - (a.ts || 0) || a.index - b.index;
       if (k === "date") {
         // Real dates when known; otherwise Outlook's own order (newest first).
         if (a.ts && b.ts && a.ts !== b.ts) return d * (a.ts - b.ts);
@@ -509,8 +568,13 @@
       }
       if (k === "pass") return d * ((a.pass || 0) - (b.pass || 0)) || b.score - a.score;
       if (k === "occ") return d * ((a.occ || 0) - (b.occ || 0)) || b.score - a.score;
+      if (k === "subject") return d * subjectSortKey(a.subject).localeCompare(subjectSortKey(b.subject), undefined, { sensitivity: "base" }) || a.index - b.index;
       return d * String(a[k] || "").localeCompare(String(b[k] || ""), undefined, { sensitivity: "base" });
     });
+    // One conversation, one row: the first of the thread in the current order, with "+N in thread"
+    // to show the others under it. Counts below still include the folded emails (they are shown).
+    const listAll = list;
+    list = foldThreads(list);
     lastRenderedList = list.slice();
     if (peekOpen) {
       if (!list.length) selectedKey = null;
@@ -525,7 +589,8 @@
     // Sorted by best match: a divider marks where the weaker matches start.
     const WEAK = 25; // red scores
     const byScore = k === "score" && d < 0;
-    const firstWeak = byScore ? list.findIndex((r) => (Number(r.score) || 0) < WEAK) : -1;
+    // An expanded thread stays together: its emails take their lead's place (and score).
+    const firstWeak = byScore ? list.findIndex((r) => !threadView.childOf.has(r.key) && (Number(r.score) || 0) < WEAK) : -1;
     const weakN = firstWeak > 0 ? list.length - firstWeak : 0;
     const frag = document.createDocumentFragment();
     const when = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
@@ -536,7 +601,8 @@
           el("td", { colspan: "7", text: "Weaker matches (" + weakN + "): few or none of your words show" })
         ]));
       }
-      const cls = [r.unread ? "unread" : "", fresh.has(r.key) ? "fresh" : "", r.grey ? "grey" : "", r.gone ? "gone" : "", weak ? "weak" : ""].filter(Boolean).join(" ");
+      const cls = [r.unread ? "unread" : "", fresh.has(r.key) ? "fresh" : "", r.grey ? "grey" : "", r.gone ? "gone" : "", weak ? "weak" : "",
+        threadView.childOf.has(r.key) ? "thread-child" : ""].filter(Boolean).join(" ");
       const p = (job.passes || [])[r.pass] || {};
       const scoreNum = Math.max(0, Math.min(100, Number(r.score) || 0));
       const occNum = Math.max(0, Number(r.occ) || 0);
@@ -565,6 +631,7 @@
       const subjSpan = el("span", { class: "subj" }, [
         r.isNew ? el("span", { class: "badge new", title: "Not in this search\u2019s results on " + when(r.newSince), text: "New" }) : null,
         el("span", { class: "subjtext" }, [DeepScore.highlightNodes(r.subject || "(no subject)", ai)]),
+        threadButton(r),
         r.attachment ? ic("attach", { role: "img", "aria-label": "Has attachment" }) : null,
         r.flagged ? ic("flag", { class: "ic flag", role: "img", "aria-label": "Flagged" }) : null
       ]);
@@ -624,12 +691,11 @@
     $("empty").hidden = list.length > 0;
     // A search made only of filters (no words) should not tell people to remove words.
     const filterOnly = job.raw && String(job.raw).trim().split(/\s+/).every((t) => /^[-+]?\w+:/.test(t));
-    $("empty").textContent = filterOnly ? "No emails match these filters." : "No emails match. Try fewer must-have words, or check the From and date filters.";
     const secs = job.finished && job.started ? ((job.finished - job.started) / 1000).toFixed(1) : null;
     const hiddenLocal = scored.length - keptLocal.length;
     const hiddenExcluded = keptLocal.length - keptNot.length;
     const hiddenFolder = keptNot.length - kept.length;
-    const shownN = list.filter((r) => !r.gone).length, allN = scored.filter((r) => !r.gone).length;
+    const shownN = listAll.filter((r) => !r.gone).length, allN = scored.filter((r) => !r.gone).length;
     // "3 of 51 shown", with what hides the rest behind a toggle.
     const hidList = [];
     const add = (n, t) => { if (n > 0) hidList.push(el("li", { text: n + " " + t })); };
@@ -637,12 +703,28 @@
     add(hiddenExcluded, "containing excluded \u201c" + (info.nots || []).map((n) => n.text).join("\u201d, \u201c") + "\u201d");
     add(hiddenFolder, "outside the chosen folders");
     add(textHidden, "not matching the filter box");
-    add(flagHidden, "hidden by Only show");
+    add(flagHidden, "hidden by " + (userFlags.map((k) => FLAG_LABEL[k]).join(" + ") || "Only show"));
     add(unseenHidden, "with none of your words visible (most likely Outlook matching loosely)");
     add(attachHidden, "with the words only in attachments");
     add(mismatch.length && !showMismatch ? mismatch.length : 0, "plain-word emails not matching your filters");
     add($("hideGrey").checked ? greyCount : 0, "greyed (their only words are switched off)");
     const hiddenN = allN - shownN;
+    // Nothing shown although emails were found: say what hides them (not "try fewer words"), with
+    // one click to show them when it is a filter on this page.
+    if (!list.length && allN > 0 && hidList.length) {
+      const yours = flagHidden + attachHidden + textHidden + hiddenFolder + ($("hideGrey").checked ? greyCount : 0) +
+        (mismatch.length && !showMismatch ? mismatch.length : 0);
+      const kids = [allN + (allN === 1 ? " email was" : " emails were") + " found" + (job.status === "running" ? " so far" : "") +
+        ", but " + (allN === 1 ? "it is" : "all are") + " hidden: " + hidList.map((li) => li.textContent).join("; ") + ". "];
+      if (yours > 0) {
+        const show = el("button", { type: "button", class: "linkbtn", id: "showHidden", text: "Show them" });
+        show.addEventListener("click", showAllHidden);
+        kids.push(show);
+      }
+      $("empty").replaceChildren(...kids);
+    } else {
+      $("empty").textContent = filterOnly ? "No emails match these filters." : "No emails match. Try fewer must-have words, or check the From and date filters.";
+    }
     const summaryNodes = hiddenN > 0
       ? [el("b", { text: String(shownN) }), document.createTextNode(" of " + allN + " shown" + (job.status === "running" ? " so far" : ""))]
       : [document.createTextNode(allN + " email" + (allN === 1 ? "" : "s") + (job.status === "running" ? " so far" : ""))];
@@ -710,6 +792,7 @@
         r.grey ? "grey" : "",
         r.gone ? "gone" : "",
         scoreNum < 25 ? "weak" : "",
+        threadView.childOf.has(r.key) ? "thread-child" : "",
         peekOpen && selectedKey === r.key ? "sel" : ""
       ].filter(Boolean).join(" ");
 
@@ -761,7 +844,8 @@
           ]),
           el("div", { class: "gn-subj" }, [
             r.isNew ? el("span", { class: "badge new", title: "Not in this search\u2019s results on " + when(r.newSince), text: "New" }) : null,
-            el("span", { class: "subjtext" }, [DeepScore.highlightNodes(r.subject || "(no subject)", ai)])
+            el("span", { class: "subjtext" }, [DeepScore.highlightNodes(r.subject || "(no subject)", ai)]),
+            threadButton(r)
           ]),
           el("div", { class: "gn-prev" }, [DeepScore.highlightNodes(r.preview || (r.subject ? "" : r.text), ai)])
         ]),
@@ -784,13 +868,14 @@
     }
 
     const groups = new Map();
-    list.forEach((r) => {
+    list.forEach((row) => {
+      const r = threadView.childOf.get(row.key) || row; // a thread stays together, in its first email's group
       let key;
       if (groupBy === "band") key = bandName(Math.max(0, Math.min(100, Number(r.score) || 0)));
       else if (groupBy === "year") key = r.ts ? String(new Date(r.ts).getFullYear()) : "Unknown date";
       else key = r.folder || "Other";
       if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(r);
+      groups.get(key).push(row);
     });
 
     let entries = Array.from(groups.entries());
@@ -886,6 +971,18 @@
     );
   }
 
+  // Undo every filter of this page that can hide emails (the search itself is unchanged).
+  function showAllHidden() {
+    FLAG_KEYS.forEach((k) => { $("flag_" + k).checked = false; });
+    $("includeAttach").checked = true;
+    $("filter").value = "";
+    $("folderFilter").value = "all";
+    $("hideGrey").checked = false;
+    $("showMismatch").checked = true;
+    if (off.size) { off.clear(); rescoreAll(); renderTermChips(); }
+    renderTable();
+  }
+  const FLAG_LABEL = { attachment: "Has attachment", unread: "Unread", flagged: "Flagged", important: "Important" };
   function renderActiveFiltersBar() {
     const bar = $("activeFiltersBar");
     if (!bar) return;
@@ -908,6 +1005,10 @@
       addChip("Folder: " + fText, () => { $("folderFilter").value = "all"; renderTable(); });
     }
     if ($("hideGrey").checked) addChip("Hide greyed", () => { $("hideGrey").checked = false; renderTable(); });
+    // Unticked "Include … found in attachments" hides emails too: show it like the other filters.
+    if (!$("attachOnlyWrap").hidden && !$("includeAttach").checked) {
+      addChip("Attachment-only matches hidden", () => { $("includeAttach").checked = true; renderTable(); });
+    }
     off.forEach((norm) => {
       const t = info && info.terms.find((x) => x.norm === norm);
       addChip("Excluded term: " + (t ? t.text : norm), () => {
@@ -923,6 +1024,7 @@
         FLAG_KEYS.forEach((k) => { $("flag_" + k).checked = false; });
         $("folderFilter").value = "all";
         $("hideGrey").checked = false;
+        if (!$("attachOnlyWrap").hidden) $("includeAttach").checked = true;
         if (off.size) { off.clear(); rescoreAll(); renderTermChips(); }
         renderTable();
       });
@@ -944,7 +1046,7 @@
       searches + (searches === 1 ? " search" : " searches") + " covering " +
       covered + (covered === 1 ? " email" : " emails") + " (" + cached + " were cached) in " + secs + " seconds";
   }
-  const PASS_SHORT = { quoted: "Exact (quoted)", exact: "Exact", unquoted: "Exact (unquoted)", forms: "Word forms", typos: "Typo", any: "Any word", slice: "Split by date" };
+  const PASS_SHORT = { quoted: "Exact", exact: "As typed", unquoted: "Exact", forms: "Word forms", typos: "Typo", any: "Any word", slice: "Split by date" };
   function passLabel(p, r) {
     if (p.id === "typos" && r && Array.isArray(r.hits)) {
       const typoHit = r.hits.find((h) => (h.kind === "fuzzy" || h.kind === "fix") && h.matched);
@@ -1146,7 +1248,7 @@
       ]);
     }
     if (job.status === "done" && job.stoppedByUser) {
-      const ran = Object.keys(job.passInfo || {}).length, all = (job.passes || []).length;
+      const ran = stepsRun(), all = stepCount();
       pushMsg("warning", [
         "You stopped the search" + (all ? " after step " + Math.max(1, ran) + " of " + all : "") + ", so some matches may be missing. ",
         el("button", { type: "button", class: "linkbtn", id: "refreshMsg", text: "Finish the search" })
@@ -1181,7 +1283,8 @@
         });
         kids.push(".");
       }
-      pushMsg("history", kids);
+      // Missing results must never be folded away behind "1 more note".
+      pushMsg(job.truncated ? "warning" : "history", kids);
     }
     const order = msgs.map((_, i) => i).sort((a, b) => (msgs[a].kind === "warn" ? 0 : 1) - (msgs[b].kind === "warn" ? 0 : 1) || a - b);
     const keep = Math.max(1, order.filter((i) => msgs[i].kind === "warn").length);
@@ -1218,6 +1321,16 @@
     const fo = $("focusOutlookMsg");
     if (fo) fo.addEventListener("click", () => chrome.runtime.sendMessage({ type: "focusOutlook", jobId }));
   }
+  // Steps (as listed) that have started reporting, and how many steps there are.
+  function stepsRun() {
+    const passes = job.passes || [], info = job.passInfo || {};
+    const order = Array.isArray(job.order) && job.order.length === passes.length ? job.order : passes.map((_, i) => i);
+    return stepGroups(passes, order).filter((g) => g.ids.some((k) => info[k])).length;
+  }
+  function stepCount() {
+    const passes = job.passes || [];
+    return stepGroups(passes, passes.map((_, i) => i)).length;
+  }
   function finishDock() {
     toDock("expand"); // results are in: make sure a collapsed dock opens again
     renderSteps();
@@ -1229,9 +1342,9 @@
       (job.stoppedByUser ? "Stopped early from the Outlook tab. " : "") +
       "Score = how well each search word matches (exact beats other forms, typos and part-of-word), where it appears (subject, then sender, then preview), and how often. Words you can see count fully; a word that doesn't show (marked with ?) may be in the rest of the email and counts for little. Previews are the short excerpt (about 200 characters) that Outlook shows in its own list, not the full email: open the email to read the rest.";
     $("dockTip").textContent = "";
-    const ran = Object.keys(job.passInfo || {}).length;
+    const ran = stepsRun();
     $("dockSub").textContent = job.stoppedByUser
-      ? "Stopped after step " + Math.max(1, ran || (job.passStep || 0) + 1) + " of " + (job.passCount || (job.passes || []).length || 1) + " \u00b7 " + scored.length + " emails. Refresh to finish the search."
+      ? "Stopped after step " + Math.max(1, ran || (job.passStep || 0) + 1) + " of " + (stepCount() || job.passCount || 1) + " \u00b7 " + scored.length + " emails. Refresh to finish the search."
       : "Search complete \u00b7 " + scored.length + " emails";
     $("dock").classList.add("finished");
     $("dockFill").style.width = "100%";
@@ -1249,11 +1362,14 @@
   const SHOW_AFTER_MS = 5000;
   let showTimer = null;
   let lastLogged = "";
+  let paintedSent = false;
   function onJob(j) {
     if (!j) return;
     const sig = [j.status, j.phase, j.passIndex, j.progress, j.count].join("|");
     if (DBG && sig !== lastLogged) { lastLogged = sig; rlog("onJob", { status: j.status, phase: j.phase, pass: j.passIndex, progress: j.progress, count: j.count, cancelled: j.cancelled }); }
     job = j;
+    // The dock shows a placeholder until the page has drawn something (not a blank frame).
+    if (!paintedSent) { paintedSent = true; requestAnimationFrame(() => requestAnimationFrame(() => toDock("painted"))); }
     syncOpenable();
     if (!info) {
       info = DeepScore.extractTerms(job.raw, settings, job.suggestions);

@@ -17,7 +17,7 @@
     targets: { outlook: true, m365: false, sharepoint: false },
     resultsLayout: "cards",   // "cards" (Outlook-native grouped cards) | "table" (compact table)
     groupBy: "band",          // "band" | "year" | "folder" | "none"
-    maxResults: 150,
+    maxResults: 300,
     historyYears: 3,          // "Split by date": how far back to go
     sliceBy: "year",          // "Split by date": one search per year | quarter | month
     cache: true,              // remember searches (hashes on disk, text in memory only)
@@ -265,7 +265,10 @@
     if (dictIndex !== null) return dictIndex;
     const D = root.DeepDict || (typeof require !== "undefined" ? (() => { try { return require("./dict.js"); } catch (e) { return null; } })() : null);
     if (!D) return (dictIndex = false);
-    const known = new Set(), byFirst = new Map();
+    const known = new Set(), byFirst = new Map(), common = new Set();
+    // Everyday English and French words (not the long tail in "extra"), accents removed.
+    D.en.forEach((w) => common.add(deaccent(w)));
+    D.fr.forEach((w) => common.add(deaccent(w)));
     const addList = (list, base) => list.forEach((w, i) => {
       if (known.has(w)) return;
       known.add(w);
@@ -274,13 +277,54 @@
       byFirst.get(f).push({ w, plain: deaccent(w), rank: base + i });
     });
     addList(D.en, 0); addList(D.fr, 0); addList(D.extra, 10000);
-    return (dictIndex = { known, byFirst });
+    return (dictIndex = { known, byFirst, common });
+  }
+  // An everyday word as written (no plural or root guessing). Without the dictionary: false.
+  function isCommonWord(w) {
+    const d = loadDict();
+    return !!(d && w && d.common.has(deaccent(String(w).toLowerCase())));
+  }
+  // Two different everyday words ("simon" / "sinon", "contract" / "contact") are not typos of each
+  // other, even one letter apart. Accents alone never make a different word (resume / résumé).
+  function differentWords(a, b) {
+    const pa = deaccent(String(a).toLowerCase()), pb = deaccent(String(b).toLowerCase());
+    return pa !== pb && isCommonWord(pa) && isCommonWord(pb);
   }
   function isKnownWord(w) {
     const d = loadDict();
     if (!d) return true;
     const lw = w.toLowerCase();
     return d.known.has(lw) || wordForms(lw).some((f) => d.known.has(f)) || (stem(lw) && d.known.has(stem(lw)));
+  }
+  // Whether a collected row shows any searched word (or a variant) in its sender, subject or preview,
+  // or has an attachment where the word may be. Rows that don't are Outlook matching loosely: the
+  // results page hides them, so they must not use up the "Collect up to" limit. `kqls`: the queries
+  // of every pass. A search with no words at all (only filters) counts every row.
+  function makeVisibilityTest(kqls) {
+    // Fields whose words can show in Outlook's list row (sender, subject, preview). Recipients don't.
+    const TEXT_FIELDS = /^(from|participants|subject|body|attachment|attachmentnames)$/i;
+    const exact = new Set(), prefixes = new Set();
+    (kqls || []).forEach((kql) => {
+      const txt = String(kql || "")
+        .replace(/\bNOT\s+(\([^()]*\)|[A-Za-z]+(?::|>=|<=|<>|>|<|=)("[^"]*"|[^\s()]+)|"[^"]*"|[^\s()]+)/g, " ") // excluded words
+        .replace(/([A-Za-z]+)(?::|>=|<=|<>|>|<|=)("([^"]*)"|[^\s()]+)/g, (m, f, v, q) => (TEXT_FIELDS.test(f) ? " " + (q != null ? q : v) + " " : " "))
+        .replace(/\b(AND|OR|NOT|NEAR)\b/g, " ");
+      txt.split(/[^\p{L}\p{N}*]+/u).forEach((t) => {
+        const n = deaccent(t.toLowerCase());
+        if (n.endsWith("*")) { const pre = n.replace(/\*+$/, ""); if (pre.length >= 3) prefixes.add(pre); }
+        else if (n.length >= 2 && !n.includes("*")) exact.add(n);
+      });
+    });
+    if (!exact.size && !prefixes.size) return () => true;
+    const starts = [...prefixes, ...[...exact].filter((e) => e.length >= 3)];
+    return (row) => {
+      if (!row || row.attachment) return true;
+      return String([row.from, row.subject, row.preview].join(" ")).toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => {
+        if (!w) return false;
+        const n = deaccent(w);
+        return exact.has(n) || starts.some((p) => n.startsWith(p));
+      });
+    };
   }
   // Letters mixed with digits (learn2trakc, budgte2024): fix each misspelled word part and keep the
   // digits, so "learn2trakc" -> "learn2track". Returns [] when nothing needs fixing.
@@ -471,7 +515,9 @@
     if (st) all.push(st + "*");
     synonyms.forEach((x) => all.push(...(s.wordForms && !/\s/.test(x) ? wordForms(x) : [x]).map(quote)));
     const fixes = s.typosOn ? suggest(w, 3).filter((f) => lev(deaccent(f), deaccent(w), 1) <= 1) : [];
-    const typos = s.typosOn ? Array.from(new Set([...fixes, ...typoVariants(w, Math.max(0, s.typos - fixes.length))])) : [];
+    // A slip that spells another everyday word (simon -> sinon) finds that word's emails, not typos.
+    const slips = s.typosOn ? typoVariants(w, Math.max(0, s.typos - fixes.length) + 6).filter((v) => !differentWords(v, w)).slice(0, Math.max(0, s.typos - fixes.length)) : [];
+    const typos = s.typosOn ? Array.from(new Set([...fixes, ...slips])) : [];
     all.push(...typos);
     return { all, forms: forms.filter((f) => f !== w), stem: st, syn: synonyms, typos };
   }
@@ -695,6 +741,54 @@
     return out;
   }
 
+  // Quotes around single words removed ("bradipho" -> bradipho): Outlook then also matches compounds
+  // and prefixes, so the result is the same query or a looser one, never a stricter one.
+  // Not under NOT (unquoted, an exclusion widens: NOT bradipho also drops "bradiphos"), and not a
+  // KQL keyword ("NOT" unquoted is an operator).
+  function stripWordQuotes(kql) {
+    const s = String(kql || "");
+    // Which parentheses belong to a NOT ( ... ) group.
+    const negated = [], stack = [];
+    for (let i = 0, inQ = false; i < s.length; i++) {
+      const c = s[i];
+      if (c === '"') inQ = !inQ;
+      else if (!inQ && c === "(") stack.push(/\bNOT\s*$/.test(s.slice(0, i)) || stack.some(Boolean));
+      else if (!inQ && c === ")") stack.pop();
+      negated[i] = stack.some(Boolean);
+    }
+    return s.replace(/(^|[\s(:])"([^\s":()]+)"(?=$|[\s)])/g, (m, pre, w, at) => {
+      const q = at + pre.length;
+      if (/^(AND|OR|NOT|NEAR|ONEAR|TO)$/i.test(w) || negated[q] || /\bNOT\s*$/.test(s.slice(0, q))) return m;
+      return pre + w;
+    });
+  }
+  // "a AND NOT b AND NOT (c OR d)" -> "a". Only top-level "AND NOT" parts (how exclusions are built).
+  function dropExclusions(kql) {
+    let s = String(kql || ""), prev;
+    const part = '(?:\\([^()]*(?:\\([^()]*\\)[^()]*)*\\)|"[^"]*"|[A-Za-z]+(?::|>=|<=|>|<|=)(?:"[^"]*"|[^\\s()]+)|[^\\s()]+)';
+    do {
+      prev = s;
+      s = s.replace(new RegExp("\\s+AND\\s+NOT\\s+" + part, "g"), "").replace(new RegExp("^NOT\\s+" + part + "\\s+AND\\s+"), "");
+    } while (s !== prev);
+    return /\bNOT\b/.test(s.replace(/"[^"]*"/g, "")) ? "" : s.trim();
+  }
+  // Repeat search, one question for every step: "any new mail since last time?" Each step's query
+  // is contained in the loosest one with its word quotes removed, so if that finds nothing new, no
+  // step can. Used only with a margin (the user's rule): every step was searched step by step less
+  // than an hour ago, in this browser session. Returns { kql, since } or null.
+  //   passes: [{ id, kql, since }], lastStepped: per pass, when it was last searched step by step.
+  function quickCheckFor(passes, lastStepped, sessionStart, now) {
+    const HOUR = 36e5;
+    if (!passes || passes.length < 2 || passes.some((p) => p.id === "slice" || !(p.since > 0))) return null;
+    const ok = passes.every((_, i) => { const t = lastStepped[i]; return t && t >= sessionStart && now - t < HOUR; });
+    if (!ok) return null;
+    // Looser steps exclude more (NOT (word OR words OR word*)), so the question leaves exclusions
+    // out: it may then find emails the steps would drop, and the steps simply run as usual.
+    const kql = dropExclusions(stripWordQuotes(passes[passes.length - 1].kql));
+    if (!kql) return null;
+    return { kql, since: Math.min(...passes.map((p) => p.since)) };
+  }
+
   // opts.history: years of older mail to search period by period (settings.sliceBy), to get past
   // Outlook's limit of about 1,000 results per search.
   function buildPasses(raw, settings, opts) {
@@ -708,8 +802,8 @@
       s.relax = false;
     }
     const steps = [
-      { id: "quoted", label: "Exact words (quoted)", o: { quoteWords: true, wordForms: false, stemming: false, includeSynonyms: false } },
-      { id: "exact", label: "Exact words", o: { wordForms: false, stemming: false, includeSynonyms: false } },
+      { id: "quoted", label: "Exact words", o: { quoteWords: true, wordForms: false, stemming: false, includeSynonyms: false } },
+      { id: "exact", label: "Your words as typed", o: { wordForms: false, stemming: false, includeSynonyms: false } },
       { id: "forms", label: "Word forms, roots and synonyms", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming }, when: s.wordForms || s.includeSynonyms || s.stemming },
       { id: "typos", label: "Likely typos", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming, typosOn: true }, when: s.typos > 0 },
       { id: "any", label: "Any of your words", o: { wordForms: s.wordForms, includeSynonyms: s.includeSynonyms, stemming: s.stemming, typosOn: s.typos > 0, relaxOn: true }, when: s.relax || /(?:^|\s)\+\S/.test(raw) }
@@ -736,10 +830,21 @@
     // us or typed, e.g. +"bradipho") is searched both ways: quoted first, then unquoted, which also
     // finds Outlook's compound and prefix matches.
     if (passes.length) {
-      const unquoted = passes[0].kql.replace(/(^|[\s(:])"([^\s":()]+)"(?=$|[\s)])/g, "$1$2");
+      // Exclusions as the user typed them (the exact step has them so): -bradipho stays NOT bradipho.
+      const typed = passes.find((p) => p.id === "exact");
+      const unquoted = stripWordQuotes(passes[0].kql).replace(/\bNOT\s+"([^\s":()]+)"/g, (m, w) =>
+        typed && new RegExp("\\bNOT\\s+" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=$|[\\s)])").test(typed.kql) ? "NOT " + w : m);
       if (unquoted !== passes[0].kql && !passes.some((p) => p.kql === unquoted)) {
-        passes.splice(1, 0, { id: "unquoted", label: "Exact words (unquoted)", kql: unquoted });
+        passes.splice(1, 0, { id: "unquoted", label: "Exact words", kql: unquoted });
       }
+    }
+    // A step that is an earlier step with quotes added (github AND "bradipho" after github AND
+    // bradipho) can only return emails that step already returned: skip it. Quoted words are still
+    // scored as exact-only: the scorer reads them from what was typed, not from the step.
+    for (let i = passes.length - 1; i > 0; i--) {
+      const p = passes[i];
+      if (p.id === "any") continue;
+      if (passes.slice(0, i).some((e) => e.kql !== p.kql && stripWordQuotes(p.kql) === e.kql)) passes.splice(i, 1);
     }
     // If Outlook ignores the syntax and finds nothing, retry as plain words.
     // On the quoted pass, quotes alone don't trigger fallback when an exact (unquoted) pass follows.
@@ -1216,7 +1321,7 @@
   }
 
   const api = { cleanRowLines, hasMinChars, outlookCorrection, MIN_CHARS, SLICE_UNITS, DEFAULTS, parse, buildQuery, buildTargets, parseSynonyms, wordForms, stem, explainText,
-    formToQuery, makeMatcher, lev, maxTypos, typoVariants, buildPasses, cleanInput, suggest, isKnownWord,
+    formToQuery, makeMatcher, lev, maxTypos, typoVariants, buildPasses, cleanInput, suggest, isKnownWord, isCommonWord, differentWords, makeVisibilityTest, stripWordQuotes, dropExclusions, quickCheckFor,
     plainQuery, parseOutlookDate, FOLDER_SCOPES, classifyFolder, matchesFolderScope, searchId,
     sanitizeOutlookHost, sanitizeM365Host, sanitizeSharepointHost };
   root.DeepSearch = api;

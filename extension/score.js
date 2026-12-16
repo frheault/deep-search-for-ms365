@@ -84,7 +84,7 @@
     if (w.length > t.length && w.startsWith(t)) return "stem";
     if (term.stem && w.startsWith(term.stem) && w.length >= term.stem.length) return "stem";
     const k = maxTypos(t);
-    if (k && Math.abs(w.length - t.length) <= k && DS.lev(w, t, k) <= k) return "fuzzy";
+    if (k && Math.abs(w.length - t.length) <= k && DS.lev(w, t, k) <= k && !(DS.differentWords && DS.differentWords(w, t))) return "fuzzy";
     // Inside a longer word or number: 4521 in 45210, w65 in abcw65xyz.
     if (t.length >= 3 && w.length > t.length && w.includes(t)) return "part";
     return null;

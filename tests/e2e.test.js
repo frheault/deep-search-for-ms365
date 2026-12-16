@@ -170,12 +170,34 @@ async function test(name, fn) {
     assert.ok(!/new|no longer/.test(r.summary), r.summary);
   });
   await r.rp.close();
+  // The first run stopped a step early (it only repeated earlier emails), so the second ran it to
+  // the end; from now on every step is covered and one "anything new?" check answers them all.
+  r = await run("budget review");
+  await test("a repeat within the hour asks once: nothing new, no step-by-step search", async () => {
+    const steps = await r.rp.textContent("#steps");
+    assert.ok(/nothing new since your last search/.test(steps), steps);
+    assert.strictEqual(n(r.summary), baseline, r.summary);
+  });
+  await test("Outlook is left showing the remembered emails, not an empty date-limited search", async () => {
+    let q = "";
+    for (let t = 0; t < 40 && !q.includes("budget"); t++) { await new Promise((res) => setTimeout(res, 250)); q = await ol.$eval("#topSearchInput", (e) => e.value); }
+    for (let t = 0; t < 40 && /received>=/.test(q); t++) { await new Promise((res) => setTimeout(res, 250)); q = await ol.$eval("#topSearchInput", (e) => e.value); }
+    assert.ok(/budget/.test(q) && !/received>=/.test(q), q);
+    let rows = 0;
+    for (let t = 0; t < 40 && !rows; t++) { await new Promise((res) => setTimeout(res, 250)); rows = await ol.$$eval("#lb [data-convid]", (e) => e.length); }
+    assert.ok(rows > 0, "Outlook's list is empty");
+  });
+  await r.rp.close();
   await ol.evaluate(() => window.addMail("Budget review: new arrival"));
   r = await run("budget review");
   await test("a new email is marked New", async () => {
     const news = await r.rp.$$eval("tr:has(.badge.new) .subj", (e) => e.map((x) => x.textContent));
     assert.strictEqual(news.length, 1, JSON.stringify(news));
     assert.ok(/new arrival/.test(news[0]));
+  });
+  await test("new mail found by the quick check runs the steps as usual", async () => {
+    const steps = await r.rp.textContent("#steps");
+    assert.ok(!/nothing new since your last search/.test(steps), steps);
   });
   await r.rp.close();
   await sw.evaluate(async () => { const all = await chrome.storage.session.get(null); await chrome.storage.session.remove(Object.keys(all).filter((k) => k.startsWith("r:"))); });
@@ -188,7 +210,9 @@ async function test(name, fn) {
   // The debug logger (present when testing the unpacked source folder, absent from release builds) keeps its own log of search text on purpose, so it is left out of this scan.
   const disk = await sw.evaluate(async () => JSON.stringify(Object.assign(await chrome.storage.local.get(null), { "dsdebug:log": undefined })));
   await test("no email or search text on disk", () => {
-    for (const w of ["budget", "review", "Marie", "Finance", "arrival", "\"C1"]) assert.ok(!disk.toLowerCase().includes(w.toLowerCase()), "found " + w);
+    for (const w of ["budget", "review", "Marie", "Finance", "arrival"]) assert.ok(!disk.toLowerCase().includes(w.toLowerCase()), "found " + w);
+    // A raw email ID ("C12"). Not lowercased: stored IDs are 12-character codes that may begin "c1".
+    assert.ok(!/"C\d{1,4}"/.test(disk), "found a raw email ID: " + (disk.match(/"C\d{1,4}"/) || [])[0]);
   });
 
   console.log("results page");
@@ -231,9 +255,10 @@ async function test(name, fn) {
   await r.rp.waitForTimeout(300);
   const diskAfterSave = await sw.evaluate(async () => JSON.stringify(Object.assign(await chrome.storage.local.get(null), { "dsdebug:log": undefined })));
   await test("no plaintext email, history, or saved search text on disk", () => {
-    for (const w of ["budget", "review", "Marie", "Finance", "arrival", "\"C1"]) {
+    for (const w of ["budget", "review", "Marie", "Finance", "arrival"]) {
       assert.ok(!diskAfterSave.toLowerCase().includes(w.toLowerCase()), "found " + w);
     }
+    assert.ok(!/"C\d{1,4}"/.test(diskAfterSave), "found a raw email ID: " + (diskAfterSave.match(/"C\d{1,4}"/) || [])[0]);
   });
   const ol2 = await ctx.newPage(); await ol2.goto("https://outlook.office.com/mail/shared.finance@acme.com/inbox");
   const pop = await ctx.newPage(); watch(pop, "popup"); await pop.setViewportSize({ width: 440, height: 700 });

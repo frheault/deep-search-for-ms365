@@ -105,11 +105,11 @@ async function patchJob(id, patch) {
       const pd = patch.passDone;
       delete patch.passDone;
       const stats = Object.assign({ searchesRun: 0, emailsScanned: 0, cachedCount: (job.stats && job.stats.cachedCount) || 0 }, job.stats || {});
-      if (!pd.unneeded) stats.searchesRun += pd.queriesRun || 1;
+      if (!pd.unneeded) stats.searchesRun += pd.queriesRun != null ? pd.queriesRun : 1;
       stats.emailsScanned += pd.scanned || (pd.keys ? pd.keys.length : 0);
       patch.stats = stats;
       // What Outlook returned for this pass, shown on the progress list.
-      patch.passInfo = Object.assign({}, job.passInfo || {}, { [pd.i]: { scanned: pd.scanned || (pd.keys ? pd.keys.length : 0), skipped: !!pd.skipped, unneeded: !!pd.unneeded, dupStop: !!pd.dupStop, complete: pd.complete !== false } });
+      patch.passInfo = Object.assign({}, job.passInfo || {}, { [pd.i]: { scanned: pd.scanned || (pd.keys ? pd.keys.length : 0), skipped: !!pd.skipped, unneeded: !!pd.unneeded, dupStop: !!pd.dupStop, quick: !!pd.quick, complete: pd.complete !== false } });
       if (ctx) {
         const keys = pd.keys || [];
         keys.forEach((k) => ctx.seenThisRun.add(k));
@@ -124,7 +124,10 @@ async function patchJob(id, patch) {
         if (!pd.fallback) {
           // A date-limited (incremental) pass only saw recent mail: keep last time's newest date too.
           const newest = pd.earlyStop && prior && prior.n ? Math.max(pd.newest || 0, prior.n) : pd.newest;
-          await self.DSCache.recordPass(ctx.mailbox, job.passes[pd.i], keys, pd.complete, newest, merge)
+          // Answered by the quick check: keep when this step was last searched step by step, so the
+          // one-hour margin counts from that search, not from the quick check.
+          const stepped = pd.quick && prior ? (prior.s || prior.t) : null;
+          await self.DSCache.recordPass(ctx.mailbox, job.passes[pd.i], keys, pd.complete, newest, merge, stepped)
             .catch((e) => console.warn("cache", e));
         }
       }
@@ -375,7 +378,7 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
     stoppedByUser: false, reusedAt: null, order: null, passInfo: {}, passStep: null, attachChecks, attach: null,
     stats: { searchesRun: 0, emailsScanned: 0, cachedCount: 0 },
     // Searching period by period needs room for more results.
-    max: years ? Math.max(600, Number(settings.maxResults) || 150) : Number(settings.maxResults) || 150
+    max: years ? Math.max(600, Number(settings.maxResults) || 300) : Number(settings.maxResults) || 300
   });
   if (!passes.length) {
     await patchJob(id, { status: "error", error: query.local && query.local.length
@@ -425,10 +428,24 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
   return id;
 }
 
+// When this browser session began (session storage is emptied when the browser closes). Set the
+// first time it is asked for, so anything remembered from before then is from an earlier session.
+async function sessionStart() {
+  try {
+    const v = await chrome.storage.session.get("ds:sessionStart");
+    if (v && v["ds:sessionStart"]) return v["ds:sessionStart"];
+    const t = Date.now();
+    await chrome.storage.session.set({ "ds:sessionStart": t });
+    return t;
+  } catch (e) { return Date.now(); }
+}
+
 async function runCollect(id, sourceTabId, settings) {
   const job = await getJob(id);
+  const sessionAt = await sessionStart(); // every search, Refresh included, marks the session as started
   // Remembered results first, so the results page can show them straight away, before Outlook is even ready.
   let passes = job.passes;
+  let probe = null;
   if (settings.cache !== false) {
     try {
       const mailbox = await resolveMailboxForId(sourceTabId, settings);
@@ -452,6 +469,11 @@ async function runCollect(id, sourceTabId, settings) {
         prep.cachedRows = []; prep.relatedRows = []; prep.anyPrior = false; prep.priorAt = null;
         prep.passes.forEach((p) => { p.knownKeys = []; p.canStop = false; p.prevNewest = null; p.prior = null; });
         passes = job.passes.map((p) => Object.assign({}, p, { known: [], canStop: false, prevNewest: null, since: 0 }));
+      }
+      // Repeat search within the margin: one "anything new?" question for every step first.
+      if (!job.force && settings.incremental !== false) {
+        const lastStepped = prep.passes.map((pi) => pi.prior ? (pi.prior.s || pi.prior.t) : 0);
+        probe = self.DeepSearch.quickCheckFor(passes, lastStepped, sessionAt, Date.now());
       }
       await saveCacheCtx(id, ctx);
       const shown = prep.cachedRows.concat(prep.relatedRows.filter((r) => !prep.cachedRows.some((c) => c.hk === r.hk)));
@@ -480,21 +502,17 @@ async function runCollect(id, sourceTabId, settings) {
     return;
   }
   dlog("contentReady", { id, ready });
-  // Run first the passes most likely to find something: those that found emails last time (most
-  // first). Everything else, and the older-mail slices, keeps its strict-to-loose order. Each
-  // email keeps the strictest pass that found it, whatever order they ran in.
+  // Always strict to loose. (Running first the pass that found the most last time put "Any of your
+  // words" first on repeat searches: being the loosest, it always finds the most, and its loose
+  // matches then filled the "Collect up to" limit before the strict passes ran.)
   const order = passes.map((_, i) => i);
-  const prior = (i) => { const p = cacheCtx.get(id) && cacheCtx.get(id).prep.passes[i]; return p && p.prior ? p.prior.k.length : 0; };
-  if (!job.force) {
-    const lead = order.filter((i) => passes[i].id !== "slice" && prior(i) > 0).sort((a, b) => prior(b) - prior(a) || a - b);
-    if (lead.length) order.splice(0, order.length, ...lead, ...order.filter((i) => !lead.includes(i)));
-  }
   dlog("passOrder", { id, order });
   await patchJob(id, { order: order.slice() }); // the results page lists the steps in the order they run
   { const cur = await getJob(id); if (cur && cur.cancelled) { dlog("collect.skippedCancelled", { id }); return; } }
   // The content script reports progress and results with "jobProgress" messages.
   try {
-    await chrome.tabs.sendMessage(tabId, { type: "collect", jobId: id, passes, order, max: job.max, attach: job.attachChecks || [] });
+    dlog("quickCheck", { id, probe: probe ? { kql: probe.kql, since: probe.since } : null });
+    await chrome.tabs.sendMessage(tabId, { type: "collect", jobId: id, passes, order, max: job.max, attach: job.attachChecks || [], probe });
   } catch (e) {
     await patchJob(id, { status: "error", error: "Lost contact with the Outlook tab. Reload Outlook and try again." });
   }
@@ -640,7 +658,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         i: Number.isInteger(d.i) ? d.i : 0,
         keys: Array.isArray(d.keys) ? d.keys.filter((k) => typeof k === "string").slice(0, 2000) : [],
         scanned: Number.isFinite(Number(d.scanned)) ? Math.max(0, Number(d.scanned)) : 0,
-        queriesRun: Number.isFinite(Number(d.queriesRun)) ? Math.max(1, Number(d.queriesRun)) : 1,
+        queriesRun: Number.isFinite(Number(d.queriesRun)) ? Math.max(0, Number(d.queriesRun)) : 1,
         complete: !!d.complete,
         earlyStop: !!d.earlyStop,
         newest: typeof d.newest === "number" && Number.isFinite(d.newest) ? d.newest : null,
@@ -648,7 +666,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         fallback: !!d.fallback,
         skipped: !!d.skipped,
         unneeded: !!d.unneeded,
-        dupStop: !!d.dupStop
+        dupStop: !!d.dupStop,
+        quick: !!d.quick
       };
     }
     if (rawPt.attachDone && typeof rawPt.attachDone === "object" && typeof rawPt.attachDone.term === "string") {

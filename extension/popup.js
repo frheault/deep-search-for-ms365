@@ -91,20 +91,31 @@
     return Math.round(h / 24) + " d ago";
   }
   let cachedHistory = [];
+  // The same words searched again with other filters is one line (the latest run), tagged with
+  // the filters it used, as in the search window on the Outlook page.
+  const sameSearch = (a, b) => a.q === b.q && (a.folder || "all") === (b.folder || "all");
+  const dedupe = (list) => list.filter((e, i, all) => all.findIndex((o) => sameSearch(o, e)) === i);
+  function filterTags(e) {
+    const f = e.form || {};
+    return [["attachments", "attachment"], ["unread", "unread"], ["flagged", "flagged"], ["important", "important"]]
+      .filter(([k]) => f[k]).map(([, t]) => t).concat(f.inAttach === false ? ["not in attachments"] : []);
+  }
   function renderQuickRecent() {
     if (!cachedHistory.length) { $("qRecentWrap").hidden = true; return; }
     const toks = $("q").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const matches = cachedHistory.filter((e) => {
+    const matches = dedupe(cachedHistory.filter((e) => {
       const hay = String(e.q || "").toLowerCase();
       return toks.every((t) => hay.includes(t));
-    }).slice(0, 5);
+    })).slice(0, 5);
+    quickMatches = matches;
     if (!matches.length) { $("qRecentWrap").hidden = true; return; }
     $("qRecentTitle").textContent = toks.length ? "Matching past searches" : "Recent searches";
-    $("qRecentList").replaceChildren(...matches.map((e) => {
+    $("qRecentList").replaceChildren(...matches.map((e, i) => {
       const when = e.lastUsed || e.at;
-      const btn = el("button", { type: "button", class: "q-run", "data-q": e.q, "data-h": e.history ? 1 : 0, "data-f": e.folder || "all" }, [
+      const btn = el("button", { type: "button", class: "q-run", "data-q": e.q, "data-h": e.history ? 1 : 0, "data-f": e.folder || "all", "data-i": i }, [
         DSIcons.el("search"),
         el("span", { class: "q-text", text: e.q }),
+        ...filterTags(e).map((t) => el("span", { class: "q-tag", text: t })),
         when ? el("span", { class: "q-when", text: ago(when) }) : null
       ]);
       return el("li", null, [btn]);
@@ -112,7 +123,7 @@
     $("qRecentWrap").hidden = false;
   }
 
-  let savedEntries = [], recentEntries = [];
+  let savedEntries = [], recentEntries = [], quickMatches = [], pickedForm = null;
   function item(entry, kind, idx) {
     const isSaved = kind === "saved";
     const when = entry.lastUsed || entry.at;
@@ -121,6 +132,7 @@
       DSIcons.el("search"),
       el("span", { class: "q-text", text: entry.q }),
       entry.history ? el("span", { class: "q-tag", text: "by date" }) : null,
+      ...filterTags(entry).map((t) => el("span", { class: "q-tag", text: t })),
       when ? el("span", { class: "q-when", text: ago(when) }) : null
     ]);
     const actBtn = el("button", {
@@ -141,7 +153,7 @@
       $("savedList").replaceChildren(...saved.map((e, i) => item(e, "saved", i)));
       $("savedEmpty").hidden = saved.length > 0;
       const savedSet = new Set(saved.map((e) => e.q));
-      const rec = history.filter((e) => !savedSet.has(e.q));
+      const rec = dedupe(history.filter((e) => !savedSet.has(e.q)));
       recentEntries = rec;
       $("recentList").replaceChildren(...rec.map((e, i) => item(e, "recent", i)));
       $("recentEmpty").hidden = rec.length > 0;
@@ -151,6 +163,9 @@
     const runBtn = e.target.closest(".q-run");
     if (!runBtn) return;
     $("q").value = runBtn.dataset.q;
+    // Its filters (shown as tags) go with it, as long as the text isn't changed.
+    const entry = quickMatches[Number(runBtn.dataset.i)];
+    pickedForm = entry && entry.form ? { q: entry.q, form: entry.form } : null;
     $("qHistory").checked = runBtn.dataset.h === "1";
     $("qFolder").value = runBtn.dataset.f || "all";
     render();
@@ -229,7 +244,8 @@
     e.preventDefault();
     const raw = $("q").value.trim();
     if (!hasMinChars(raw)) { $("qWarn").hidden = false; $("q").focus(); return; }
-    run(raw, { history: $("qHistory").checked, folder: $("qFolder").value || "all" });
+    run(raw, { history: $("qHistory").checked, folder: $("qFolder").value || "all",
+      form: pickedForm && pickedForm.q === raw ? pickedForm.form : null });
   });
   $("opts").addEventListener("click", () => chrome.runtime.openOptionsPage());
 })();

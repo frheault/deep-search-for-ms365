@@ -6,7 +6,7 @@
 - **Inside Outlook**: type in Outlook's search bar and click **Deep search** (`Alt+Shift+D`), or click the dropdown arrow for the Advanced form and Refine tool.
 - **Context menu**: select text on any page, right-click, and choose **Deep search Outlook**.
 
-While a search runs, the Outlook tab is dimmed and displays a status banner with a **Stop** button (or press `Esc`) and a temporary magnifying glass favicon. Both revert automatically when the search finishes. Only one search runs at a time: starting another search, or closing the results panel, cancels the running one (what it had already finished stays remembered).
+While a search runs, the Outlook tab is dimmed and displays a status banner with a **Stop** button (or press `Esc` when no Deep Search window is open) and a temporary magnifying glass favicon. Both revert automatically when the search finishes. Only one search runs at a time: starting another search, or closing the results panel, cancels the running one (what it had already finished stays remembered).
 
 ## Advanced form
 

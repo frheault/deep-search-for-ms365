@@ -551,7 +551,17 @@
       .bar button:focus-visible { outline: 2px solid var(--ds-fg1); outline-offset: -2px; }
       .bar button svg { width: 14px; height: 14px; fill: currentColor; }
       iframe { border: 0; width: 100%; flex: 1; min-height: 0; background: var(--ds-bg1); color-scheme: normal; }
-      .d.min iframe { display: none; }
+      /* Until the results page has drawn itself: a quiet placeholder instead of an empty frame. */
+      .d:not(.painted) iframe { opacity: 0; }
+      .ph { position: absolute; left: 0; right: 0; top: ${DOCK_BAR + 1}px; bottom: 0; display: flex; flex-direction: column;
+        align-items: center; gap: 10px; padding-top: 48px; color: var(--ds-fg2); pointer-events: none; }
+      .d.painted .ph, .d.min .ph { display: none; }
+      .ph i { display: block; height: 10px; border-radius: 5px; background: var(--ds-stroke2); opacity: .6; animation: dsph 1.2s ease-in-out infinite alternate; }
+      .ph .w1 { width: 320px; } .ph .w2 { width: 260px; } .ph .w3 { width: 290px; }
+      @keyframes dsph { to { opacity: .25; } }
+      @media (prefers-reduced-motion: reduce) { .ph i { animation: none; } }
+      /* Collapsed: the page stays laid out at full size, just out of sight, so expanding is instant. */
+      .d.min iframe { position: absolute; left: 0; top: ${DOCK_BAR}px; height: var(--ds-dock-h, 300px); flex: none; visibility: hidden; pointer-events: none; }
       .d.min { height: auto !important; }
       .d.min .bar { border-bottom: 0; }
     `;
@@ -566,14 +576,21 @@
       dom("button", { type: "button", "data-a": "close", title: "Close", "aria-label": "Close" }, [dockSvg("M5.3 4l4.7 4.7L14.7 4 16 5.3 11.3 10l4.7 4.7-1.3 1.3L10 11.3 5.3 16 4 14.7 8.7 10 4 5.3z")])
     ]);
     const frame = dom("iframe", { title: "Deep Search results" });
-    const box = dom("div", { class: "d", role: "region", "aria-label": "Deep Search results" }, [grip, bar, frame]);
+    const ph = dom("div", { class: "ph", "aria-hidden": "true" }, [
+      dom("span", { text: "Loading results\u2026" }),
+      dom("i", { class: "w1" }), dom("i", { class: "w2" }), dom("i", { class: "w3" })
+    ]);
+    const box = dom("div", { class: "d", role: "region", "aria-label": "Deep Search results" }, [grip, bar, ph, frame]);
     sh.append(dom("style", { text: self.DSTheme.css(":host") }), dom("style", { text: dockCss }), box);
     document.documentElement.appendChild(host);
     const disposeTheme = self.DSTheme.apply(host, { system: outlookShade });
     const d = { host, box, frame, jobId: null, height: dockClamp(Math.round(window.innerHeight * 0.5)), min: false, ready: null, disposeTheme };
     box.style.height = d.height + "px";
     try { chrome.storage.local.get("dockHeight", (s) => { if (s && s.dockHeight) { d.height = dockClamp(s.dockHeight); if (!d.min) box.style.height = d.height + "px"; } }); } catch (e) { /* ignore */ }
-    const setMin = (m) => { d.min = m; box.classList.toggle("min", m); if (!m) box.style.height = d.height + "px"; };
+    const setMin = (m) => {
+      if (m) box.style.setProperty("--ds-dock-h", Math.max(0, d.height - DOCK_BAR) + "px");
+      d.min = m; box.classList.toggle("min", m); if (!m) box.style.height = d.height + "px";
+    };
     d.setMin = setMin;
     bar.addEventListener("click", (e) => {
       const a = e.target.closest("button") && e.target.closest("button").dataset.a;
@@ -611,6 +628,10 @@
       const d = dock;
       d.jobId = jobId;
       d.setMin(false);
+      // A new page loads in the frame: placeholder until it has drawn (at most 4 s).
+      d.box.classList.remove("painted");
+      clearTimeout(d.paintTimer);
+      d.paintTimer = setTimeout(() => d.box.classList.add("painted"), 4000);
       let settled = false;
       let timer = null;
       d.ready = (ok) => { if (settled) return; settled = true; clearTimeout(timer); if (!ok) closeDock(); resolve(ok); };
@@ -630,6 +651,7 @@
   window.addEventListener("message", (e) => {
     if (!dock || e.origin !== extOrigin() || e.source !== dock.frame.contentWindow || !e.data || e.data.dsDock !== true) return;
     if (e.data.type === "ready") { if (dock.ready) dock.ready(true); }
+    else if (e.data.type === "painted") { clearTimeout(dock.paintTimer); dock.box.classList.add("painted"); }
     else if (e.data.type === "collapse") dock.setMin(true);
     else if (e.data.type === "expand") dock.setMin(false);
     else if (e.data.type === "close") closeDock(true);
@@ -668,7 +690,12 @@
   let dimOn = true, dimStop = null, dimBeat = 0, dimTimer = null;
   const dimKeys = (e) => {
     if (!e.isTrusted || !document.getElementById(DIM_ID)) return;
-    if (e.key === "Escape") { if (e.type === "keydown" && dimStop) dimStop(); e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (e.key === "Escape") {
+      // Esc closes an open Deep Search window first; only with none open does it stop the search.
+      const panelOpen = panel && !panel.host.hidden;
+      if (e.type === "keydown") { if (panelOpen) closePanel(); else if (dimStop) dimStop(); }
+      e.preventDefault(); e.stopImmediatePropagation(); return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return; // browser and Outlook shortcuts are left alone
     if (e.key.length === 1 || /^(Enter|Backspace|Delete|Tab| )$/.test(e.key)) { e.preventDefault(); e.stopImmediatePropagation(); }
   };
@@ -679,7 +706,7 @@
     const d = document.createElement("div");
     d.id = DIM_ID;
     d.setAttribute("aria-hidden", "true");
-    d.title = "Deep Search is searching this tab. Press Esc or use Stop to cancel.";
+    d.title = "Deep Search is searching this tab. Use Stop (or Esc) to cancel.";
     document.documentElement.appendChild(d);
     ["keydown", "keypress", "keyup"].forEach((t) => window.addEventListener(t, dimKeys, true));
     if (!dimTimer) dimTimer = setInterval(() => { if (Date.now() - dimBeat > 90000) hideDim(); }, 5000);
@@ -687,6 +714,7 @@
   // The search is about to start in this tab: grey the page now, not a second later. The layer lifts by
   // itself after 10 s if no search takes over (the real search then keeps it up).
   function dimSoon() {
+    closePanel(); // a search is starting here: the search window would only sit, stale, over the results
     showDim(null);
     dimBeat = Date.now() - 80000;
   }
@@ -885,8 +913,8 @@
     return ran;
   }
 
-  async function collect(jobId, passes, max, order, attach) {
-    max = max || 150;
+  async function collect(jobId, passes, max, order, attach, probe) {
+    max = max || 300;
     // Test hook (storage.local.timeScale, 0.1..1): shortens the built-in pauses so the test suite runs faster.
     let timeScale = 1;
     try {
@@ -902,6 +930,11 @@
     dlog("collect", { jobId, runId, max, startPath: location.pathname, passes: passes.map((p) => [p.id, p.kql, !!p.canStop, (p.known || []).length]) });
     const cancelled = () => activeRun !== runId;
     const found = new Map();
+    // Only emails that show one of your words count toward the limit (the results page hides the
+    // others); a hard ceiling of twice the limit keeps a very loose search from running for ever.
+    const visible = self.DeepSearch.makeVisibilityTest ? self.DeepSearch.makeVisibilityTest(passes.map((p) => p.kql)) : () => true;
+    let shownN = 0;
+    const full = () => shownN >= max || found.size >= max * 2;
     const fallbacks = [];
     let deferredFallback = null; // run plain-word retry only if ALL structured passes find nothing
     let anyIncremental = false;
@@ -910,6 +943,9 @@
     // Passes may run in a different order from their strictness order: `i` is the pass, `step` how
     // many have run (for the progress bar).
     if (!Array.isArray(order) || order.length !== total) order = passes.map((_, k) => k);
+    // Numbering people see: the unquoted rerun of the exact pass is part of that step, not one more.
+    const shownTotal = passes.filter((p) => p.id !== "unquoted").length || 1;
+    const shownStep = (n) => Math.max(1, order.slice(0, n + 1).filter((k) => passes[k].id !== "unquoted").length);
     let step = 0;
     const pct = (_i, frac) => Math.round(8 + 88 * (step + Math.min(1, frac)) / total);
     const stopSearch = () => {
@@ -930,6 +966,9 @@
     const me = myDisplayName();
     if (me) report(jobId, { me });
     setActiveFavicon(true);
+    // A search is starting (from this page, the toolbar popup or a results page): close the search
+    // window under Outlook's search bar once. Opened again during the search, it stays open.
+    closePanel();
     showBanner("Deep Search is using this tab. Keep it visible. Results will open when done.", stopSearch);
     // Remember if the tab started on a folder (e.g. Inbox) rather than a search results page.
     // Outlook keeps the address at /mail/ while it shows search results, so also trust its search
@@ -958,8 +997,45 @@
     // The pass whose list had the most emails: Outlook is left showing it when the search ends.
     let best = null, lastQuery = "";
 
+    // Repeat search within the margin (searched step by step under an hour ago, this session): ask
+    // once, with the loosest query, whether any mail arrived since. Every step's query is contained
+    // in it, so Outlook's clear "no results" answers all of them. Anything else (even one email, or
+    // an unclear answer) and the steps run as usual.
+    let quickDone = false;
     try {
-    for (let n = 0; n < total && found.size < max && !cancelled(); n++) {
+    if (probe && probe.kql && probe.since > 0 && !cancelled()) {
+      const kql = "(" + probe.kql + ") AND received>=" + ymdLocal(probe.since);
+      showBanner("Deep Search: checking for new mail since your last search. Keep this tab visible.", stopSearch);
+      report(jobId, { phase: "probe", progress: 6 });
+      const before = new Set(findRows().map(rowKey));
+      const t0 = Date.now();
+      dlog("probe.start", { kql, rowsBefore: before.size });
+      if (await runInOutlook(kql)) {
+        const needFreshList = !searchEntered && before.size > 0;
+        const wr = await waitForResults(before, cancelled, null, { requireChange: needFreshList, retrySubmit: () => runInOutlook(kql), onHidden });
+        if (cancelled()) return;
+        // Outlook filters by date, not time, so mail from earlier today comes back again: emails we
+        // already have aren't new. Only a short list (all of it on screen) is judged that way.
+        const keys = findRows().map(rowKey), rows = keys.length;
+        const known = new Set(passes.flatMap((p) => p.known || []));
+        const nothing = noResultsShown() && rows === 0;
+        const allKnown = rows > 0 && rows <= 8 && !wr.unchanged && keys.every((k) => known.has(k));
+        quickDone = !!(wr.ok && !wr.timedOut && (nothing || allKnown));
+        if (wr.ok && (!wr.unchanged || /\/search\b/i.test(location.pathname))) searchEntered = true;
+        dlog("probe.done", { ms: Date.now() - t0, rows, allKnown, noResults: noResultsShown(), timedOut: !!wr.timedOut, nothingNew: quickDone });
+      }
+      if (quickDone) {
+        anyIncremental = true; // no plain-word retry: 0 here means no new mail, not a failed search
+        passes.forEach((p, i) => {
+          const oldest = p.since ? new Date(ymdLocal(p.since) + "T00:00:00").getTime() : null;
+          // One question answered every step: count it once.
+          report(jobId, { passDone: { i, keys: [], scanned: 0, queriesRun: i === 0 ? 1 : 0, complete: true, earlyStop: true, oldest, fallback: false, quick: true } });
+        });
+        lastQuery = kql;
+      }
+    }
+
+    for (let n = 0; n < total && !quickDone && !full() && !cancelled(); n++) {
       const i = order[n];
       step = n;
       if (passes[i].id === "slice" && !mayBeCut) {
@@ -975,8 +1051,8 @@
       await waitWhileHidden(cancelled, onHidden);
       if (cancelled()) return;
       const pass = passes[i];
-      if (!cancelled()) showBanner("Deep Search: step " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch);
-      const meta = { phase: "pass", passIndex: i, passStep: n, passCount: total, passLabel: pass.label, passStart: Date.now() };
+      if (!cancelled()) showBanner("Deep Search: step " + shownStep(n) + " of " + shownTotal + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch);
+      const meta = { phase: "pass", passIndex: i, passStep: shownStep(n) - 1, passCount: shownTotal, passLabel: pass.label, passStart: Date.now() };
       report(jobId, Object.assign({ progress: pct(i, 0), outlookHidden: false }, meta));
       const before = new Set(findRows().map(rowKey));
       const passT0 = Date.now();
@@ -1039,11 +1115,12 @@
         if (!passKeys.has(k)) sinceNew = found.has(k) ? sinceNew + 1 : 0;
         passKeys.add(k);
         if (!tsOf.has(k)) tsOf.set(k, found.has(k) ? found.get(k).ts : extractRow(r).ts);
-        if (found.has(k) || found.size >= max) return;
+        if (found.has(k) || full()) return;
         const row = extractRow(r);
         row.pass = i;
         if (usedFallback) row.fallback = true;
         found.set(k, row);
+        if (visible(row)) shownN++;
         batch.push(row);
       });
       // Same search as before, list read to the end last time, and every email from it still in
@@ -1060,7 +1137,7 @@
       const flush = (frac) => {
         report(jobId, Object.assign({ progress: pct(i, frac), newRows: batch.splice(0) }, meta));
       };
-      const bannerCount = () => { if (!cancelled()) showBanner("Deep Search: step " + (n + 1) + " of " + total + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch); };
+      const bannerCount = () => { if (!cancelled()) showBanner("Deep Search: step " + shownStep(n) + " of " + shownTotal + " (" + pass.label + ") \u00b7 " + found.size + " found. Keep this tab visible.", stopSearch); };
       if (!noResultsShown()) grab();
       flush(0.25);
       bannerCount(); // a short list is never scrolled: show its count now
@@ -1073,7 +1150,7 @@
       if (scroller) {
         let deadline = Date.now() + 60000;
         let idleAtBottom = 0;
-        while (found.size < max && idleAtBottom < 2 && Date.now() < deadline && !cancelled()) {
+        while (!full() && idleAtBottom < 2 && Date.now() < deadline && !cancelled()) {
           if (document.hidden) {
             const h0 = Date.now();
             await waitWhileHidden(cancelled, onHidden);
@@ -1134,7 +1211,7 @@
       });
       // Incremental pass read to the end: everything older is taken from memory, like an early stop,
       // and nothing before the cut-off date may be called "gone".
-      const incremental = !!sinceMs && !usedFallback && complete && found.size < max;
+      const incremental = !!sinceMs && !usedFallback && complete && !full();
       if (incremental) oldest = new Date(ymdLocal(sinceMs) + "T00:00:00").getTime();
       // A pass stopped for repeating known emails was not cut by Outlook's limit.
       if (pass.id !== "slice" && !((complete || dupStop) && !earlyStop && passKeys.size < CAP_NEAR)) mayBeCut = true;
@@ -1142,14 +1219,14 @@
       if (passKeys.size && (!best || passKeys.size > best.n)) best = { q: lastQuery, n: passKeys.size };
       report(jobId, { passDone: {
         i, keys: Array.from(passKeys), scanned: passKeys.size, queriesRun,
-        complete: !usedFallback && complete && found.size < max, earlyStop: earlyStop || incremental, newest, oldest, fallback: usedFallback, dupStop
+        complete: !usedFallback && complete && !full(), earlyStop: earlyStop || incremental, newest, oldest, fallback: usedFallback, dupStop
       } });
     }
     if (cancelled()) return;
     // Deferred plain-word fallback: only run if EVERY structured pass returned 0 emails (and none was incremental with cached mail).
     if (found.size === 0 && !anyIncremental && deferredFallback && !cancelled()) {
       const fb = deferredFallback;
-      const fbMeta = { phase: "pass", passIndex: fb.i, passStep: total - 1, passCount: total, passLabel: "Plain words (retry)", passStart: Date.now() };
+      const fbMeta = { phase: "pass", passIndex: fb.i, passStep: shownTotal - 1, passCount: shownTotal, passLabel: "Plain words (retry)", passStart: Date.now() };
       dlog("pass.fallback", { i: fb.i, plain: fb.plain });
       if (!cancelled()) showBanner("Deep Search: retrying as plain words \u00b7 0 found. Keep this tab visible.", stopSearch);
       await sleep(scaled(400));
@@ -1164,11 +1241,12 @@
           const fbBatch = [];
           const fbGrab = () => findRows().forEach((r) => {
             const k = rowKey(r);
-            if (found.has(k) || found.size >= max) return;
+            if (found.has(k) || full()) return;
             const row = extractRow(r);
             row.pass = fb.i;
             row.fallback = true;
             found.set(k, row);
+            if (visible(row)) shownN++;
             fbBatch.push(row);
           });
           const fbFlush = () => {
@@ -1182,7 +1260,7 @@
           if (scroller) {
             let deadline = Date.now() + 60000;
             let idleAtBottom = 0;
-            while (found.size < max && idleAtBottom < 2 && Date.now() < deadline && !cancelled()) {
+            while (!full() && idleAtBottom < 2 && Date.now() < deadline && !cancelled()) {
               if (document.hidden) {
                 const h0 = Date.now();
                 await waitWhileHidden(cancelled, onHidden);
@@ -1234,9 +1312,16 @@
       return;
     }
     report(jobId, { status: "done", phase: "done", progress: 100, finished: Date.now(),
-      truncated: found.size >= max });
+      truncated: full() });
     // The last pass may have found nothing, leaving Outlook on "We didn't find anything". Show the
     // search with the most emails instead: that is also where opening a result is quickest.
+    // Answered from memory (quick check, or date-limited steps that found nothing new): no step
+    // showed emails, and Outlook is left on an empty "since yesterday" search. Show the step with
+    // the most remembered emails, without the date limit, instead.
+    if (!best && anyIncremental) {
+      const top = passes.reduce((a, p) => ((p.known || []).length > (a ? a.n : 0) ? { q: p.kql, n: p.known.length } : a), null);
+      if (top) best = top;
+    }
     if (best && best.q !== lastQuery && !cancelled()) { // also after the attachment step
       dlog("restoreList", { q: best.q, n: best.n });
       restoring = runInOutlook(best.q).then(() => waitFor(() => findRows().length > 0 || noResultsShown(), 10000)).catch(() => {}).then(() => { restoring = null; });
@@ -1376,7 +1461,7 @@
     }
     if (msg.type === "collect") {
       const passes = msg.passes || [{ id: "all", label: "Search", kql: msg.kql }];
-      collect(msg.jobId, passes, msg.max, msg.order, msg.attach);
+      collect(msg.jobId, passes, msg.max, msg.order, msg.attach, msg.probe && typeof msg.probe === "object" && typeof msg.probe.kql === "string" ? { kql: msg.probe.kql, since: Number(msg.probe.since) || 0 } : null);
       sendResponse({ ok: true });
       return;
     }

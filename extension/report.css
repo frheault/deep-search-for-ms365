@@ -579,3 +579,13 @@ tbody tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--ds-brand); }
 .pk-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .pk-open { width: 100%; justify-content: center; margin-top: auto; }
 .pk-empty { color: var(--ds-fg3); font-size: 12.5px; text-align: center; padding: 24px 8px; }
+
+/* Conversations: "+N in thread" on the first email, the others indented under it when open. */
+.thread-btn { all: unset; display: inline-flex; align-items: center; height: 18px; padding: 0 6px; margin-left: 6px;
+  border-radius: var(--ds-radius); border: 1px solid var(--ds-stroke1); color: var(--ds-fg2); font-size: 11px;
+  font-weight: 400; cursor: pointer; white-space: nowrap; vertical-align: middle; }
+.thread-btn:hover { background: var(--ds-bg-hover); color: var(--ds-fg1); }
+.thread-btn:focus-visible { outline: 2px solid var(--ds-brand-fg); outline-offset: 1px; }
+.thread-btn.open { border-color: var(--ds-brand-stroke); color: var(--ds-brand-fg); }
+tbody tr.thread-child td:nth-child(4) { padding-left: 28px; }
+.gn-card.thread-child { margin-left: 28px; }

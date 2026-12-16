@@ -188,11 +188,12 @@
   }
 
   // ---------- after each pass ----------
-  async function recordPass(mailbox, pass, keys, complete, newest, mergeHks) {
+  // steppedAt: when this pass was last searched in Outlook step by step (null = now).
+  async function recordPass(mailbox, pass, keys, complete, newest, mergeHks, steppedAt) {
     const hks = (await Promise.all(keys.map((k) => h(k)))).concat(mergeHks || []);
     const now = Date.now();
     const ixKey = IX + (await h("pass|" + mailbox + "|" + pass.kql));
-    const put = { [ixKey]: { k: Array.from(new Set(hks)).slice(0, MAX_IDS), n: newest || null, c: !!complete && hks.length <= MAX_IDS, t: now } };
+    const put = { [ixKey]: { k: Array.from(new Set(hks)).slice(0, MAX_IDS), n: newest || null, c: !!complete && hks.length <= MAX_IDS, t: now, s: steppedAt || now } };
     // Every email that matched the whole query matched each of its parts.
     const parts = splitAnd(pass.kql);
     if (parts.length >= 2) {

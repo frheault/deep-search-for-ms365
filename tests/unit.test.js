@@ -491,5 +491,103 @@ test("EN/FR audit regressions: accented synonyms, apostrophe exclusions, French 
   assert.ok(anyPass && anyPass.kql.includes("q3 OR q4"), anyPass && anyPass.kql);
 });
 
+console.log("screencast review fixes");
+test("a typo that spells another everyday word is neither searched nor scored as a typo", () => {
+  const kql = D.buildQuery("simon", { typosOn: true, includeSynonyms: false, stemming: false }).kql;
+  assert.ok(!/\bsinon\b/.test(kql), kql);
+  assert.ok(/\bsimmon\b/.test(kql), kql); // non-word slips are still tried
+  assert.ok(!/\bcontact\b/.test(D.buildQuery("contract", { typosOn: true, includeSynonyms: false, stemming: false }).kql));
+  assert.strictEqual(D.differentWords("Sinon", "simon"), true);
+  assert.strictEqual(D.differentWords("résumé", "resume"), false); // accents only: same word
+  assert.strictEqual(D.differentWords("githib", "github"), false);
+  const info = S.extractTerms('simon etienne +"bundleseg"', {});
+  const typoOnly = S.scoreRow({ from: "St-Onge, Etienne", subject: "BundleSeg; ou Python", preview: "BundleSeg ! Sinon, la semaine prochaine. Etienne" }, info, "any");
+  const real = S.scoreRow({ from: "Simon Allam", subject: "BundleSeg", preview: "codirection avec Etienne" }, info, "any");
+  assert.strictEqual(typoOnly.hits.find((h) => h.term === "simon").kind, null);
+  assert.ok(real.score > typoOnly.score, real.score + " vs " + typoOnly.score);
+  // A misspelled search word still finds the real spelling.
+  assert.strictEqual(S.scoreRow({ from: "Simon Allam", subject: "x", preview: "y" }, S.extractTerms("simmon", {}), "typos").hits[0].kind, "fuzzy");
+});
+test("visibility test: only rows showing a searched word count toward the limit", () => {
+  const vis = D.makeVisibilityTest(['"bundleseg" AND from:laurent AND (github OR githubs OR recobundl*) AND received:"this year"']);
+  assert.strictEqual(vis({ from: "Laurent Petit", subject: "x", preview: "y" }), true);
+  assert.strictEqual(vis({ from: "A", subject: "BundleSeg question", preview: "" }), true);
+  assert.strictEqual(vis({ from: "A", subject: "RecoBundles", preview: "" }), true); // prefix
+  assert.strictEqual(vis({ from: "A", subject: "this year", preview: "received" }), false); // filters are not words
+  assert.strictEqual(vis({ from: "A", subject: "nothing", preview: "here", attachment: true }), true);
+  assert.strictEqual(D.makeVisibilityTest(["hasattachments:yes"])({ from: "A", subject: "b" }), true);
+});
+test("step labels: the unquoted rerun reads as the exact step", () => {
+  const passes = D.buildPasses('github +"bradipho"', {});
+  const byId = Object.fromEntries(passes.map((p) => [p.id, p.label]));
+  assert.strictEqual(byId.quoted, "Exact words");
+  if (byId.unquoted) assert.strictEqual(byId.unquoted, "Exact words");
+  assert.strictEqual(D.buildPasses("+budget report", {}).find((p) => p.id === "exact").label, "Your words as typed");
+  assert.strictEqual(D.DEFAULTS.maxResults, 300);
+});
+
+test("fix A: a step that only adds quotes to an earlier step is skipped", () => {
+  const ids = (q) => D.buildPasses(q, {}).map((p) => p.id).join(",");
+  assert.strictEqual(ids('github +"bradipho" from:laurent'), "quoted,unquoted,forms,typos,any");
+  assert.strictEqual(ids('+"bradipho" +"github" from:laurent'), "quoted,unquoted");
+  assert.strictEqual(ids("+budget report"), "quoted,exact,typos,any".replace("typos", "forms,typos")); // nothing quoted: unchanged
+  assert.ok(D.buildPasses('"annual review" budget', {}).some((p) => p.id === "exact")); // a phrase keeps its step
+});
+test("quoted words keep exact-only weight 2 whichever step found the email", () => {
+  const quoted = S.extractTerms('github +"bradipho" from:laurent', {});
+  const plain = S.extractTerms("github +bradipho from:laurent", {});
+  assert.strictEqual(quoted.terms.find((t) => t.norm === "bradipho").phrase, true);
+  const plural = { from: "Laurent Petit", subject: "BraDiPhos data for freesurfer", preview: "would you mind" };
+  const exact = { from: "Laurent Petit", subject: "[BradiPho] Fixed Web Tool", preview: "see the attached pdf" };
+  assert.strictEqual(S.scoreRow(plural, quoted, "unquoted").hits.find((h) => h.term.includes("bradipho")).kind, null);
+  assert.strictEqual(S.scoreRow(plural, plain, "unquoted").hits.find((h) => h.term.includes("bradipho")).kind, "form");
+  assert.ok(S.scoreRow(exact, quoted, "unquoted").score > S.scoreRow(exact, plain, "unquoted").score);
+  for (const r of [plural, exact]) {
+    // The steps fix A touches all weigh the same (looser steps only lower words that don't show).
+    for (const [a, b] of [["exact", "unquoted"], ["quoted", "unquoted"], ["quoted", "exact"]]) {
+      assert.strictEqual(S.scoreRow(r, quoted, a).score, S.scoreRow(r, quoted, b).score, r.subject + " " + a + "/" + b);
+    }
+  }
+});
+test("fix B: one 'anything new?' check only within an hour, this session", () => {
+  const now = Date.UTC(2026, 11, 16, 3, 15), DAY = 864e5, MIN = 6e4;
+  const passes = [
+    { id: "quoted", kql: '"github" AND "bradipho" AND from:laurent', since: now - DAY },
+    { id: "unquoted", kql: "github AND bradipho AND from:laurent", since: now - DAY },
+    { id: "typos", kql: '(github OR gitub) AND "bradipho" AND from:laurent', since: now - DAY - 5 * MIN }
+  ];
+  const recent = passes.map(() => now - MIN), session = now - 3600 * 1000 * 5;
+  const probe = D.quickCheckFor(passes, recent, session, now);
+  assert.deepStrictEqual(probe, { kql: "(github OR gitub) AND bradipho AND from:laurent", since: now - DAY - 5 * MIN });
+  assert.strictEqual(D.quickCheckFor(passes, passes.map(() => now - 61 * MIN), session, now), null); // over an hour
+  assert.strictEqual(D.quickCheckFor(passes, recent, now - 30 * 1000, now), null); // before this session
+  assert.strictEqual(D.quickCheckFor(passes, [now - MIN, 0, now - MIN], session, now), null); // a step never searched
+  assert.strictEqual(D.quickCheckFor(passes.map((p, i) => Object.assign({}, p, { since: i ? p.since : 0 })), recent, session, now), null); // not incremental
+  assert.strictEqual(D.quickCheckFor(passes.concat([{ id: "slice", kql: "x", since: 0 }]), recent.concat([now]), session, now), null);
+});
+
+test("review: visibility ignores dates, excluded words and recipients", () => {
+  const v = D.makeVisibilityTest(["(budget) AND received>=2026-01-01 AND received<2027-01-01 AND NOT draft AND to:alice"]);
+  assert.strictEqual(v({ from: "Bob", subject: "Report 2026 01", preview: "received for alice, draft" }), false);
+  assert.strictEqual(v({ from: "Bob", subject: "Budget" }), true);
+  assert.strictEqual(D.makeVisibilityTest(["received>=2025-01-01"])({ from: "x", subject: "y" }), true); // dates only: every row shows
+});
+test("review: quotes stay on excluded words and KQL keywords", () => {
+  assert.strictEqual(D.stripWordQuotes('budget AND NOT "bradipho"'), 'budget AND NOT "bradipho"');
+  assert.strictEqual(D.stripWordQuotes('"a" AND NOT ("draft" OR "x") AND "y"'), 'a AND NOT ("draft" OR "x") AND y');
+  assert.strictEqual(D.stripWordQuotes('"NOT" AND "budget"'), '"NOT" AND budget');
+  const ids = (q) => D.buildPasses(q, {}).map((p) => p.id).join(",");
+  assert.strictEqual(ids("budget -bradipho"), "quoted,exact,forms,typos"); // no extra step for a typed exclusion
+  assert.ok(D.buildPasses('budget -"bradipho"', {}).every((p) => /NOT "bradipho"/.test(p.kql)));
+});
+test("review: the quick check leaves exclusions out, or is skipped", () => {
+  assert.strictEqual(D.dropExclusions("(a OR b*) AND NOT (bradipho OR bradiphos OR bradipho*) AND from:x"), "(a OR b*) AND from:x");
+  assert.strictEqual(D.dropExclusions('x AND NOT "draft copy" AND NOT from:bob'), "x");
+  assert.strictEqual(D.dropExclusions("a AND (b OR NOT c)"), "");
+  const now = Date.UTC(2026, 11, 16), since = now - 864e5;
+  const passes = [{ id: "quoted", kql: '"budget" AND NOT "bradipho"', since }, { id: "forms", kql: "(budget OR budgets) AND NOT (bradipho OR bradiphos)", since }];
+  assert.strictEqual(D.quickCheckFor(passes, [now - 1, now - 1], now - 1e7, now).kql, "(budget OR budgets)");
+});
+
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);
