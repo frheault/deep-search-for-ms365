@@ -9,6 +9,10 @@ TARGET="all"; DEBUG=0
 for a in "$@"; do case "$a" in --debug) DEBUG=1 ;; *) TARGET="$a" ;; esac; done
 SUFFIX=""; [ "$DEBUG" = 1 ] && SUFFIX="-debug"
 VERSION=$(node -p "require('./extension/manifest.json').version")
+PKG_VERSION=$(node -p "require('./package.json').version")
+if [ "$VERSION" != "$PKG_VERSION" ]; then
+  echo "Version mismatch: extension/manifest.json says $VERSION, package.json says $PKG_VERSION" >&2; exit 1
+fi
 
 node -e "JSON.parse(require('fs').readFileSync('extension/manifest.json','utf8'))"
 for f in extension/*.js; do node --check "$f"; done
@@ -53,6 +57,13 @@ stage() {
 # unpacked" (Firefox: about:debugging > Load Temporary Add-on > its manifest.json) and just press Reload
 # after each build. The source extension/ folder has no logger and no "downloads" permission, so it
 # cannot write debug log files; the -debug folders can.
+# Same files in, same zip out: fixed file dates and order, no extra file attributes, so a release
+# can be rebuilt and compared byte for byte. The date is the last commit's, in UTC (or 2020-01-01
+# outside git); every step runs in UTC so a CI runner and a laptop in another timezone agree.
+STAMP=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M.%S 2>/dev/null || echo 202001010000.00)
+pack() { # pack <stagingDir> <outZip>
+  (cd "$1" && TZ=UTC find . -exec touch -h -t "$STAMP" {} + && find . -type f ! -name ".DS_Store" | LC_ALL=C sort | TZ=UTC zip -qX "$OLDPWD/$2" -@)
+}
 unpack() {
   local D="dist/unpacked/$2$SUFFIX"
   rm -rf "$D" && mkdir -p "$D" && cp -R "$1"/. "$D/"
@@ -66,7 +77,7 @@ build_chrome() {
   stage "$TMP"
   local OUT="dist/deep-search-for-ms365-$VERSION$SUFFIX.zip"
   rm -f "$OUT"
-  (cd "$TMP" && zip -qr "$OLDPWD/$OUT" . -x "*.DS_Store")
+  pack "$TMP" "$OUT"
   echo "Built $OUT"
   unpack "$TMP" chrome
 }
@@ -96,7 +107,7 @@ build_firefox() {
   ' "$TMP/manifest.json"
   local OUT="dist/deep-search-for-ms365-$VERSION$SUFFIX-firefox.zip"
   rm -f "$OUT"
-  (cd "$TMP" && zip -qr "$OLDPWD/$OUT" . -x "*.DS_Store")
+  pack "$TMP" "$OUT"
   echo "Built $OUT"
   unpack "$TMP" firefox
 }

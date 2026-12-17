@@ -38,7 +38,9 @@ async function test(name, fn) {
   await ctx.route("https://outlook.office.com/searchservice/api/v2/query**", (r) => setTimeout(() => r.fulfill({ contentType: "application/json", body: "{}" }).catch(() => {}), 700));
   const sw = ctx.serviceWorkers()[0] || await swPromise;
   const extId = sw.url().split("/")[2];
-  await sw.evaluate(() => chrome.storage.sync.set({ historyYears: 3, maxResults: 150, reportMode: "window" }));
+  // Table layout: the tests read results from its rows (only the layout on screen is drawn); the
+  // card tests switch to cards and back.
+  await sw.evaluate(() => chrome.storage.sync.set({ historyYears: 3, maxResults: 150, reportMode: "window", resultsLayout: "table" }));
   // Shorter built-in pauses make the run several times faster. FULL_SPEED=1 keeps the real timings (use before a release).
   if (!process.env.FULL_SPEED) await sw.evaluate(() => chrome.storage.local.set({ timeScale: 0.25 }));
   // The mock stops at 40 results per search, so 36 stands in for Outlook's ~1,000 cap.
@@ -153,6 +155,7 @@ async function test(name, fn) {
     assert.ok(yearsAsc.every((v, i) => i === 0 || v >= yearsAsc[i - 1]), `yearsAsc=${JSON.stringify(yearsAsc)}`);
     assert.ok(yearsDesc.every((v, i) => i === 0 || v <= yearsDesc[i - 1]), `yearsDesc=${JSON.stringify(yearsDesc)}`);
   });
+  await sw.evaluate(() => chrome.storage.sync.set({ resultsLayout: "table" }));
 
   r = await run("+budget category:Finance");
   await test("syntax Outlook ignores is retried as plain words, and flagged", async () => {
@@ -202,7 +205,12 @@ async function test(name, fn) {
     let sweep = false;
     for (let k = 0; k < 600; k++) {
       await new Promise((res) => setTimeout(res, 250));
-      job2 = await sw.evaluate((id) => getJob(id), jobId).catch(() => null);
+      // "Any of your words" asked for is its own search (another ID): follow the newest one started.
+      job2 = await sw.evaluate(async (t) => {
+        const all = await chrome.storage.session.get(null);
+        const j = Object.entries(all).filter(([k, v]) => k.startsWith("job:") && v && v.anyWords && v.started >= t).map(([, v]) => v).sort((a, b) => b.started - a.started)[0];
+        return j ? getJob(j.id) : null;
+      }, t1).catch(() => null);
       if (job2 && job2.started >= t1 && job2.status === "running") {
         prog.push([job2.progress, job2.phase]);
         if (await r.rp.$eval("#fill", (e) => e.classList.contains("working")).catch(() => false)) sweep = true;
@@ -315,7 +323,10 @@ async function test(name, fn) {
   });
 
   console.log("results page");
-  await test("default layout renders Outlook-native grouped cards", async () => {
+  await sw.evaluate(() => chrome.storage.sync.set({ resultsLayout: "cards" }));
+  await r.rp.waitForSelector("#cardsView .gn-card", { state: "visible" });
+  await test("cards layout renders Outlook-native grouped cards, and not the hidden table", async () => {
+    assert.strictEqual(await r.rp.$$eval("#tbody tr", (t) => t.length), 0);
     assert.ok((await r.rp.$$eval("#cardsView .gn-card", (t) => t.length)) > 0);
     assert.strictEqual(await r.rp.$eval("#peekPanel", (el) => el.hidden), true);
   });
@@ -337,6 +348,8 @@ async function test(name, fn) {
     assert.strictEqual(await r.rp.$eval("#filtersPanel", (el) => el.hidden), false);
   });
   await r.rp.click("#filtersToggle");
+  await sw.evaluate(() => chrome.storage.sync.set({ resultsLayout: "table" }));
+  await r.rp.waitForSelector("#tableWrap", { state: "visible" });
   await test("switching a term off greys emails that only matched it", async () => assert.ok((await r.rp.$$eval("tr.grey", (t) => t.length)) > 0));
   await r.rp.selectOption("#sortBy", "occ:-1");
   const occ = await r.rp.$$eval("#tbody td.occ", (t) => t.map((x) => +x.textContent));
@@ -347,7 +360,6 @@ async function test(name, fn) {
   await r.rp.click(`#tbody tr[data-key="${key}"]`);
   await test("selecting a row opens it in Outlook", async () =>
     assert.ok(await ol.waitForFunction(() => document.getElementById("reading").textContent.startsWith("OPENED"), null, { timeout: 30000 })));
-  await sw.evaluate(() => chrome.storage.sync.set({ resultsLayout: "cards" }));
 
   console.log("popup");
   await r.rp.click("#save");

@@ -33,6 +33,11 @@ As you type in the form, the **Recent searches** strip live-filters your encrypt
 - `q3 OR q4`, `(q3 OR q4) budget`, `-draft` / `NOT draft`, `"annual review"`
 - `budg*` (prefix), `*w65` (substring filtered on results page), `INV-2024-0457` (also searched by parts)
 - Fields: `subject:`, `body:`, `from:`, `to:`, `cc:`, `received:"last week"`, `received>=2026-01-01`, `hasattachments:yes`, `isread:no`, `isflagged:yes`, `importance:high`, `category:Finance`, `attachment:report.xlsx`
+- Dates are `YYYY-MM-DD` and must exist: `received>=2026-02-31` stops with a message instead of searching March. "Split by date" cuts periods on `received` or `sent`, whichever the search bounds (not both at once).
+
+### Languages
+
+Plurals, word roots, synonyms and typo guesses follow **English and French** (typos include slips on QWERTY and AZERTY keyboards). Words in other scripts (日本語, привет, Ελλάδα) are searched exactly as typed. Reading Outlook's list (dates, folders, labels) is tuned for Outlook in English or French; other display languages work, with dates and folders recognised less often.
 
 ## Results page
 

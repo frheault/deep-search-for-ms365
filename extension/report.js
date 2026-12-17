@@ -27,6 +27,9 @@
     rlog("page.start", { embed: EMBED });
   }
   const KEY = "job:" + jobId;
+  const ROWS = "rows:" + jobId; // the search's rows, kept apart from its progress (see background.js)
+  let jobMeta = null, jobRows = [];
+  const withRows = (meta) => (meta ? Object.assign({}, meta, { rows: jobRows }) : meta);
   const openedAt = Date.now();
   let settings = DeepSearch.DEFAULTS;
   let job = null, info = null, scored = [], sort = { key: "score", dir: -1 }, shownDone = false, doneScheduled = false, lastHidden = false;
@@ -85,7 +88,7 @@
     $("csv").insertAdjacentElement("afterend", logBtn);
   }
   $("save").replaceChildren(ic("star"), el("span", { text: "Save search" }));
-  $("legendAttach").replaceChildren(ic("attach"), document.createTextNode("in an attachment"));
+  $("legendAttach").replaceChildren(ic("attach"), document.createTextNode("likely in an attachment"));
   $("filterIcon").replaceWith(ic("filter"));
   $("helpSlot").appendChild(DeepSearchForm.helpButton());
   $("settings").addEventListener("click", () => {
@@ -244,9 +247,11 @@
     const iconNode = state === "done" ? ic("checkCircle") : el("span", { class: "spinner" });
     const count = active ? "checking \u201c" + (job.passLabel || "") + "\u201d"
       : a.unsupported ? "skipped: Outlook didn\u2019t answer"
-      : Object.keys(a.terms || {}).map((t) => "\u201c" + t + "\u201d in " + a.terms[t] + " attachment" + (a.terms[t] === 1 ? "" : "s"))
+      : Object.keys(a.terms || {}).map((t) => "\u201c" + t + "\u201d likely in " + a.terms[t] + " attachment" + (a.terms[t] === 1 ? "" : "s"))
           .concat((a.unknown || []).map((t) => "\u201c" + t + "\u201d: couldn\u2019t tell")).join(", ");
-    return el("li", { class: state }, [iconNode, el("span", { text: "Words in attachments" }), el("span", { class: "count", text: count })]);
+    // What the check covers: the emails of the first step, and at most four words.
+    return el("li", { class: state, title: "Checks the emails found by the first step, for up to four of your words: an email with an attachment that Outlook finds for the word, but not in its text, most likely has the word in the attachment." },
+      [iconNode, el("span", { text: "Words likely in attachments" }), el("span", { class: "count", text: count })]);
   }
   const PHASE = {
     start: () => "Getting ready",
@@ -345,7 +350,7 @@
         if (h.attach) {
           return el("span", {
             class: "hit attach",
-            title: "In an attachment: Outlook found this in one of the email\u2019s attachments."
+            title: "Likely in an attachment: Outlook finds this email for the word, but not in its text."
           }, [ic("attach"), label]);
         }
         if (h.inEmail) {
@@ -518,7 +523,16 @@
 
   let lastRenderedList = [];  // what is drawn: a collapsed conversation shows only its first email
   let lastExportList = [];    // the same emails, sorted the same way, with every email of each conversation
+  // The list is redrawn as results arrive: the keyboard stays on the email it was on.
   function renderTable() {
+    const a = document.activeElement;
+    const key = a && a.matches && a.matches("[data-key][tabindex]") ? a.dataset.key : null;
+    renderTableNow();
+    if (!key) return;
+    const same = Array.from(document.querySelectorAll("[data-key][tabindex]")).find((x) => x.dataset.key === key && x.offsetParent);
+    if (same && document.activeElement !== same) same.focus({ preventScroll: true });
+  }
+  function renderTableNow() {
     pending = 0;
     $("pill").hidden = true;
     const f = $("filter").value.trim();
@@ -584,7 +598,7 @@
     const attachN = list.filter(attachOnly).length;
     const inclAttach = $("includeAttach").checked;
     $("attachOnlyWrap").hidden = !attachN;
-    $("attachOnlyText").textContent = "Include " + attachN + " found in attachments";
+    $("attachOnlyText").textContent = "Include " + attachN + " likely found in attachments";
     if (!inclAttach) list = list.filter((r) => !attachOnly(r));
     const attachHidden = inclAttach ? 0 : attachN;
     $("flagbar").hidden = !scored.length;
@@ -628,7 +642,9 @@
     const weakN = firstWeak > 0 ? list.length - firstWeak : 0;
     const frag = document.createDocumentFragment();
     const when = (t) => (t ? new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
-    list.forEach((r, idx) => {
+    // Only the layout on screen is drawn (a big search is hundreds of emails); switching layout redraws.
+    const showTable = resultsLayout === "table";
+    (showTable ? list : []).forEach((r, idx) => {
       const weak = weakN && idx >= firstWeak;
       if (weakN && idx === firstWeak) {
         frag.appendChild(el("tr", { class: "divider", "aria-hidden": "true" }, [
@@ -697,8 +713,8 @@
       } else if (attachOnly(r)) {
         passBadge = el("span", {
           class: "pass attachp",
-          title: "Your words are not in this email\u2019s text: Outlook found them in its attachment."
-        }, [ic("attach"), "In attachment"]);
+          title: "Your words are not in this email\u2019s text, and Outlook finds the email for them: most likely in its attachment."
+        }, [ic("attach"), "Likely in attachment"]);
       } else if (r.fallback) {
         passBadge = el("span", {
           class: "pass warn",
@@ -712,12 +728,12 @@
         el("span", { class: "openhint", title: "Open in Outlook" }, [ic("open")])
       ]);
 
-      frag.appendChild(el("tr", { tabindex: "0", "data-key": r.key, class: [cls, peekOpen && selectedKey === r.key ? "sel" : ""].filter(Boolean).join(" ") || null }, [
+      frag.appendChild(el("tr", { tabindex: "0", "data-key": r.key, "aria-label": rowLabel(r, isMe), class: [cls, peekOpen && selectedKey === r.key ? "sel" : ""].filter(Boolean).join(" ") || null }, [
         scoreTd, dateTd, fromTd, subjTd, hitsTd, occTd, passTd
       ]));
     });
     $("tbody").replaceChildren(frag);
-    renderCards(list, ai, meName, attachOnly, when);
+    if (showTable) $("cardsView").replaceChildren(); else renderCards(list, ai, meName, attachOnly, when);
     renderPeek(list, ai, meName, attachOnly, when);
     renderActiveFiltersBar();
     $("empty").hidden = list.length > 0;
@@ -776,6 +792,12 @@
     syncFiltersDrawer();
     renderQcStats(kept.filter((r) => !r.gone).length);
   }
+  // What a screen reader says for a result: who, what, when, and that Enter opens it in Outlook.
+  function rowLabel(r, isMe) {
+    const when = r.ts ? new Date(r.ts).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : (r.date || "");
+    return [isMe ? "From you" : "From " + (r.from || "unknown sender"), r.subject || "(no subject)", when,
+      "score " + Math.round(Number(r.score) || 0)].filter(Boolean).join(", ") + ". Enter opens it in Outlook.";
+  }
   function senderInitials(from, isMe) {
     if (isMe) return "Me";
     const cleaned = String(from || "").replace(/<[^>]*>/g, "").replace(/[^\p{L}\p{N}\s]/gu, " ").trim();
@@ -798,7 +820,7 @@
       parts.push("Matched: " + desc.join(", ") + ".");
     }
     if (inAttach.length) {
-      parts.push("Found in attachment: " + inAttach.map((h) => h.term).join(", ") + ".");
+      parts.push("Likely in an attachment: " + inAttach.map((h) => h.term).join(", ") + ".");
     }
     if (inMail.length) {
       parts.push("In the email but not in the preview: " + inMail.map((h) => h.term + " (" + (h.inEmail === "check" ? "confirmed by Outlook" : "the step that found it requires it") + ")").join(", ") + ".");
@@ -845,7 +867,7 @@
       const cardHits = (r.hits || []).filter((h) => h.kind || h.attach || h.inEmail);
       const visibleHits = hitsNodes(cardHits.concat((r.hits || []).filter((h) => !h.kind && !h.attach && !h.inEmail && h.notInEmail)), r).slice(0, 5);
       if (!visibleHits.length && attachOnly(r)) {
-        visibleHits.push(el("span", { class: "hit attach" }, [ic("attach"), "In attachment"]));
+        visibleHits.push(el("span", { class: "hit attach" }, [ic("attach"), "Likely in attachment"]));
       }
       let statusBadge = null;
       if (r.gone) {
@@ -873,7 +895,8 @@
         }, [ic("warning"), "Plain words"]);
       }
 
-      return el("div", { class: cls, tabindex: "0", "data-key": r.key, role: "button" }, [
+      // Not role=button: a card holds its own buttons (the conversation's "+N"), which a button can't.
+      return el("div", { class: cls, tabindex: "0", "data-key": r.key, role: "article", "aria-label": rowLabel(r, isMe) }, [
         el("div", { class: "gn-accent" }),
         el("div", { class: "gn-av", "aria-hidden": "true", text: senderInitials(r.from, isMe) }),
         el("div", { class: "gn-mid" }, [
@@ -995,7 +1018,7 @@
     panel.replaceChildren(
       el("div", { class: "pk-head" }, [
         el("span", { class: "pk-badge " + band, text: "Score " + scoreNum + " / 100" }),
-        el("span", { class: "pass", text: passLabel(p, r) || (attachOnly(r) ? "In attachment" : "") })
+        el("span", { class: "pass", text: passLabel(p, r) || (attachOnly(r) ? "Likely in attachment" : "") })
       ]),
       el("div", { class: "pk-subj" }, [
         r.isNew ? el("span", { class: "badge new", title: "Not in this search\u2019s results on " + when(r.newSince), text: "New" }) : null,
@@ -1391,7 +1414,9 @@
     stopLoading();
     clearInterval(watchdogTimer);
     shownDone = true;
-    $("note").textContent = (job.truncated ? "Stopped at " + job.max + " emails (change the limit in Settings). " : "") +
+    // A search that ended in an error keeps saying why under the results (not only in a passing toast).
+    $("note").textContent = (job.status === "error" && job.error ? job.error + " " : "") +
+      (job.truncated ? "Stopped at " + job.max + " emails (change the limit in Settings). " : "") +
       (job.stoppedByUser ? "Stopped early from the Outlook tab. " : "") +
       "Score = how well each search word matches (exact beats other forms, typos and part-of-word), where it is (subject, then the email's text, then an attachment; the sender counts a little less than the text), and how often it shows. A word that doesn't show but is surely in the email (the step that found it requires it, or Outlook confirmed it) counts like a word in the text; one Outlook confirmed is not in it is struck through; a word that may or may not be there (marked with ?) counts for little. Previews are the short excerpt (about 200 characters) that Outlook shows in its own list, not the full email: open the email to read the rest.";
     $("dockTip").textContent = "";
@@ -1681,9 +1706,11 @@
   $("folderFilter").addEventListener("change", renderTable);
   $("refresh").addEventListener("click", () => {
     if (!job) return;
-    newSearch(job.raw, { history: !!job.history, fuzzy: job.fuzzy, folder: $("folderFilter").value || "all", form: job.form || null, force: true });
+    newSearch(job.raw, { history: !!job.history, fuzzy: job.fuzzy, folder: $("folderFilter").value || "all", form: job.form || null, force: true, anyWords: !!job.anyWords });
   });
-  $("filter").addEventListener("input", renderTable);
+  // Typing in the filter redraws once the typing pauses, not on every key.
+  let filterTimer = null;
+  $("filter").addEventListener("input", () => { clearTimeout(filterTimer); filterTimer = setTimeout(renderTable, 150); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "/" && document.activeElement !== $("filter") && !e.target.closest("input, textarea, select")) {
       e.preventDefault(); $("filter").focus();
@@ -1733,7 +1760,7 @@
     $("newSearch").setAttribute("aria-expanded", String(!sec.hidden));
     if (!sec.hidden) sec.querySelector("input").focus();
   });
-  $("retry").addEventListener("click", () => job && newSearch(job.raw, { history: !!job.history, fuzzy: job.fuzzy, folder: job.folder || "all", form: job.form || null, force: true }));
+  $("retry").addEventListener("click", () => job && newSearch(job.raw, { history: !!job.history, fuzzy: job.fuzzy, folder: job.folder || "all", form: job.form || null, force: true, anyWords: !!job.anyWords }));
 
   // ---------- save this search (encrypted in local storage via background) ----------
   function renderSave() {
@@ -1771,7 +1798,12 @@
   let sawStorageChange = false;
   chrome.storage.onChanged.addListener((changes, area) => {
     if (DBG && !changes[KEY] && area === "session") rlog("storage.other", { area, keys: Object.keys(changes).slice(0, 3) });
-    if (area === "session" && changes[KEY]) { sawStorageChange = true; onJob(changes[KEY].newValue); }
+    if (area === "session" && (changes[KEY] || changes[ROWS])) {
+      sawStorageChange = true;
+      if (changes[ROWS]) jobRows = changes[ROWS].newValue || [];
+      if (changes[KEY]) jobMeta = changes[KEY].newValue;
+      if (jobMeta) onJob(withRows(jobMeta));
+    }
     if (area === "sync" && (changes.resultsLayout || changes.groupBy)) {
       if (changes.resultsLayout) resultsLayout = changes.resultsLayout.newValue === "table" ? "table" : "cards";
       if (changes.groupBy && ["band", "year", "folder", "none"].includes(changes.groupBy.newValue)) groupBy = changes.groupBy.newValue;
@@ -1812,7 +1844,7 @@
     pollTimer = setInterval(async () => {
       if (job && (job.status === "done" || job.status === "error")) { stopPolling(); return; }
       const j = await fetchJobFromBg();
-      if (j) onJob(j);
+      if (j) { jobMeta = j; jobRows = j.rows || []; onJob(j); }
     }, 400);
   }
   (async () => {
@@ -1828,8 +1860,10 @@
     syncFiltersDrawer();
     let initial = null, usedFallback = false;
     try {
-      const r = await readStorage("session", KEY);
-      initial = r[KEY] || null;
+      const r = await readStorage("session", [KEY, ROWS]);
+      jobMeta = r[KEY] || null;
+      jobRows = r[ROWS] || (jobMeta && jobMeta.rows) || [];
+      initial = withRows(jobMeta);
       rlog("session.get", { found: !!initial, status: initial && initial.status });
     } catch (e) {
       rlog("start.session.error", { error: String(e && e.message || e) });
@@ -1837,6 +1871,7 @@
     if (!initial) {
       initial = await fetchJobFromBg();
       usedFallback = !!initial;
+      if (initial) { jobMeta = initial; jobRows = initial.rows || []; }
       rlog("bg.getJob", { found: !!initial, status: initial && initial.status });
     }
     if (!initial) return showError("This search has expired. Start a new one from the toolbar icon.");

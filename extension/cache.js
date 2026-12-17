@@ -131,7 +131,8 @@
     rows.forEach((r) => {
       if (!r.hk) return;
       const old = prev[ROW + r.hk] || {};
-      const wordsIn = union(old.wordsIn, r.wordsIn);
+      // The newer answer wins both ways: a word now confirmed absent leaves wordsIn, and the reverse.
+      const wordsIn = union((old.wordsIn || []).filter((w) => !(r.wordsOut || []).includes(w)), r.wordsIn);
       const wordsOut = union((old.wordsOut || []).filter((w) => !(r.wordsIn || []).includes(w)), r.wordsOut);
       put[ROW + r.hk] = { key: r.key, hk: r.hk, from: r.from, subject: r.subject, preview: r.preview, date: r.date,
         ts: r.ts || null, text: r.text, folder: r.folder || "", unread: r.unread, attachment: r.attachment, flagged: r.flagged, important: r.important,
@@ -142,7 +143,12 @@
     const next = lru.filter((x) => !put[ROW + x]).concat(added);
     const drop = next.length > MAX_ROWS ? next.splice(0, next.length - MAX_ROWS) : [];
     put[ROW_LRU] = next;
-    await chrome.storage.session.set(put);
+    try { await chrome.storage.session.set(put); } catch (e) {
+      // Memory full: remembering rows for a repeat search is a bonus; make room once, else skip it.
+      if (!/quota/i.test(String((e && e.message) || e))) throw e;
+      await shrinkRows(0.5);
+      return;
+    }
     if (drop.length) await chrome.storage.session.remove(drop.map((x) => ROW + x));
   }
   async function rowsFor(hks) {
@@ -162,14 +168,17 @@
     const seenHk = new Map(); // hk -> { pass, at }
     for (let i = 0; i < passes.length; i++) {
       const e = entries[IX + ixKeys[i]];
-      const info = { ixKey: ixKeys[i], prior: e || null, knownKeys: [], canStop: false, prevNewest: e ? e.n : null };
-      if (e) {
+      const hidden = hide(passes[i]);
+      const info = { ixKey: ixKeys[i], prior: e || null, knownKeys: [], canStop: false, prevNewest: e && !hidden ? e.n : null };
+      // A step left as a suggestion this time ("Any of your words") lends nothing: its emails don't
+      // count as known (the "anything new?" check, early stops) and Outlook isn't left on its list.
+      if (e && !hidden) {
         const mem = await rowsFor(e.k);
         info.knownKeys = mem.map((r) => r.key);
         // Safe to stop early only if last time's list was read to the end and every email
         // from it is still in memory to show.
         info.canStop = !!e.c && mem.length === e.k.length;
-        if (!hide(passes[i])) e.k.forEach((x) => { if (!seenHk.has(x)) seenHk.set(x, { pass: i, at: e.t }); });
+        e.k.forEach((x) => { if (!seenHk.has(x)) seenHk.set(x, { pass: i, at: e.t }); });
       }
       out.push(info);
     }
@@ -348,5 +357,26 @@
     return { searches: ix, parts: cx, history: hist.length, bytes, rowsInMemory: lru.length };
   }
 
-  root.DSCache = { h, mailboxId, splitAnd, prepare, recordPass, rememberRows, prune, clear, stats, getHistory, recordHistory, getSaved, toggleSaved };
+  // Memory is full: forget the oldest `fraction` of the remembered rows.
+  async function shrinkRows(fraction) {
+    const { [ROW_LRU]: lru = [] } = await chrome.storage.session.get(ROW_LRU);
+    const drop = lru.slice(0, Math.ceil(lru.length * (fraction || 0.5)));
+    if (!drop.length) return;
+    await chrome.storage.session.remove(drop.map((x) => ROW + x));
+    await chrome.storage.session.set({ [ROW_LRU]: lru.slice(drop.length) });
+  }
+
+  // Changes run one at a time: each reads a list or index, changes it and writes it back, so two at
+  // once (rows from two batches, two history entries) would keep only the last one's version.
+  // A queued change never calls another queued one (that would wait on itself).
+  let chain = Promise.resolve();
+  const serial = (fn) => (...args) => {
+    const run = chain.then(() => fn(...args));
+    chain = run.catch(() => {});
+    return run;
+  };
+
+  root.DSCache = { h, mailboxId, splitAnd, prepare, recordPass: serial(recordPass), rememberRows: serial(rememberRows),
+    prune: serial(prune), clear: serial(clear), stats, getHistory, recordHistory: serial(recordHistory), getSaved,
+    toggleSaved: serial(toggleSaved), shrinkRows: serial(shrinkRows) };
 })(typeof self !== "undefined" ? self : globalThis);

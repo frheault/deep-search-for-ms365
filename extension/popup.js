@@ -19,8 +19,8 @@
   $("go").replaceChildren(DSIcons.el("search"), el("span", { text: "Search" }));
   $("helpSlot").appendChild(DeepSearchForm.helpButton());
 
-  const OUTLOOK_RE = /^https:\/\/outlook\.(office|office365|cloud|live)\.(com|microsoft)\//;
-  const OFFICE_RE = /^https:\/\/([^/]+\.)?(outlook\.(office|office365|cloud|live)\.(com|microsoft)|m365\.cloud\.microsoft|office\.com|microsoft365\.com|sharepoint\.com)\//;
+  const OUTLOOK_RE = /^https:\/\/outlook\.(office\.com|office365\.com|cloud\.microsoft|live\.com)\//; // = manifest.json hosts
+  const OFFICE_RE = /^https:\/\/([^/]+\.)?(outlook\.(office\.com|office365\.com|cloud\.microsoft|live\.com)|m365\.cloud\.microsoft|office\.com|microsoft365\.com|sharepoint\.com)\//;
 
   function renderWhere() {
     const { targets } = DeepSearch.buildTargets("x", settings);

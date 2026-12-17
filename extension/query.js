@@ -130,9 +130,13 @@
   };
   const IRREGULAR_REV = Object.fromEntries(Object.entries(IRREGULAR).map(([a, b]) => [b, a]));
 
+  // Plurals, stems and typo guesses follow English and French: a word with letters of another script
+  // (日本語, привет, Ελλάδα) is searched as typed, never with a made-up "s" or a cut stem.
+  const OTHER_SCRIPT = /(?![\p{Script=Latin}])\p{L}/u;
   function wordForms(w) {
     const lw = w.toLowerCase();
     const out = new Set([lw]);
+    if (OTHER_SCRIPT.test(lw)) return [...out];
     if (IRREGULAR[lw]) out.add(IRREGULAR[lw]);
     if (IRREGULAR_REV[lw]) out.add(IRREGULAR_REV[lw]);
     if (lw.length < 3 || /\d/.test(lw)) return [...out];
@@ -164,7 +168,7 @@
 
   function stem(w) {
     const lw = w.toLowerCase();
-    if (/\d/.test(lw)) return null;
+    if (/\d/.test(lw) || OTHER_SCRIPT.test(lw)) return null;
     for (const suf of SUFFIXES) {
       if (suf === "s" && /(ss|is|us)$/.test(lw)) continue;
       if (lw.endsWith(suf) && lw.length - suf.length >= 4) {
@@ -196,13 +200,15 @@
   // Most typing errors are a single slip: a missing, extra, swapped or wrong letter
   // (Damerau, 1964). Generate the most likely ones first, so both a typo in your search
   // and a typo in the email can be caught. The first letter is rarely wrong, so it is kept.
-  const KEY_ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+  // Neighbouring keys on QWERTY (English) and AZERTY (French) keyboards: QWERTY's first, then the
+  // AZERTY ones it doesn't have (a/q, z/w and m sit elsewhere there).
   const NEAR = {};
-  KEY_ROWS.forEach((row, r) => [...row].forEach((ch, c) => {
-    const n = [row[c - 1], row[c + 1], (KEY_ROWS[r - 1] || "")[c], (KEY_ROWS[r - 1] || "")[c + 1],
-      (KEY_ROWS[r + 1] || "")[c], (KEY_ROWS[r + 1] || "")[c - 1]];
-    NEAR[ch] = n.filter(Boolean).join("");
-  }));
+  [["qwertyuiop", "asdfghjkl", "zxcvbnm"], ["azertyuiop", "qsdfghjklm", "wxcvbn"]].forEach((KEY_ROWS) =>
+    KEY_ROWS.forEach((row, r) => [...row].forEach((ch, c) => {
+      const n = [row[c - 1], row[c + 1], (KEY_ROWS[r - 1] || "")[c], (KEY_ROWS[r - 1] || "")[c + 1],
+        (KEY_ROWS[r + 1] || "")[c], (KEY_ROWS[r + 1] || "")[c - 1]];
+      NEAR[ch] = Array.from(new Set([...(NEAR[ch] || "")].concat(n.filter(Boolean)))).join("");
+    })));
   const CONFUSIONS = [
     ["ie", "ei"], ["ph", "f"], ["ance", "ence"], ["ant", "ent"], ["able", "ible"], ["our", "or"],
     ["ise", "ize"], ["yse", "yze"], ["tre", "ter"], ["ck", "k"], ["ou", "u"], ["ss", "s"],
@@ -213,7 +219,7 @@
   function typoVariants(word, n) {
     const w = String(word || "").toLowerCase();
     n = n == null ? 8 : n;
-    if (!n || w.length < 4 || /[\d*]/.test(w)) return [];
+    if (!n || w.length < 4 || /[\d*]/.test(w) || OTHER_SCRIPT.test(w)) return [];
     // One list per kind of slip, most common kinds first; then take one from each in turn.
     const kinds = { accent: [], confusion: [], vowel: [], double: [], swap: [], missing: [], key: [], addAccent: [] };
     const plain = w.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -421,9 +427,10 @@
         if (!v) continue;
         node = { type: "local", value: v };
       } else {
-        const v = t.replace(/^[^\wÀ-ɏ]+|[^\wÀ-ɏ*]+$/g, "");
+        // Letters of any script (日本語, привет, Ελλάδα), not only Latin ones.
+        const v = t.replace(/^[^\p{L}\p{N}\p{M}_]+|[^\p{L}\p{N}\p{M}_*]+$/gu, "");
         if (!v) continue;
-        const lang = t.match(/^[\wÀ-ɏ]{1,3}(#|\+\+?)$/); // c#, f#, c++: one term, searched as typed
+        const lang = t.match(/^[\p{L}\p{N}_]{1,3}(#|\+\+?)$/u); // c#, f#, c++: one term, searched as typed
         if (lang) { node = { type: "phrase", value: t }; }
         else node = { type: "word", value: v };
         // Codes and names with inner punctuation: INV-2024-0457, rc-08.srv.local, PO#4471
@@ -642,17 +649,18 @@
         case "implicit": {
           // Words next to each other. Strict passes AND all words so common terms can't crowd out
           // multi-word hits; the relaxed pass (relaxOn) keeps + terms strict and relaxes the rest to OR.
-          const hasMust = n.items.some((x) => x.must);
           const start = explain.length;
-          const musts = [], opts = [], nots = [];
+          const musts = [], opts = [], nots = [], plus = [];
           n.items.forEach((x) => {
             const c = rec(x);
             if (!c) return;
             const isFilter = x.type === "field" && !TEXT_FIELD_RE.test(x.field);
             if (x.type === "not") nots.push(c);
-            else if (isFilter || x.must || x.required || !s.relaxOn) musts.push(c);
+            else if (isFilter || x.must || x.required || !s.relaxOn) { musts.push(c); if (x.must) plus.push(c); }
             else opts.push(c);
           });
+          // Only + words Outlook can search count: +*w65 is filtered on the results page, not compiled.
+          const hasMust = plus.length > 0;
           if (!hasMust && s.relaxOn && opts.length) {
             // Relaxed pass: any one of the words is enough.
             explain.slice(start).forEach((e) => { if (e.kind === "word") e.kind = "optional"; });
@@ -663,7 +671,7 @@
             explain.slice(start).forEach((e) => { if (e.kind === "word") e.kind = "optional"; });
             // Every result has the + words; adding the optional words lets Outlook's ranking
             // favour messages that also contain them while still returning + matches alone.
-            musts.push("(" + opts.join(" OR ") + " OR " + musts[0] + ")");
+            musts.push("(" + opts.join(" OR ") + " OR " + plus[0] + ")");
           }
           const all = [...musts, ...nots];
           if (!musts.length && nots.length) all.unshift("*");
@@ -675,6 +683,31 @@
     return rec(tree, true);
   }
 
+  // Email keys are kept short, but two long keys that start alike must stay different: a long key keeps
+  // its start and gets a 64-bit hash of the whole. Used on both sides (Outlook page and background) so
+  // keys compare equal everywhere.
+  function clipKey(k) {
+    k = String(k);
+    if (k.length <= 200) return k;
+    let h1 = 5381, h2 = 0x811c9dc5;
+    for (let i = 0; i < k.length; i++) { const c = k.charCodeAt(i); h1 = ((h1 << 5) + h1 + c) | 0; h2 = Math.imul(h2 ^ c, 0x01000193); }
+    return k.slice(0, 180) + "~" + (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
+  }
+  // A real calendar date written YYYY-MM-DD (2026-02-31 is not: JavaScript and Outlook would both
+  // quietly roll it over to March).
+  function realYmd(v) {
+    const m = String(v || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return false;
+    const d = new Date(0);
+    d.setUTCFullYear(+m[1], +m[2] - 1, +m[3]); // (Date.UTC would read years 0-99 as 1900-1999)
+    return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+  }
+  // Dates in the query that don't exist (received>=2026-02-31), to say so instead of searching another period.
+  function badDates(raw) {
+    const out = [];
+    String(raw || "").replace(/\b(?:received|sent)\s*(?:>=|<=|>|<|:|=)\s*"?(\d{4}-\d{2}-\d{2})\b/gi, (_m, d) => { if (!realYmd(d) && !out.includes(d)) out.push(d); return _m; });
+    return out;
+  }
   function buildQuery(raw, settings) {
     const s = Object.assign({}, DEFAULTS, settings || {});
     const syn = s.includeSynonyms ? parseSynonyms(s.synonyms) : new Map();
@@ -686,7 +719,7 @@
     // A simpler form for Microsoft 365 search, which handles AND / OR / NOT and quotes,
     // but not nested groups reliably.
     const simple = String(raw || "").replace(/(^|\s)\+/g, "$1").replace(/(^|\s)-(?=\S)/g, "$1NOT ").replace(/\s+/g, " ").trim();
-    return { kql, simple, explain, local: explain.filter((e) => e.kind === "local").map((e) => e.text.replace(/\*/g, "")) };
+    return { kql, simple, explain, local: explain.filter((e) => e.kind === "local").map((e) => e.text.replace(/\*/g, "")), badDates: badDates(raw) };
   }
 
   // Plain words only (no fields, groups or operators): used when Outlook ignores a search's syntax.
@@ -956,8 +989,9 @@
       const now = opts.now ? new Date(opts.now) : new Date();
       const unit = SLICE_UNITS[s.sliceBy] ? s.sliceBy : "year";
       const hasDate = /\b(received|sent)\s*(:|>|<)/i.test(raw);
-      const addSlices = (ranges, base) => ranges.forEach((r) => {
-        const dateKql = "received>=" + ymd(r.start) + " AND received<" + ymd(r.end);
+      const addSlices = (ranges, base, field) => ranges.forEach((r) => {
+        const f = field === "sent" ? "sent" : "received";
+        const dateKql = f + ">=" + ymd(r.start) + " AND " + f + "<" + ymd(r.end);
         passes.push({ id: "slice", label: r.label, kql: base ? "(" + base + ") AND " + dateKql : dateKql });
       });
       if (!hasDate) {
@@ -970,31 +1004,36 @@
         // (no parentheses or OR, and not negated), so taking them out of the text can't change its meaning.
         const parseYmd = (x) => { const [y, m, d] = x.split("-").map(Number); return new Date(y, m - 1, d); };
         const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-        const boundRe = /\b(received)\s*(>=|<=|>|<)\s*(\d{4}-\d{2}-\d{2})\b/gi;
-        const hasOtherDate = /\b(received\s*:|sent\s*(:|>|<))/i.test(raw);
+        // Bounds on one field, received or sent: the periods are then cut on that field.
+        const boundRe = /\b(received|sent)\s*(>=|<=|>|<)\s*(\d{4}-\d{2}-\d{2})\b/gi;
+        const hasOtherDate = /\b(received|sent)\s*:/i.test(raw);
         const plain = !/[()]|\bOR\b|\|\|/.test(raw);
-        let lower = null, upper = null, negated = false, rm;
+        let lower = null, upper = null, negated = false, rm, field = null, mixed = false, invalid = false;
         while ((rm = boundRe.exec(raw)) !== null) {
           if (/(\bNOT\s*|-\s*)$/i.test(raw.slice(0, rm.index))) negated = true;
+          const f = rm[1].toLowerCase();
+          if (field && field !== f) mixed = true;
+          field = f;
+          if (!realYmd(rm[3])) { invalid = true; continue; }
           const op = rm[2], dt = parseYmd(rm[3]);
           if (op === ">=") lower = !lower || dt > lower ? dt : lower;
           else if (op === ">") { const d1 = addDays(dt, 1); lower = !lower || d1 > lower ? d1 : lower; }
           else if (op === "<=") { const d1 = addDays(dt, 1); upper = !upper || d1 < upper ? d1 : upper; }
           else if (op === "<") upper = !upper || dt < upper ? dt : upper;
         }
-        if ((lower || upper) && !hasOtherDate && plain && !negated) {
+        if ((lower || upper) && !hasOtherDate && plain && !negated && !mixed && !invalid) {
           if (!upper) upper = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
           if (!lower) lower = new Date(upper.getFullYear() - years, upper.getMonth(), upper.getDate());
           const ranges = sliceRanges(lower, upper, unit);
           if (ranges.length > 1) {
             const stripped = raw
-              .replace(/\+?\breceived\s*(?:>=|<=|>|<)\s*\d{4}-\d{2}-\d{2}\b/gi, " ")
+              .replace(/\+?\b(?:received|sent)\s*(?:>=|<=|>|<)\s*\d{4}-\d{2}-\d{2}\b/gi, " ")
               .replace(/\bAND\s+(?=AND\b|$)/gi, " ")
               .replace(/^\s*AND\b|\bAND\s*$/gi, " ")
               .replace(/\s+/g, " ")
               .trim();
             const basePasses = stripped ? buildPasses(stripped, s, { fuzzy: opts.fuzzy, now: opts.now, history: 0 }) : [];
-            addSlices(ranges, basePasses.length ? (basePasses.find((p) => p.id === "forms") || basePasses[0]).kql : "");
+            addSlices(ranges, basePasses.length ? (basePasses.find((p) => p.id === "forms") || basePasses[0]).kql : "", field);
           }
         }
       }
@@ -1203,14 +1242,18 @@
     people("from", f.from);
     people(["to", "cc", "bcc"], f.to);
     people("cc", f.cc);
-    splitList(f.category).forEach((c, i, all) => {
+    // Category and attachment names are names, not search syntax: a stray quote can't end the field.
+    const nameOf = (v) => v.replace(/"/g, "").trim();
+    splitList(f.category).map(nameOf).filter(Boolean).forEach((c, i, all) => {
       const t = "category:" + (/\s/.test(c) ? '"' + c + '"' : c);
       if (all.length === 1) parts.push(t);
       else if (i === 0) parts.push((parts.length ? "AND " : "") + "(" + all.map((x) => "category:" + (/\s/.test(x) ? '"' + x + '"' : x)).join(" OR ") + ")");
     });
-    splitList(f.attachName).forEach((a) => parts.push("attachment:" + (/\s/.test(a) ? '"' + a + '"' : a)));
+    splitList(f.attachName).map(nameOf).filter(Boolean).forEach((a) => parts.push("attachment:" + (/\s/.test(a) ? '"' + a + '"' : a)));
     if (f.date === "custom") {
-      let after = f.after || "", before = f.before || "";
+      // Only a real calendar date (YYYY-MM-DD, as the date picker gives it) is searched.
+      const day = (v) => (realYmd(String(v || "").trim()) ? String(v).trim() : "");
+      let after = day(f.after), before = day(f.before);
       if (after && before && after > before) [after, before] = [before, after];
       if (after) parts.push("received>=" + after);
       if (before) parts.push("received<=" + before);
@@ -1393,10 +1436,19 @@
   }
 
   // Deterministic search ID from normalized query + options (used to avoid duplicate report tabs).
+  // The settings that change what a search finds: a finished search made with other values is not
+  // shown again as if it were this one.
+  function searchConfig(settings) {
+    const s = Object.assign({}, DEFAULTS, settings || {});
+    return JSON.stringify([s.wordForms !== false, s.stemming !== false, s.includeSynonyms !== false,
+      s.includeSynonyms !== false ? String(s.synonyms || "") : "", Number(s.typos) || 0, s.relax !== false,
+      Number(s.maxResults) || 0, !!s.checkAttachments, s.checkWords !== false, !!s.serverFilters]);
+  }
   function searchId(opts) {
     const o = opts || {};
     const normQ = String(o.raw || "").trim().replace(/\s+/g, " ").toLowerCase();
-    const key = [normQ, o.history ? "1" : "0", o.folder || "all", o.fuzzy === false ? "0" : "1", o.mailbox || "", o.slice || ""].join("|");
+    // o.settings: the settings that change which emails a search finds or how many (see searchConfig).
+    const key = [normQ, o.history ? "1" : "0", o.folder || "all", o.fuzzy === false ? "0" : "1", o.mailbox || "", o.slice || "", o.settings || ""].join("|");
     let h1 = 0x811c9dc5, h2 = 0x01000193;
     for (let i = 0; i < key.length; i++) {
       const c = key.charCodeAt(i);
@@ -1451,7 +1503,7 @@
 
   const api = { cleanRowLines, hasMinChars, outlookCorrection, MIN_CHARS, SLICE_UNITS, DEFAULTS, parse, buildQuery, buildTargets, parseSynonyms, wordForms, stem, explainText,
     formToQuery, makeMatcher, lev, maxTypos, typoVariants, buildPasses, cleanInput, suggest, isKnownWord, isCommonWord, differentWords, makeVisibilityTest, wordFamilies, stripWordQuotes, dropExclusions, quickCheckFor, stepGroups, stepOf,
-    plainQuery, parseOutlookDate, FOLDER_SCOPES, classifyFolder, matchesFolderScope, searchId,
+    plainQuery, parseOutlookDate, FOLDER_SCOPES, classifyFolder, matchesFolderScope, searchId, searchConfig, clipKey,
     sanitizeOutlookHost, sanitizeM365Host, sanitizeSharepointHost };
   root.DeepSearch = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

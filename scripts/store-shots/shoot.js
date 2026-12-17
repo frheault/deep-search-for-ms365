@@ -81,7 +81,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   f = await dockFrame();
   for (let n = 0; n < 600; n++) {
     const j = await job(id3);
-    const rows = await f.$$("#tbody tr:not(.divider)").catch(() => []);
+    const rows = await f.$$("#tbody tr:not(.divider), #cardsView [data-key]").catch(() => []); // whichever layout is on screen
     if (j && j.status === "running" && rows.length >= 4) break;
     if (j && j.status !== "running") break;
     await wait(150);

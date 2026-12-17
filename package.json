@@ -11,10 +11,11 @@
     "test:smoke": "node tests/smoke.test.js",
     "build": "bash scripts/build.sh",
     "build:debug": "bash scripts/build.sh all --debug",
-    "lint:amo": "node -e 'const v = require(\"./extension/manifest.json\").version; const r = require(\"child_process\").spawnSync(\"npx\", [\"--yes\", \"addons-linter\", \"--warnings-as-errors\", `dist/deep-search-for-ms365-${v}-firefox.zip`], { stdio: \"inherit\" }); if (r.error) console.error(r.error.message); process.exit(r.status === 0 ? 0 : 1);'",
+    "lint:amo": "node -e 'const v = require(\"./extension/manifest.json\").version; const r = require(\"child_process\").spawnSync(\"npx\", [\"--no-install\", \"addons-linter\", \"--warnings-as-errors\", `dist/deep-search-for-ms365-${v}-firefox.zip`], { stdio: \"inherit\" }); if (r.error) console.error(r.error.message); process.exit(r.status === 0 ? 0 : 1);'",
     "test:dock": "node tests/dock.test.js"
   },
   "devDependencies": {
+    "addons-linter": "10.18.0",
     "playwright": "^1.49.0"
   },
   "engines": {

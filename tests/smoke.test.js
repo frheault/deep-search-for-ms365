@@ -14,6 +14,7 @@ async function test(name, fn) {
 
 (async () => {
   const browser = await chromium.launch({
+    executablePath: process.env.CHROME_BIN || undefined, // a system Chromium, as in e2e and dock tests
     headless: true,
     args: process.env.CI ? ["--no-sandbox", "--disable-dev-shm-usage"] : []
   });

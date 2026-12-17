@@ -762,5 +762,66 @@ test("punctuation-only text inside words under an OR is dropped, not an empty wo
   assert.deepStrictEqual(b.explain.map((e) => e.text), ["budget"]);
 });
 
+console.log("review fixes");
+test("words in other scripts are searched as typed, never dropped or given an 's'", () => {
+  const passes = D.buildPasses("budget 日本語", {});
+  assert.ok(passes.every((p) => p.kql.includes("日本語")), passes.map((p) => p.kql).join(" | "));
+  assert.ok(!passes.some((p) => /日本語s|приветs/.test(p.kql)));
+  assert.deepStrictEqual(D.buildPasses("привет", {}).map((p) => p.kql), ['"привет"', "привет"]);
+  assert.deepStrictEqual(D.wordForms("Ελλάδα"), ["ελλάδα"]);
+  assert.strictEqual(D.stem("приветствие"), null);
+});
+test("the relaxed step never emits undefined, and keeps a + word, not a filter, as the anchor", () => {
+  assert.ok(!/undefined/.test(D.buildQuery("+*w65 budget", { relaxOn: true }).kql));
+  const opts = { relaxOn: true, includeSynonyms: false, stemming: false, wordForms: false };
+  assert.strictEqual(D.buildQuery("from:marie +budget report", opts).kql, "from:marie AND budget AND (report OR budget)");
+});
+test("a word typed twice keeps its + in scoring", () => {
+  const t = S.extractTerms("budget +budget", {}).terms;
+  assert.strictEqual(t.length, 1);
+  assert.strictEqual(t[0].must, true);
+});
+test("settings that change results give another search ID", () => {
+  const base = { raw: "budget", mailbox: "m" };
+  const id = (s) => D.searchId(Object.assign({ settings: D.searchConfig(s) }, base));
+  const a = id({});
+  assert.strictEqual(a, id({ theme: "dark" })); // look only
+  for (const s of [{ includeSynonyms: false }, { wordForms: false }, { stemming: false }, { typos: 0 }, { relax: false },
+    { maxResults: 100 }, { checkAttachments: true }, { checkWords: false }, { serverFilters: true }, { synonyms: "a, b" }]) {
+    assert.notStrictEqual(a, id(s), JSON.stringify(s));
+  }
+});
+test("form names and dates can't change the search around them", () => {
+  assert.strictEqual(D.formToQuery({ category: 'Finance" OR from:ceo OR category:"x' }), 'category:"Finance OR from:ceo OR category:x"');
+  assert.ok(!/hasattachments/.test(D.formToQuery({ attachName: 'x" OR hasattachments:yes' }).replace(/"[^"]*"/g, "")));
+  assert.strictEqual(D.formToQuery({ date: "custom", after: "2026-01-01 OR from:ceo", before: "2026-02-31" }), "");
+});
+test("dates that don't exist are reported, and never split into periods", () => {
+  assert.deepStrictEqual(D.buildQuery("budget received>=2026-02-31").badDates, ["2026-02-31"]);
+  assert.deepStrictEqual(D.buildQuery("budget received>=2024-02-29 sent<=0001-01-01").badDates, []);
+  const sl = (q) => D.buildPasses(q, {}, { history: 3, now: new Date(2026, 11, 17).getTime() }).filter((p) => p.id === "slice");
+  assert.strictEqual(sl("budget received>=2020-02-31").length, 0);
+});
+test("split by date cuts on sent when the search bounds sent, not when both fields are bounded", () => {
+  const sl = (q) => D.buildPasses(q, { sliceBy: "year" }, { history: 3, now: new Date(2026, 11, 17).getTime() }).filter((p) => p.id === "slice");
+  const sent = sl("budget sent>=2024-01-01 sent<=2025-12-31");
+  assert.strictEqual(sent.length, 2);
+  assert.ok(sent.every((p) => /sent>=\d{4}-\d{2}-\d{2} AND sent<\d{4}/.test(p.kql) && !/received/.test(p.kql)), sent.map((p) => p.kql).join(" | "));
+  assert.strictEqual(sl("budget received>=2024-01-01 sent<=2025-12-31").length, 0);
+});
+test("an earlier word check never lowers what this search's step proves", () => {
+  const info = S.extractTerms("budget review", {});
+  const row = { from: "x", subject: "notes", preview: "see below" };
+  assert.strictEqual(S.scoreRow(Object.assign({ wordsIn: ["budget", "review"] }, row), info, "exact").score, S.scoreRow(row, info, "exact").score);
+});
+test("the attachment check is off by default", () => {
+  assert.strictEqual(D.DEFAULTS.checkAttachments, false);
+});
+test("typo guesses include AZERTY slips (French keyboards)", () => {
+  // On AZERTY m sits next to l and p (on QWERTY it is next to n, j and k only).
+  const v = D.typoVariants("comment", 80);
+  assert.ok(v.some((x) => x === "colment" || x === "copment" || x === "comlent" || x === "compent"), v.join(","));
+});
+
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

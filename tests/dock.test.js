@@ -32,6 +32,7 @@ async function test(name, fn) {
   if (swPromise) swPromise.catch(() => {});
   await ctx.route("https://outlook.office.com/**", (r) => r.fulfill({ contentType: "text/html", body: MOCK, headers: csp ? { "Content-Security-Policy": csp } : {} }));
   const sw = ctx.serviceWorkers()[0] || await swPromise;
+  await sw.evaluate(() => chrome.storage.sync.set({ resultsLayout: "table" })); // results are read from the table rows
   const errors = [];
   const ol = await ctx.newPage();
   ol.on("pageerror", (e) => errors.push("outlook: " + e.message));

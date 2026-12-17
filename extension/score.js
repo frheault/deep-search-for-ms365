@@ -62,9 +62,11 @@
       }
       (neg ? nots : terms).push(entry);
     })(tree, false, null, false);
-    const seen = new Set();
+    // One entry per word; a word typed twice ("budget +budget") keeps its + wherever it was written.
+    const seen = new Map();
+    terms.forEach((t) => { const first = seen.get(t.norm); if (first) first.must = first.must || t.must; else seen.set(t.norm, t); });
     return {
-      terms: terms.filter((t) => (seen.has(t.norm) ? false : seen.add(t.norm))).concat(locals),
+      terms: [...seen.values()].concat(locals),
       nots,
       locals
     };
@@ -294,7 +296,9 @@
         // when there is a "did you mean" spelling.
         proof = one.phrase ? 1 : passId === "any" ? PROOF_STEPS.typos : stepProof;
       }
-      const byStep = !groupSeen && !attached && !checked && proof > 0;
+      // The stronger proof wins: a word check (CHECK_W) from an earlier, looser search doesn't lower
+      // what this search's step proves.
+      const byStep = !groupSeen && !attached && proof > 0 && (!checked || proof >= CHECK_W);
       const absent = !groupSeen && !attached && !checked && !byStep && plainWords && members.every((t) => notInEmail.has(t.norm));
       const where = row.attachment ? ATTACH_IN : BODY_IN; // paperclip and nothing visible: maybe the attachment
       if (attached) {

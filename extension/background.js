@@ -11,7 +11,8 @@ const OUTLOOK_PATTERNS = [
   "https://outlook.cloud.microsoft/*",
   "https://outlook.live.com/*"
 ];
-const OUTLOOK_RE = /^https:\/\/outlook\.(office|office365|cloud|live)\.(com|microsoft)\//;
+// Exactly the hosts in manifest.json (host_permissions and content_scripts): on any other the content script can't run.
+const OUTLOOK_RE = /^https:\/\/outlook\.(office\.com|office365\.com|cloud\.microsoft|live\.com)\//;
 
 async function getSettings() {
   const stored = await chrome.storage.sync.get(null);
@@ -23,7 +24,25 @@ async function getSettings() {
 // ---------- job state (kept in session storage so the report page can watch it) ----------
 const jobKey = (id) => "job:" + id;
 const ctxKey = (id) => "ctx:" + id;
-async function getJob(id) { return (await chrome.storage.session.get(jobKey(id)))[jobKey(id)]; }
+// A search's rows are kept apart from the rest of its state: progress updates (many) then rewrite
+// a few hundred bytes, and the rows (up to a few MB) are written only when they change.
+const rowsKey = (id) => "rows:" + id;
+async function getJob(id) {
+  const got = await chrome.storage.session.get([jobKey(id), rowsKey(id)]);
+  const j = got[jobKey(id)];
+  return j ? Object.assign(j, { rows: got[rowsKey(id)] || j.rows || [] }) : j;
+}
+// Memory (session storage) is limited (10 MB in Chrome). When it is full: older searches' results go
+// first, then half of the remembered rows; if it still doesn't fit, the caller gets the error.
+async function setSession(put, keepId) {
+  const full = (e) => /quota/i.test(String((e && e.message) || e));
+  try { return await chrome.storage.session.set(put); } catch (e) { if (!full(e)) throw e; }
+  dlog("session.full", { keep: keepId });
+  await pruneJobs(keepId, 0);
+  try { return await chrome.storage.session.set(put); } catch (e) { if (!full(e)) throw e; }
+  await self.DSCache.shrinkRows(0.5);
+  return chrome.storage.session.set(put);
+}
 async function saveCacheCtx(id, ctx) {
   if (!ctx) return;
   const payload = {
@@ -123,6 +142,8 @@ async function patchJob(id, patch) {
       patch.words = w;
       patch.stats = Object.assign({}, job.stats || {}, { searchesRun: ((job.stats && job.stats.searchesRun) || 0) + 1 });
     }
+    // A pass this search doesn't have (a late or malformed message) changes nothing.
+    if (patch.passDone && !(patch.passDone.i >= 0 && patch.passDone.i < (job.passes || []).length)) delete patch.passDone;
     if (patch.passDone) {
       const pd = patch.passDone;
       delete patch.passDone;
@@ -187,7 +208,20 @@ async function patchJob(id, patch) {
     if (ctxDirty && ctx) await saveCacheCtx(id, ctx);
     Object.assign(job, patch, { updated: Date.now() });
     if (patch.status === "done" || patch.status === "error") job.outlookHidden = false;
-    await chrome.storage.session.set({ [jobKey(id)]: job });
+    const { rows, ...meta } = job;
+    const put = { [jobKey(id)]: meta };
+    if ("rows" in patch) put[rowsKey(id)] = rows || [];
+    try {
+      await setSession(put, id);
+    } catch (e) {
+      // Too many results to keep in memory: end the search with what is already saved, and say why.
+      dlog("session.tooBig", { id, rows: (rows || []).length, error: String((e && e.message) || e) });
+      // cancelled: progress already on its way from the Outlook tab can't turn it back into "running".
+      Object.assign(meta, { status: "error", cancelled: true, error: "Too many results to keep in the browser\u2019s memory. Narrow the search (more words, a person or a date) and search again.", finished: Date.now() });
+      await chrome.storage.session.set({ [jobKey(id)]: meta }).catch(() => {});
+      if (job.outlookTabId) chrome.tabs.sendMessage(job.outlookTabId, { type: "cancelCollect", jobId: id }).catch(() => {});
+      Object.assign(job, meta);
+    }
     if (job.status === "done" || job.status === "error") {
       activeOutlookJobs.delete(job.outlookTabId);
     }
@@ -205,12 +239,14 @@ async function patchJob(id, patch) {
   });
   return next;
 }
-async function pruneJobs() {
+// Keeps the `keep` most recent searches' results (memory only), never a running one or `keepId`.
+async function pruneJobs(keepId, keep) {
+  keep = keep == null ? 5 : keep;
   const all = await chrome.storage.session.get(null);
-  const jobs = Object.entries(all).filter(([k]) => k.startsWith("job:"))
+  const jobs = Object.entries(all).filter(([k, v]) => k.startsWith("job:") && v && v.id !== keepId && v.status !== "running")
     .sort((a, b) => (b[1].started || 0) - (a[1].started || 0));
-  const old = jobs.slice(5).map(([k]) => k);
-  if (old.length) await chrome.storage.session.remove(old.concat(old.map((k) => ctxKey(k.slice(4)))));
+  const old = jobs.slice(keep).map(([k]) => k.slice(4));
+  if (old.length) await chrome.storage.session.remove(old.flatMap((id) => [jobKey(id), rowsKey(id), ctxKey(id)]));
 }
 
 // ---------- Outlook tab ----------
@@ -260,18 +296,48 @@ async function findOutlookTab(preferId, settings, onWait) {
 // Track which Outlook tab is currently running which job so tab-close can fail fast.
 const activeOutlookJobs = new Map(); // outlookTabId -> jobId
 
+// The mailbox a tab shows: its address (personal or a shared mailbox) and who is signed in
+// ("outlook.office.com/me#marie tremblay"). The account part is left out when the tab can't tell yet.
+// A tab that just loaded may not show the name yet: it is waited for (up to ~3 s) while Outlook's
+// account control is still drawing, and the last name seen in that tab is used if it never comes, so
+// the same mailbox doesn't get two identities (two search IDs, two caches) a few seconds apart.
+async function mailboxOfTab(t) {
+  const base = self.DSCache.mailboxId(t.url);
+  let account = "", pageId = "";
+  for (let i = 0; i < 7 && !account; i++) {
+    const r = await Promise.race([ping(t.id), sleep(1500).then(() => null)]);
+    account = r && typeof r.account === "string" ? r.account.trim().toLowerCase().slice(0, 120) : "";
+    pageId = (r && r.pageId) || pageId;
+    if (account || !r || !r.accountPending) break;
+    await sleep(450);
+  }
+  const key = "acct:" + t.id;
+  if (account) chrome.storage.session.set({ [key]: { base, account, pageId } }).catch(() => {});
+  else {
+    // Only a name seen in this same page load (same address): after an account switch Outlook reloads.
+    const seen = (await chrome.storage.session.get(key).catch(() => ({})))[key];
+    if (seen && seen.base === base && pageId && seen.pageId === pageId) account = seen.account;
+  }
+  return account ? base + "#" + account : base;
+}
+// Same mailbox, unless both say who is signed in and they differ (or the addresses differ).
+function sameMailbox(a, b) {
+  const [ua, aa] = String(a || "").split("#"), [ub, ab] = String(b || "").split("#");
+  return ua === ub && (!aa || !ab || aa === ab);
+}
 async function resolveMailboxForId(sourceTabId, settings) {
   if (sourceTabId) {
     try {
       const t = await chrome.tabs.get(sourceTabId);
-      if (t && OUTLOOK_RE.test(t.url || "")) return self.DSCache.mailboxId(t.url);
+      if (t && OUTLOOK_RE.test(t.url || "")) return mailboxOfTab(t);
     } catch (e) { /* ignore */ }
   }
   const tabs = await chrome.tabs.query({ url: OUTLOOK_PATTERNS });
   const mail = tabs.find((t) => /\/mail\b/.test(t.url)) || tabs[0];
-  if (mail && mail.url) return self.DSCache.mailboxId(mail.url);
+  if (mail && mail.url) return mailboxOfTab(mail);
   return self.DeepSearch.sanitizeOutlookHost(settings.outlookHost).replace(/^outlook\.(office365|cloud)\./, "outlook.office.") + "/me";
 }
+const OTHER_ACCOUNT = "Outlook now shows another account or mailbox than the one this search was started in. Search again from that Outlook tab.";
 
 // ---------- repeat-search cache ----------
 const cacheCtx = new Map(); // jobId -> { mailbox, prep, seenThisRun, passState, days }
@@ -333,7 +399,9 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
   const settings = await getSettings();
   const mailbox = await resolveMailboxForId(sourceTabId, settings);
   const id = self.DeepSearch.searchId({ raw, history: !!history, folder, fuzzy, mailbox,
-    slice: history ? (Number(settings.historyYears) || 3) + settings.sliceBy : "" }); // another split setting is another search
+    slice: history ? (Number(settings.historyYears) || 3) + settings.sliceBy : "", // another split setting is another search
+    // "Any of your words" asked for is another search: a plain search never shows its wider results.
+    settings: self.DeepSearch.searchConfig(settings) + (anyWords ? "|any" : "") });
   const reportUrl = chrome.runtime.getURL("report.html?job=" + id);
 
   // Record in encrypted local search history (auto-pruned by cacheDays).
@@ -374,14 +442,16 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
 
   const { query, targets } = self.DeepSearch.buildTargets(raw, settings);
   const years = history ? Number(settings.historyYears) || 3 : 0;
-  const passes = self.DeepSearch.buildPasses(raw, settings, { history: years, fuzzy });
+  // A date that doesn't exist (2026-02-31) is not searched: Outlook would quietly search another period.
+  const badDates = query.badDates || [];
+  const passes = badDates.length ? [] : self.DeepSearch.buildPasses(raw, settings, { history: years, fuzzy });
   // After the search, one search per word family (word, forms, synonyms, typos) limited to the emails
   // found: which emails contain a word that doesn't show in their row.
   const wordChecks = settings.checkWords === false ? [] : self.DeepSearch.wordFamilies(raw, settings, { fuzzy });
   // Words (and phrases) to look for in attachments once the search is done, when they don't show.
   // Extra searches, so only when turned on in Settings, or when the form leaves out emails whose words
   // are only in an attachment ("Include when found in attachment" unticked): that needs to know which.
-  const attachChecks = !(settings.checkAttachments === true || (form && form.inAttach === false)) || /\bhasattachments?\s*:\s*(no|false)\b/i.test(raw) ? [] :
+  const attachChecks = !passes.length || !(settings.checkAttachments === true || (form && form.inAttach === false)) || /\bhasattachments?\s*:\s*(no|false)\b/i.test(raw) ? [] :
     Array.from(new Set(query.explain.filter((e) => /^(word|must)$/.test(e.kind) && (!/:/.test(e.text)))
       .map((e) => e.text.replace(/^"|"$/g, "").trim()).filter((t) => t.length >= 3 && !/[*"]/.test(t))))
       .slice(0, 4).map((t) => ({ term: t, kql: "(" + passes[0].kql + ') AND body:"' + t + '"' }));
@@ -404,7 +474,7 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
   // Only one search can drive the Outlook tab: stop any search still running before starting this one.
   await cancelRunningJobs();
   await patchJob(id, {
-    id, raw, kql: query.kql, passes, suggestions, folder, form: form || null, formAt: Date.now(), cancelled: false,
+    id, raw, kql: query.kql, passes, suggestions, folder, form: form || null, formAt: Date.now(), cancelled: false, mailbox,
     status: "running", phase: "start", progress: 2, outlookHidden: false,
     count: 0, rows: [], started: Date.now(), finished: null, error: null,
     truncated: false, fallbacks: [], outlookCorrected: null, cache: null, history: years, fuzzy, force: !!force,
@@ -415,11 +485,13 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
     max: years ? Math.max(600, Number(settings.maxResults) || 300) : Number(settings.maxResults) || 300
   });
   if (!passes.length) {
-    await patchJob(id, { status: "error", error: query.local && query.local.length
+    await patchJob(id, { status: "error", error: badDates.length
+      ? "\u201c" + badDates.join("\u201d, \u201c") + "\u201d " + (badDates.length > 1 ? "aren't real dates" : "isn't a real date") + " (YYYY-MM-DD). Fix it and search again."
+      : query.local && query.local.length
       ? "Outlook can't search for text inside words on its own. Add at least one whole word, a person or a date, and the results page will then keep only emails containing \u201c" + query.local.join("\u201d, \u201c") + "\u201d."
       : "Nothing to search for. Add a word, a person or a date." });
   }
-  pruneJobs();
+  await pruneJobs(id).catch(() => {});
 
   const activateReport = !passes.length;
   let reportTab;
@@ -482,7 +554,7 @@ async function runCollect(id, sourceTabId, settings) {
   let probe = null;
   if (settings.cache !== false) {
     try {
-      const mailbox = await resolveMailboxForId(sourceTabId, settings);
+      const mailbox = job.mailbox || await resolveMailboxForId(sourceTabId, settings);
       // "Any of your words" left as a suggestion: what it found on an earlier run isn't shown unless asked.
       const prep = await self.DSCache.prepare(mailbox, job.passes, { hide: (p) => p.id === "any" && p.suggestOnly && !job.anyWords });
       const ctx = { mailbox, prep, seenThisRun: new Set(), passState: {}, days: Number(settings.cacheDays) || 30 };
@@ -540,6 +612,23 @@ async function runCollect(id, sourceTabId, settings) {
     return;
   }
   dlog("contentReady", { id, ready });
+  // The tab must still show the mailbox and account the search was started for (and cached under).
+  try {
+    const now = await mailboxOfTab(await chrome.tabs.get(tabId));
+    if (job.mailbox && !sameMailbox(job.mailbox, now)) {
+      dlog("collect.otherAccount", { id });
+      await patchJob(id, { status: "error", error: OTHER_ACCOUNT });
+      return;
+    }
+    // Started with no Outlook tab open (or before it showed who is signed in): from here on the search
+    // belongs to that account, and what it finds is remembered under it, like any later search.
+    if (now !== job.mailbox && /#/.test(now) && !/#/.test(job.mailbox || "")) {
+      job.mailbox = now;
+      await patchJob(id, { mailbox: now });
+      const ctx = cacheCtx.get(id);
+      if (ctx) { ctx.mailbox = now; await saveCacheCtx(id, ctx); }
+    }
+  } catch (e) { /* tab gone: the collect below reports it */ }
   // Always strict to loose. (Running first the pass that found the most last time put "Any of your
   // words" first on repeat searches: being the loosest, it always finds the most, and its loose
   // matches then filled the "Collect up to" limit before the strict passes ran.)
@@ -571,6 +660,10 @@ async function openResult({ jobId, key }) {
   await chrome.windows.update(tab.windowId, { focused: true });
   dlog("openResult.opened", { tabId });
   if (!(await waitForContent(tabId, 45000))) { dlog("openResult.notReady", { tabId }); return { ok: false, error: "Outlook isn't ready." }; }
+  // An email is opened only in the account it was found in.
+  if (job.mailbox && !sameMailbox(job.mailbox, await mailboxOfTab(await chrome.tabs.get(tabId)))) {
+    return { ok: false, error: "This email was found in another account or mailbox than the one Outlook shows now." };
+  }
   try {
     const pass = row && job.passes && job.passes[row.pass];
     const res = await chrome.tabs.sendMessage(tabId, { type: "openRow", key, row, kql: pass ? pass.kql : job.kql });
@@ -604,6 +697,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.storage.session.remove("acct:" + tabId).catch(() => {});
   const jobId = activeOutlookJobs.get(tabId);
   if (jobId) {
     activeOutlookJobs.delete(tabId);
@@ -618,6 +712,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }).catch(() => {});
 });
 
+const clipKey = (k) => self.DeepSearch.clipKey(k); // shared with the content script (query.js)
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || (sender && sender.id && sender.id !== chrome.runtime.id)) return;
   if (msg.type === "startJob" || msg.type === "deepSearch") {
@@ -655,7 +750,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === "jobProgress" && typeof msg.jobId === "string" && msg.patch && typeof msg.patch === "object") {
     // Allowlist fields from content-script progress updates so a compromised page cannot inject arbitrary job state.
-    const rawPt = msg.patch;
+    // Who may report what: the results page (an extension page, also when docked in Outlook) only
+    // that Outlook stopped answering; everything else comes from the content script of the Outlook tab
+    // running this search, and from no other tab.
+    const fromPage = typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL(""));
+    const rawPt = fromPage ? { status: msg.patch.status === "error" ? "error" : undefined, error: msg.patch.error } : msg.patch;
+    if (fromPage && !rawPt.status) return;
     const pt = {};
     if (typeof rawPt.phase === "string") pt.phase = rawPt.phase.slice(0, 40);
     if (typeof rawPt.status === "string" && /^(running|done|error)$/.test(rawPt.status)) pt.status = rawPt.status;
@@ -675,7 +775,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (Array.isArray(rawPt.fallbacks)) pt.fallbacks = rawPt.fallbacks.filter((n) => Number.isInteger(n) && n >= 0).slice(0, 40);
     if (Array.isArray(rawPt.newRows)) {
       pt.newRows = rawPt.newRows.filter((r) => r && typeof r === "object" && typeof r.key === "string").slice(0, 200).map((r) => ({
-        key: String(r.key).slice(0, 200),
+        key: clipKey(String(r.key)),
         from: String(r.from || "").slice(0, 300),
         subject: String(r.subject || "").slice(0, 500),
         preview: String(r.preview || "").slice(0, 800),
@@ -695,7 +795,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const d = rawPt.passDone;
       pt.passDone = {
         i: Number.isInteger(d.i) ? d.i : 0,
-        keys: Array.isArray(d.keys) ? d.keys.filter((k) => typeof k === "string").slice(0, 2000) : [],
+        keys: Array.isArray(d.keys) ? d.keys.filter((k) => typeof k === "string").slice(0, 2000).map(clipKey) : [],
         scanned: Number.isFinite(Number(d.scanned)) ? Math.max(0, Number(d.scanned)) : 0,
         queriesRun: Number.isFinite(Number(d.queriesRun)) ? Math.max(0, Number(d.queriesRun)) : 1,
         complete: !!d.complete,
@@ -712,13 +812,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       };
     }
     if (rawPt.wordDone && typeof rawPt.wordDone === "object" && typeof rawPt.wordDone.term === "string") {
-      const d = rawPt.wordDone, ks = (a) => Array.isArray(a) ? a.filter((k) => typeof k === "string").slice(0, 2000) : [];
+      const d = rawPt.wordDone, ks = (a) => Array.isArray(a) ? a.filter((k) => typeof k === "string").slice(0, 2000).map(clipKey) : [];
       pt.wordDone = { term: d.term.slice(0, 100), confirmed: ks(d.confirmed), absent: ks(d.absent), unknown: !!d.unknown };
     }
     if (rawPt.attachDone && typeof rawPt.attachDone === "object" && typeof rawPt.attachDone.term === "string") {
       const d = rawPt.attachDone;
       pt.attachDone = { term: d.term.slice(0, 100), unsupported: !!d.unsupported, unknown: !!d.unknown,
-        keys: Array.isArray(d.keys) ? d.keys.filter((k) => typeof k === "string").slice(0, 2000) : [] };
+        keys: Array.isArray(d.keys) ? d.keys.filter((k) => typeof k === "string").slice(0, 2000).map(clipKey) : [] };
     }
     const logKey = [pt.phase, pt.passIndex, pt.status, pt.error, pt.stoppedByUser].join("|");
     const worth = pt.status || pt.error || pt.passDone || pt.newRows || pt.fallbacks || logKeys.get(msg.jobId) !== logKey;
@@ -727,8 +827,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       newRows: pt.newRows ? pt.newRows.length : undefined, stopped: pt.stoppedByUser,
       passDone: pt.passDone ? { i: pt.passDone.i, scanned: pt.passDone.scanned, queries: pt.passDone.queriesRun, complete: pt.passDone.complete,
         earlyStop: pt.passDone.earlyStop, fallback: pt.passDone.fallback, skipped: pt.passDone.skipped } : undefined });
-    patchJob(msg.jobId, pt).then((j) => {
-      if ((pt.status === "done" || pt.status === "error") && self.DSLog) {
+    getJob(msg.jobId).then((cur) => {
+      if (!cur || (!fromPage && !(sender.tab && cur.outlookTabId === sender.tab.id))) {
+        dlog("progress.ignored", { id: msg.jobId, known: !!cur, tab: sender.tab && sender.tab.id, owner: cur && cur.outlookTabId });
+        return null;
+      }
+      return patchJob(msg.jobId, pt);
+    }).then((j) => {
+      if (j && (pt.status === "done" || pt.status === "error") && self.DSLog) {
         dlog("jobEnd", { id: msg.jobId, status: pt.status, count: j && j.count, error: pt.error });
       }
       sendResponse({ ok: true });
@@ -792,7 +898,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === "cacheClear") {
-    self.DSCache.clear().then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
+    (async () => {
+      await self.DSCache.clear();
+      if (self.DSLog && self.DSLog.clear) await self.DSLog.clear(); // debug builds only: the log holds search text
+      // Finished searches' results go too (memory only); a search still running keeps its own.
+      const all = await chrome.storage.session.get(null);
+      const ended = Object.entries(all).filter(([k, v]) => k.startsWith("job:") && !(v && v.status === "running")).map(([k]) => k);
+      const accts = Object.keys(all).filter((k) => k.startsWith("acct:")); // who was signed in, per tab
+      if (accts.length) await chrome.storage.session.remove(accts);
+      if (ended.length) await chrome.storage.session.remove(ended.flatMap((k) => [k, rowsKey(k.slice(4)), ctxKey(k.slice(4))]));
+    })().then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
     return true;
   }
   if (msg.type === "getSettings") {

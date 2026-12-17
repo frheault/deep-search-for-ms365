@@ -64,15 +64,15 @@
     </div>
     <label class="check"><input type="checkbox" id="dimOutlook"><span>Grey out Outlook while searching
       <small>Prevents accidental clicks or typing while the search drives Outlook (Esc stops).</small></span></label>
-    <label class="check"><input type="checkbox" id="checkAttachments"><span>Check which words are in attachments
-      <small>Runs an extra text-only check when a word is hidden in an email with an attachment.</small></span></label>
+    <label class="check"><input type="checkbox" id="checkAttachments"><span>Check which words are likely in attachments
+      <small>Off by default. One extra search per word (up to four), over the first step's emails: a word Outlook finds but not in the email's text is most likely in its attachment.</small></span></label>
     <label class="check"><input type="checkbox" id="serverFilters"><span>Send Has attachment / Unread / Flagged / Important to Outlook
       <small>Off by default so you can untick those filters on the results page without searching again.</small></span></label>
   </section>
 
   <section class="card" aria-labelledby="h-cache">
     <h2 id="h-cache">Speed and privacy</h2>
-    <p class="sub">All data stays local in your browser. Repeat index stores HMAC-SHA-256 hashes only; email text stays in memory until your browser closes. Use "Forget everything now" to erase local storage.</p>
+    <p class="sub">All data stays local in your browser. Repeat index stores HMAC-SHA-256 hashes only; email text stays in memory until your browser closes. "Forget searches now" erases remembered searches, search history and past results; your saved searches and settings are kept.</p>
     <label class="check"><input type="checkbox" id="cache"><span>Remember searches to speed up repeats
       <small>Shows earlier results immediately and checks Outlook only for newer mail.</small></span></label>
     <div class="field">
@@ -85,7 +85,7 @@
     </div>
     <div class="field">
       <span>Stored locally<small id="cacheStats">&hellip;</small></span>
-      <span><button type="button" class="ds-btn" id="cacheClear">Forget everything now</button></span>
+      <span><button type="button" class="ds-btn" id="cacheClear">Forget searches now</button></span>
     </div>
   </section>
 

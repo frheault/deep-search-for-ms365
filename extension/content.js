@@ -7,6 +7,9 @@
   const BTN_ID = "m365-deep-search-btn";
   const MENU_ID = "m365-deep-search-menu";
   const HOST_ID = "m365-deep-search-panel";
+  // This page load: switching accounts reloads Outlook, so a name remembered for an older load of the
+  // tab is never taken for the account shown now.
+  const PAGE_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
   const BANNER_ID = "m365-deep-search-banner";
   const SEARCH_FAVICON = "data:image/svg+xml," + encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
@@ -428,15 +431,22 @@
   // ---------- collecting results for the report ----------
   const MONTHS = "jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|janv(ier)?|f\u00e9vr?(ier)?|mars|avr(il)?|mai|juin|juill?(et)?|ao\u00fbt|sept(embre)?|octobre|nov(embre)?|d\u00e9c(embre)?";
   const DATE_RE = new RegExp(String.raw`^(\d{1,2}\s*[:h]\s*\d{2}(\s?[AaPp]\.?[Mm]\.?)?|(mon|tue|wed|thu|fri|sat|sun|lun|mar|mer|jeu|ven|sam|dim)[a-z.]*,?(\s+(?:\d{1,2}(?:er)?\s+(?:${MONTHS})\.?|(?:${MONTHS})\.?\s+\d{1,2}|\d{1,2}[:/.-]\d{1,2}([:/.-]\d{2,4})?))?(\s+\d{1,2}\s*[:h]\s*\d{2}.*)?|yesterday|today|hier|aujourd.hui|\d{1,2}[/.-]\d{1,2}([/.-]\d{2,4})?|\d{4}-\d{2}-\d{2}|(?:${MONTHS})\.?\s+\d{1,2}(,\s*\d{4})?|\d{1,2}(?:er)?\s+(?:${MONTHS})\.?(\s+\d{4})?)$`, "i");
+  // Two independent 32-bit hashes (64 bits): only used for a row without Outlook's own ID
+  // (data-convid), where two different emails must not get the same key.
   function hashText(t) {
-    let h = 5381;
-    for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0;
-    return "h" + (h >>> 0).toString(36);
+    let h1 = 5381, h2 = 0x811c9dc5;
+    for (let i = 0; i < t.length; i++) {
+      const c = t.charCodeAt(i);
+      h1 = ((h1 << 5) + h1 + c) | 0;
+      h2 = Math.imul(h2 ^ c, 0x01000193);
+    }
+    return "h" + (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
   }
+  // Clipped the same way as in the background (query.js clipKey), so long IDs still match there.
   function rowKey(r) {
-    return r.getAttribute("data-convid") || r.getAttribute("data-item-id") ||
+    return self.DeepSearch.clipKey(r.getAttribute("data-convid") || r.getAttribute("data-item-id") ||
       (r.id && !/^\d+$/.test(r.id) ? "id:" + r.id : null) ||
-      hashText((r.getAttribute("aria-label") || "") + "|" + (r.innerText || r.textContent || ""));
+      hashText((r.getAttribute("aria-label") || "") + "|" + (r.innerText || r.textContent || "")));
   }
   function extractFolder(r, tail) {
     const attr = r.getAttribute("data-folder");
@@ -546,11 +556,27 @@
   // Outlook shows these once a search is applied (the "close search" button, the filter bar).
   // Use ARIA selectors and textContent (never document.body.innerText) to avoid layout reflows.
   function inSearchMode() {
-    if (document.querySelector('button[aria-label*="Close search" i], button[aria-label*="Fermer la recherche" i], button[aria-label*="Fermer larecherche" i], [aria-label*="Search tools" i], [aria-label*="Outils de recherche" i]')) {
+    if (document.querySelector('button[aria-label*="Close search" i], button[aria-label*="Exit search" i], button[aria-label*="Fermer la recherche" i], button[aria-label*="Quitter la recherche" i], button[aria-label*="Fermer larecherche" i], [aria-label*="Search tools" i], [aria-label*="Outils de recherche" i]')) {
       return true;
     }
-    const text = (document.body && document.body.innerText) || "";
-    return /fermer\s*l.?\s*recherche|close search|outils de recherche|search tools/i.test(text);
+    return /fermer\s*l.?\s*recherche|quitter la recherche|close search|exit search|outils de recherche|search tools/i.test(pageText());
+  }
+  // The page's text without the reading pane (an open email may well say "no results") and without
+  // our own panels: what Outlook itself says around the list.
+  function pageText() {
+    let text = (document.body && document.body.innerText) || "";
+    document.querySelectorAll("#ReadingPaneContainerId, [role='main'], #" + HOST_ID + ", #" + DOCK_ID).forEach((e) => {
+      const t = e.innerText;
+      if (t && t.length > 3) text = text.replace(t, " ");
+    });
+    return text;
+  }
+  // Text of Outlook's message-list area, where it says "We didn't find anything" (#EmptyState_MainMessage
+  // in #MailList) or "Showing results for…". Falls back to the page text above when the list area isn't found.
+  function listAreaText() {
+    const list = document.querySelector("#MailList");
+    const area = list && (list.closest("[role='complementary']") || list);
+    return area ? area.innerText || "" : pageText();
   }
   function isLoadingBusy() {
     const first = findRows()[0];
@@ -561,7 +587,11 @@
     return !!(el && el.offsetParent !== null && !el.closest("#" + HOST_ID) && !el.closest("#" + DOCK_ID));
   }
   function noResultsShown() {
-    const text = (document.body && document.body.innerText) || "";
+    // Outlook's own "nothing found" in the message list, and on screen (the reading pane has an empty
+    // state of its own, "Select an item to read").
+    const empty = document.querySelector("#MailList #EmptyState_MainMessage");
+    if (empty && empty.offsetParent !== null && !findRows().length) return true;
+    const text = listAreaText();
     // Outlook found nothing for our words and listed a "corrected" search instead: not our results.
     if (self.DeepSearch.outlookCorrection(text)) return true;
     if (findRows().length) return false;
@@ -596,7 +626,8 @@
       .grip { position: absolute; left: 0; right: 0; top: 0; height: 6px; cursor: ns-resize; touch-action: none; z-index: 1; }
       .grip::after { content: ""; position: absolute; left: 50%; top: 2px; width: 32px; height: 3px; margin-left: -16px;
         border-radius: 2px; background: var(--ds-stroke1); opacity: 0; transition: opacity .1s; }
-      .d:hover .grip::after { opacity: 1; }
+      .d:hover .grip::after, .grip:focus-visible::after { opacity: 1; }
+      .grip:focus-visible { outline: 2px solid var(--ds-brand); outline-offset: -2px; }
       .bar { height: ${DOCK_BAR}px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; flex: none;
         color: var(--ds-fg1); border-bottom: 1px solid var(--ds-stroke2); }
       .bar svg.logo { width: 16px; height: 16px; fill: var(--ds-brand-fg); }
@@ -622,7 +653,9 @@
       .d.min .bar { border-bottom: 0; }
     `;
     const dockSvg = (d, attrs) => self.DSIcons.svg(20, d, attrs);
-    const grip = dom("div", { class: "grip", title: "Drag to resize" });
+    // Also a keyboard control: Tab to it, then Up/Down (Page Up/Down for big steps).
+    const grip = dom("div", { class: "grip", title: "Drag to resize (or Up/Down arrows)", role: "separator", tabindex: "0",
+      "aria-orientation": "horizontal", "aria-label": "Resize the Deep Search panel" });
     const bar = dom("div", { class: "bar" }, [
       dockSvg("M13.73 14.44a6.5 6.5 0 1 1 .7-.7l3.42 3.4a.5.5 0 0 1-.63.77l-.07-.06zm-.71-.71A5.5 5.5 0 0 0 15 9.5a5.5 5.5 0 1 0-1.98 4.23", { class: "logo", "aria-hidden": "true" }),
       dom("b", { text: "Deep Search" }),
@@ -642,7 +675,7 @@
     const disposeTheme = self.DSTheme.apply(host, { system: outlookShade });
     const d = { host, box, frame, jobId: null, height: dockClamp(Math.round(window.innerHeight * 0.5)), min: false, ready: null, disposeTheme };
     box.style.height = d.height + "px";
-    try { chrome.storage.local.get("dockHeight", (s) => { if (s && s.dockHeight) { d.height = dockClamp(s.dockHeight); if (!d.min) box.style.height = d.height + "px"; } }); } catch (e) { /* ignore */ }
+    try { chrome.storage.local.get("dockHeight", (s) => { if (s && s.dockHeight) { d.height = dockClamp(s.dockHeight); if (!d.min) box.style.height = d.height + "px"; syncGrip(); } }); } catch (e) { /* ignore */ }
     const setMin = (m) => {
       if (m) box.style.setProperty("--ds-dock-h", Math.max(0, d.height - DOCK_BAR) + "px");
       d.min = m; box.classList.toggle("min", m); if (!m) box.style.height = d.height + "px";
@@ -655,10 +688,24 @@
       else if (a === "popout") { try { chrome.runtime.sendMessage({ type: "popOutReport", jobId: d.jobId }); } catch (er) { /* ignore */ } }
       else if (a === "close") closeDock(true);
     });
+    const syncGrip = () => {
+      grip.setAttribute("aria-valuenow", String(d.height));
+      grip.setAttribute("aria-valuemin", String(dockClamp(0)));
+      grip.setAttribute("aria-valuemax", String(dockClamp(1e6)));
+    };
+    syncGrip();
+    grip.addEventListener("keydown", (e) => {
+      const step = { ArrowUp: 40, ArrowDown: -40, PageUp: 160, PageDown: -160 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      setMin(false);
+      d.height = dockClamp(d.height + step); box.style.height = d.height + "px"; syncGrip();
+      try { chrome.storage.local.set({ dockHeight: d.height }); } catch (er) { /* ignore */ }
+    });
     grip.addEventListener("pointerdown", (e) => {
       grip.setPointerCapture(e.pointerId);
       setMin(false);
-      const move = (ev) => { d.height = dockClamp(window.innerHeight - ev.clientY); box.style.height = d.height + "px"; };
+      const move = (ev) => { d.height = dockClamp(window.innerHeight - ev.clientY); box.style.height = d.height + "px"; syncGrip(); };
       const up = () => {
         grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up);
         try { chrome.storage.local.set({ dockHeight: d.height }); } catch (er) { /* ignore */ }
@@ -1247,10 +1294,10 @@
       dlog("pass.waited", { i, ok: wr.ok, timedOut: !!wr.timedOut, unchanged: wr.unchanged, answered: !!wr.answered, seenRequests: searchReqs.length, ms: Date.now() - passT0, rows: findRows().length, noResults: noResultsShown(), path: location.pathname,
         // What Outlook shows when there is no list, to learn its "empty" wording.
         // Lines that could be Outlook's "empty" message, to learn its real wording.
-        emptyHints: findRows().length ? undefined : String((document.body && document.body.innerText) || "").split(/\n+/)
+        emptyHints: findRows().length ? undefined : String(listAreaText()).split(/\n+/)
           .map((x) => x.trim()).filter((x) => x.length > 3 && x.length < 160 && /r[ée]sultat|trouv|aucun|result|found|nothing|essay|try|search|recherch/i.test(x)).slice(0, 12) });
       if (!wr.ok) return;
-      const corrected = self.DeepSearch.outlookCorrection((document.body && document.body.innerText) || "");
+      const corrected = self.DeepSearch.outlookCorrection(listAreaText());
       if (corrected) { dlog("pass.corrected", { i, corrected }); report(jobId, { outlookCorrected: corrected.slice(0, 120) }); }
       if (!wr.unchanged || /\/search\b/i.test(location.pathname)) searchEntered = true;
       // Never scrape the user's unrelated Inbox/folder if Outlook didn't transition to search results.
@@ -1647,7 +1694,12 @@
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg || (sender && sender.id && sender.id !== chrome.runtime.id)) return;
     if (msg.type === "ping") {
-      sendResponse({ ok: true, hasSearch: !!findSearchInput(), hasRows: findRows().length > 0 });
+      // account: who is signed in to this tab, so two accounts on the same Outlook address never share
+      // remembered results, and a search never runs in another account than the one it was started for.
+      // accountPending: Outlook's account control is there but hasn't drawn the name yet (just loaded).
+      const account = myDisplayName();
+      sendResponse({ ok: true, hasSearch: !!findSearchInput(), hasRows: findRows().length > 0, account, pageId: PAGE_ID,
+        accountPending: !account && !!document.querySelector("#owa-me-control-container, [data-automation-id='meControl'], #O365_MainLink_Me") });
       return;
     }
     if (msg.type === "collect") {

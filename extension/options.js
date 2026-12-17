@@ -60,7 +60,7 @@
   }
   showStats();
   $("cacheClear").addEventListener("click", () => {
-    chrome.runtime.sendMessage({ type: "cacheClear" }, () => { showStats(); $("status").textContent = "Remembered searches forgotten"; });
+    chrome.runtime.sendMessage({ type: "cacheClear" }, () => { showStats(); $("status").textContent = "Forgotten (saved searches and settings kept)"; });
   });
 
   // Theme, layout, and card grouping apply at once, so you can see them before saving.
@@ -107,6 +107,15 @@
       cache: $("cache").checked,
       cacheDays: Number($("cacheDays").value)
     }, () => {
+      // The browser refuses an item over its sync limit (8 KB: a long synonym list): say so, don't say "Saved".
+      const err = chrome.runtime.lastError;
+      if (err) {
+        $("status").style.color = "var(--ds-danger)";
+        $("status").textContent = /quota/i.test(err.message || "")
+          ? "Not saved: the settings are too large for browser sync (shorten your synonym list)."
+          : "Not saved: " + (err.message || "the browser refused the settings.");
+        return;
+      }
       $("status").style.color = "";
       $("status").textContent = "Saved";
       setTimeout(() => ($("status").textContent = ""), 1800);
