@@ -3,13 +3,12 @@
 (function (root) {
   "use strict";
   const DS = root.DeepSearch || (typeof require !== "undefined" ? require("./query.js") : null);
+  const Shared = root.DSShared || (typeof require !== "undefined" ? require("./shared.js") : null);
 
   const KIND_WEIGHT = { exact: 1, fix: 0.95, form: 0.8, stem: 0.6, part: 0.5, fuzzy: 0.45 };
   const KIND_LABEL = { exact: "exact", fix: "did you mean", form: "other form", stem: "same root", part: "part of a word", fuzzy: "typo" };
 
-  function norm(t) {
-    return String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-  }
+  const norm = Shared.norm;
   const maxTypos = (t) => DS.maxTypos(t);
   function esc(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

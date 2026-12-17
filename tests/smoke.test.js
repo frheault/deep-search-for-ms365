@@ -57,7 +57,7 @@ async function test(name, fn) {
   for (const [file, selectors] of [
     ["popup.html", ["#qHistory"]],
     ["options.html", ["#sliceBy"]],
-    ["report.html", ["#tbody", "#flag_important"]]
+    ["report.html", ["#cardsView", "#flag_important"]]
   ]) {
     await test(`extension/${file} loads and renders ${selectors.join(", ")} without page errors`, async () => {
       const p = await ctx.newPage();

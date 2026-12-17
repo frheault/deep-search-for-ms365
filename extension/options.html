@@ -22,52 +22,8 @@
         <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
       </div>
     </div>
-    <div class="field">
-      <span id="l-layout">Results layout<small>Outlook-native grouped cards (default) or compact sortable table.</small></span>
-      <div class="seg" role="radiogroup" aria-labelledby="l-layout">
-        <label><input type="radio" name="resultsLayout" value="cards"><span>Grouped cards</span></label>
-        <label><input type="radio" name="resultsLayout" value="table"><span>Compact table</span></label>
-      </div>
-    </div>
-    <div class="field">
-      <span id="l-group">Default card grouping<small>Applies to the Grouped cards layout.</small></span>
-      <select id="groupBy" aria-labelledby="l-group">
-        <option value="band">Relevance band (default)</option>
-        <option value="year">Year</option>
-        <option value="folder">Folder</option>
-        <option value="none">Flat list</option>
-      </select>
-    </div>
-    <div class="field">
-      <span id="l-rw">Results open in<small>Bottom panel keeps Outlook visible while searching.</small></span>
-      <select id="reportMode" aria-labelledby="l-rw">
-        <option value="dock">Panel at the bottom of Outlook (recommended)</option>
-        <option value="window">Separate window</option>
-        <option value="tab">New tab</option>
-      </select>
-    </div>
-    <div class="field">
-      <span id="l-pw">Search menu width<small>Panel under Outlook's search bar</small></span>
-      <select id="panelWidth" aria-labelledby="l-pw">
-        <option value="420">Narrow (420 px)</option>
-        <option value="540">Normal (540 px)</option>
-        <option value="720">Wide (720 px)</option>
-      </select>
-    </div>
-    <div class="field">
-      <span id="l-msg">Loading messages</span>
-      <div class="seg" role="radiogroup" aria-labelledby="l-msg">
-        <label><input type="radio" name="loadingMessages" value="tips"><span>Search tips</span></label>
-        <label><input type="radio" name="loadingMessages" value="playful"><span>Playful</span></label>
-        <label><input type="radio" name="loadingMessages" value="off"><span>Status only</span></label>
-      </div>
-    </div>
-    <label class="check"><input type="checkbox" id="dimOutlook"><span>Grey out Outlook while searching
-      <small>Prevents accidental clicks or typing while the search drives Outlook (Esc stops).</small></span></label>
     <label class="check"><input type="checkbox" id="checkAttachments"><span>Check which words are likely in attachments
       <small>Off by default. One extra search per word (up to four), over the first step's emails: a word Outlook finds but not in the email's text is most likely in its attachment.</small></span></label>
-    <label class="check"><input type="checkbox" id="serverFilters"><span>Send Has attachment / Unread / Flagged / Important to Outlook
-      <small>Off by default so you can untick those filters on the results page without searching again.</small></span></label>
   </section>
 
   <section class="card" aria-labelledby="h-cache">
@@ -113,7 +69,7 @@
   </section>
 
   <section class="card" aria-labelledby="h-results">
-    <h2 id="h-results">Results &amp; targets</h2>
+    <h2 id="h-results">Results &amp; Outlook</h2>
     <div class="field">
       <span>Collect up to</span>
       <select id="maxResults">
@@ -149,13 +105,6 @@
         <option value="outlook.live.com">outlook.live.com (personal)</option>
       </select>
     </div>
-    <label class="check"><input type="checkbox" id="t_m365"><span>Also open Microsoft 365 search in a tab
-      <small>Files, sites and people</small></span></label>
-    <label class="check"><input type="checkbox" id="t_sharepoint"><span>Also open SharePoint search in a tab</span></label>
-    <div class="field">
-      <span>SharePoint address</span>
-      <input id="sharepointHost" placeholder="contoso.sharepoint.com">
-    </div>
   </section>
 
   <div class="actions">
@@ -169,7 +118,10 @@
   <p class="fine">Deep Search is free. If it saves you time, you can
     <a href="https://buymeacoffee.com/frheault" target="_blank" rel="noopener noreferrer">buy me a coffee ☕</a>.</p>
 </main>
+<script src="shared.js"></script>
 <script src="theme.js"></script>
+<script src="linguistics.js"></script>
+<script src="outlook-parse.js"></script>
 <script src="query.js"></script>
 <script src="options.js"></script>
 </body>

@@ -32,7 +32,6 @@ async function test(name, fn) {
   if (swPromise) swPromise.catch(() => {});
   await ctx.route("https://outlook.office.com/**", (r) => r.fulfill({ contentType: "text/html", body: MOCK, headers: csp ? { "Content-Security-Policy": csp } : {} }));
   const sw = ctx.serviceWorkers()[0] || await swPromise;
-  await sw.evaluate(() => chrome.storage.sync.set({ resultsLayout: "table" })); // results are read from the table rows
   const errors = [];
   const ol = await ctx.newPage();
   ol.on("pageerror", (e) => errors.push("outlook: " + e.message));
@@ -55,7 +54,7 @@ async function test(name, fn) {
   await test("the results page loads inside the dock", () => assert.ok(frame && /embed=1/.test(frame.url()), frame && frame.url()));
   await test("results show up in the dock", async () => {
     await frame.waitForSelector("#results:not([hidden])", { timeout: 60000 });
-    assert.ok((await frame.$$("#tbody tr")).length >= 5);
+    assert.ok((await frame.$$("#cardsView .gn-card[data-key]")).length >= 5);
   });
   await test("the Outlook tab stays the visible tab", async () => assert.strictEqual(await ol.evaluate(() => document.visibilityState), "visible"));
   await test("collapse and expand", async () => {
@@ -146,7 +145,7 @@ async function test(name, fn) {
   await sw.evaluate((x) => startJob({ raw: "budget", sourceTabId: x, history: false, force: true, form: { must: "budget", attachments: true, flagged: true } }), olId);
   const ff = await (async () => { for (let i = 0; i < 60; i++) { const x = ol.frames().find((y) => y.url().includes("report.html")); if (x) return x; await ol.waitForTimeout(250); } })();
   await ff.waitForSelector("#results:not([hidden]), #error:not([hidden])", { timeout: 30000 });
-  await ff.waitForFunction(() => document.getElementById("tbody") && document.getElementById("flagbar") && !document.getElementById("flagbar").hidden, null, { timeout: 30000 }).catch(() => {});
+  await ff.waitForFunction(() => document.getElementById("cardsView") && document.getElementById("flagbar") && !document.getElementById("flagbar").hidden, null, { timeout: 30000 }).catch(() => {});
   await test("Has attachment and Flagged are ticked for you, Unread and Important are not", async () => {
     const st = await ff.evaluate(() => ["attachment", "unread", "flagged", "important"].map((k) => document.getElementById("flag_" + k).checked));
     assert.deepStrictEqual(st, [true, false, true, false]);
@@ -213,7 +212,7 @@ async function test(name, fn) {
   })();
   await sw.evaluate((x) => startJob({ raw: "invoice", sourceTabId: x, history: false }), olId);
   const rp = await opened;
-  await test("falls back to a results window", async () => {
+  await test("falls back to a results tab", async () => {
     const info = rp ? "" : JSON.stringify({ pages: ctx.pages().map((x) => x.url()), jobs: await sw.evaluate(async () => Object.values(await chrome.storage.session.get(null)).filter((j) => j && j.raw).map((j) => [j.raw, j.status, j.cancelled, j.error, j.dock])) });
     assert.ok(rp, "no results page opened " + info);
   });

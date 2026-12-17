@@ -81,7 +81,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   f = await dockFrame();
   for (let n = 0; n < 600; n++) {
     const j = await job(id3);
-    const rows = await f.$$("#tbody tr:not(.divider), #cardsView [data-key]").catch(() => []); // whichever layout is on screen
+    const rows = await f.$$("#cardsView .gn-card[data-key]").catch(() => []);
     if (j && j.status === "running" && rows.length >= 4) break;
     if (j && j.status !== "running") break;
     await wait(150);
@@ -96,7 +96,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const rp = await ctx.newPage();
   await rp.goto(`chrome-extension://${extId}/report.html?job=${id1}`);
   await rp.waitForSelector("#results:not([hidden])");
+  await rp.click("#filtersToggle");
   await rp.click("#flag_attachment");
+  await rp.click("#filtersToggle");
   await wait(1500);
   await shot("raw-4-results-light.png", rp);
   await rp.close();

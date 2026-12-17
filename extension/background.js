@@ -1,24 +1,16 @@
 if (typeof importScripts === "function") {
-  importScripts("dict.js", "query.js", "cache.js");
+  importScripts("dict.js", "shared.js", "linguistics.js", "outlook-parse.js", "query.js", "cache.js");
   try { importScripts("debug.js"); } catch (e) { /* release build: no debug logging */ }
 }
 const logKeys = new Map(); // last progress state logged per job, so ticks don't flood the log
 const dlog = (ev, data) => { try { if (self.DSLog) self.DSLog.log("bg", ev, data); } catch (e) { /* never break the extension for a log */ } };
 
-const OUTLOOK_PATTERNS = [
-  "https://outlook.office.com/*",
-  "https://outlook.office365.com/*",
-  "https://outlook.cloud.microsoft/*",
-  "https://outlook.live.com/*"
-];
-// Exactly the hosts in manifest.json (host_permissions and content_scripts): on any other the content script can't run.
-const OUTLOOK_RE = /^https:\/\/outlook\.(office\.com|office365\.com|cloud\.microsoft|live\.com)\//;
+const OUTLOOK_PATTERNS = self.DSShared.OUTLOOK_PATTERNS;
+const OUTLOOK_RE = self.DSShared.OUTLOOK_RE;
 
 async function getSettings() {
   const stored = await chrome.storage.sync.get(null);
-  return Object.assign({}, self.DeepSearch.DEFAULTS, stored, {
-    targets: Object.assign({}, self.DeepSearch.DEFAULTS.targets, stored.targets || {})
-  });
+  return Object.assign({}, self.DeepSearch.DEFAULTS, stored);
 }
 
 // ---------- job state (kept in session storage so the report page can watch it) ----------
@@ -102,7 +94,7 @@ async function patchJob(id, patch) {
         else if (r.pass < old.pass) { old.pass = r.pass; old.fallback = old.fallback && r.fallback; }
       });
       patch.rows = rows;
-      patch.count = rows.filter((r) => !r.gone).length;
+      patch.count = rows.length;
       delete patch.newRows;
     }
     if (patch.attachDone) {
@@ -177,29 +169,14 @@ async function patchJob(id, patch) {
     }
     if ((patch.status === "done" || patch.status === "error") && ctx) {
       if (patch.status === "done") {
-        // Emails shown from memory that this run didn't see again.
-        // A step deliberately not run (a date split not needed, a step left as a suggestion) hides nothing.
-        const notRun = (ps) => ps && (ps.unneeded || ps.suggested);
-        const allRead = (job.passes || []).every((_, i) => ctx.passState[i] && (ctx.passState[i].complete || notRun(ctx.passState[i])));
-        // Only call an email gone if this run read every pass to the end and the email's date lies
-        // inside the range its pass actually covered this time.
-        const covered = (r) => {
-          const ps = ctx.passState[r.pass];
-          if (allRead && ps && ps.unneeded && r.ts) return true; // the steps that ran covered every date
-          return allRead && ps && ps.complete && r.ts && (ps.oldest == null || r.ts >= ps.oldest);
-        };
+        // Confirm any cached rows seen (or covered by early stop) in this run.
         const rows = patch.rows || job.rows || [];
-        patch.rows = rows.filter((r) => {
-          if (!r.cached || r.confirmed || ctx.seenThisRun.has(r.key)) {
-            if (r.cached && !r.confirmed && ctx.seenThisRun.has(r.key)) r.confirmed = "inferred";
-            return true;
-          }
-          if (r.cached === "related") return !covered(r); // unconfirmed guess: drop once we know
-          if (covered(r)) r.gone = true;                  // matched last time, not now
-          return true;
+        rows.forEach((r) => {
+          if (r.cached && !r.confirmed && ctx.seenThisRun.has(r.key)) r.confirmed = "inferred";
         });
-        patch.count = patch.rows.filter((r) => !r.gone).length;
-        patch.newCount = patch.rows.filter((r) => r.isNew).length;
+        patch.rows = rows;
+        patch.count = rows.length;
+        patch.newCount = rows.filter((r) => r.isNew).length;
         self.DSCache.prune(ctx.days).catch(() => {});
       }
       clearCacheCtx(id);
@@ -355,12 +332,8 @@ async function annotateRows(ctx, rows) {
   await self.DSCache.rememberRows(rows);
 }
 
-// How the results page is shown: "dock" (bottom panel inside the Outlook tab), "window" or "tab".
-function reportModeOf(settings) {
-  return settings.reportMode || (settings.reportInWindow === false ? "tab" : "dock");
-}
 // Shows the results page as a bottom dock in an Outlook tab. false if that tab can't host it
-// (no content script, or Outlook's page rules block the frame): the caller then opens a window.
+// (no content script, or Outlook's page rules block the frame): the caller then opens a tab.
 async function openDockIn(tabId, jobId) {
   if (!tabId) return false;
   try {
@@ -408,29 +381,21 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
   self.DSCache.recordHistory({ q: raw, form: form || null, history: !!history, folder, fuzzy }, settings.cacheDays)
     .catch((e) => console.warn("history", e));
 
-  const mode = reportModeOf(settings);
   const dockTab = dockTabId || sourceTabId;
-  // Leaving out attachment-only emails needs the attachment check: a finished search that didn't run it
-  // can't be shown again with that box unticked.
-  const needsAttach = (p) => !!(form && form.inAttach === false) && !(p && Array.isArray(p.attachChecks) && p.attachChecks.length);
-  // Deduplicate: if a report tab for this exact search ID is already open and not forced to refresh, focus it.
-  if (!force && !anyWords && !reportTabId && mode === "dock" && dockTab) {
-    // Dock mode: an identical, finished search is simply shown again in the dock.
+  // Deduplicate: an identical, finished search is shown again in the dock (or focused if already in a tab).
+  if (!force && !anyWords && !reportTabId) {
     const prev = await getJob(id);
-    if (prev && prev.status === "done" && !prev.stoppedByUser && (prev.count || 0) > 0 && !needsAttach(prev)) {
+    if (dockTab && prev && prev.status === "done" && !prev.stoppedByUser && (prev.count || 0) > 0) {
       await cancelRunningJobs(id); // showing another search here must not leave one running behind it
       // Same words, maybe other filters (Has attachment…): they only filter the results page, so the
       // finished search is reused, with this time's filters ticked.
       await patchJob(id, { form: form || null, formAt: Date.now(), reusedAt: Date.now() });
       if (await openDockIn(dockTab, id)) return id;
     }
-  } else if (!force && !anyWords && !reportTabId) {
     const existingTabs = await chrome.tabs.query({ url: reportUrl });
-    const existingJob = await getJob(id);
-    // A stopped, empty or failed report is not worth showing again: run the search anew.
-    const reusable = existingJob && (existingJob.status === "running" ||
-      (existingJob.status === "done" && !existingJob.stoppedByUser && (existingJob.count || 0) > 0 && !needsAttach(existingJob)));
-    dlog("dedupe", { id, tabs: existingTabs.length, status: existingJob && existingJob.status, stopped: existingJob && existingJob.stoppedByUser, count: existingJob && existingJob.count, reuse: !!(existingTabs.length && reusable) });
+    const reusable = prev && (prev.status === "running" ||
+      (prev.status === "done" && !prev.stoppedByUser && (prev.count || 0) > 0));
+    dlog("dedupe", { id, tabs: existingTabs.length, status: prev && prev.status, stopped: prev && prev.stoppedByUser, count: prev && prev.count, reuse: !!(existingTabs.length && reusable) });
     if (existingTabs.length && reusable) {
       await patchJob(id, { form: form || null, formAt: Date.now(), reusedAt: Date.now() });
       const tab = existingTabs[0];
@@ -440,7 +405,7 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
     }
   }
 
-  const { query, targets } = self.DeepSearch.buildTargets(raw, settings);
+  const query = self.DeepSearch.buildQuery(raw, settings);
   const years = history ? Number(settings.historyYears) || 3 : 0;
   // A date that doesn't exist (2026-02-31) is not searched: Outlook would quietly search another period.
   const badDates = query.badDates || [];
@@ -449,9 +414,8 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
   // found: which emails contain a word that doesn't show in their row.
   const wordChecks = settings.checkWords === false ? [] : self.DeepSearch.wordFamilies(raw, settings, { fuzzy });
   // Words (and phrases) to look for in attachments once the search is done, when they don't show.
-  // Extra searches, so only when turned on in Settings, or when the form leaves out emails whose words
-  // are only in an attachment ("Include when found in attachment" unticked): that needs to know which.
-  const attachChecks = !passes.length || !(settings.checkAttachments === true || (form && form.inAttach === false)) || /\bhasattachments?\s*:\s*(no|false)\b/i.test(raw) ? [] :
+  // Extra searches, so only when "Check which words are likely in attachments" is turned on in Settings.
+  const attachChecks = !passes.length || settings.checkAttachments !== true || /\bhasattachments?\s*:\s*(no|false)\b/i.test(raw) ? [] :
     Array.from(new Set(query.explain.filter((e) => /^(word|must)$/.test(e.kind) && (!/:/.test(e.text)))
       .map((e) => e.text.replace(/^"|"$/g, "").trim()).filter((t) => t.length >= 3 && !/[*"]/.test(t))))
       .slice(0, 4).map((t) => ({ term: t, kql: "(" + passes[0].kql + ') AND body:"' + t + '"' }));
@@ -462,7 +426,7 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
   // "Did you mean": words that aren't in the dictionary, with the closest common word (within 1 typo,
   // matching what the typo pass actually searches in Outlook).
   const suggestions = [];
-  const deaccent = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const deaccent = self.DSShared.norm;
   query.explain.filter((e) => /^(word|must|optional)$/.test(e.kind) && !/[\s:"*]/.test(e.text)).forEach((e) => {
     const fix = self.DeepSearch.suggest(e.text, 1)[0];
     if (fix && self.DeepSearch.lev(deaccent(fix), deaccent(e.text), 1) <= 1 && !suggestions.some((x) => x.word === e.text)) {
@@ -496,37 +460,27 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
   const activateReport = !passes.length;
   let reportTab;
   let docked = false;
-  if (mode === "dock" && !reportTabId && dockTab && passes.length) {
+  if (!reportTabId && dockTab) {
     docked = await openDockIn(dockTab, id);
     if (docked) await patchJob(id, { dock: true, dockTabId: dockTab });
   }
   if (docked) {
-    // Shown inside the Outlook tab: no extra tab or window.
+    // Shown inside the Outlook tab: no extra tab.
   } else if (reportTabId) {
     reportTab = await chrome.tabs.update(reportTabId, { url: reportUrl, active: activateReport });
   } else {
+    // Automatic fallback when the dock can't host the frame (e.g. Outlook CSP, or started outside Outlook).
     const existingTabs = await chrome.tabs.query({ url: reportUrl });
     if (existingTabs.length) {
       reportTab = await chrome.tabs.update(existingTabs[0].id, { url: reportUrl, active: activateReport });
       if (activateReport) await chrome.windows.update(reportTab.windowId, { focused: true }).catch(() => {});
     } else {
-      if (settings.reportInWindow !== false) {
-        // Own window, opened behind Outlook while searching so Outlook is never occluded or
-        // throttled; patchJob brings the results window to the front as soon as the search ends.
-        const win = await chrome.windows.create({ url: reportUrl, focused: activateReport, type: "normal" });
-        reportTab = win.tabs && win.tabs[0];
-      }
-      if (!reportTab) {
-        let index;
-        try { if (sourceTabId) index = (await chrome.tabs.get(sourceTabId)).index + 1; } catch (e) { /* ignore */ }
-        reportTab = await chrome.tabs.create({ url: reportUrl, active: activateReport, index });
-      }
+      let index;
+      try { if (sourceTabId) index = (await chrome.tabs.get(sourceTabId)).index + 1; } catch (e) { /* ignore */ }
+      reportTab = await chrome.tabs.create({ url: reportUrl, active: activateReport, index });
     }
   }
   if (reportTab) await patchJob(id, { reportTabId: reportTab.id });
-
-  // Extra places, opened as background tabs when chosen in Settings.
-  targets.filter((t) => t.id !== "outlook").forEach((t) => chrome.tabs.create({ url: t.url, active: false }));
 
   if (!passes.length) return id;
   runCollect(id, sourceTabId, settings).catch((e) =>
@@ -573,7 +527,7 @@ async function runCollect(id, sourceTabId, settings) {
       // Refresh / Retry: start from scratch. Nothing remembered is shown or used to stop early,
       // but this run's results are still saved for next time.
       if (job.force) {
-        prep.cachedRows = []; prep.relatedRows = []; prep.anyPrior = false; prep.priorAt = null;
+        prep.cachedRows = []; prep.anyPrior = false; prep.priorAt = null;
         prep.passes.forEach((p) => { p.knownKeys = []; p.canStop = false; p.prevNewest = null; p.prior = null; });
         passes = job.passes.map((p) => Object.assign({}, p, { known: [], canStop: false, prevNewest: null, since: 0 }));
       }
@@ -586,12 +540,12 @@ async function runCollect(id, sourceTabId, settings) {
         probe = self.DeepSearch.quickCheckFor(qi.map((i) => passes[i]), qi.map((i) => lastStepped[i]), sessionAt, Date.now());
       }
       await saveCacheCtx(id, ctx);
-      const shown = prep.cachedRows.concat(prep.relatedRows.filter((r) => !prep.cachedRows.some((c) => c.hk === r.hk)));
+      const shown = prep.cachedRows;
       // Show what we already know straight away; the search then confirms it and adds new mail.
       await patchJob(id, { rows: shown, count: shown.length,
         stats: { searchesRun: 0, emailsScanned: 0, cachedCount: shown.length },
-        cache: { prior: prep.anyPrior, priorAt: prep.priorAt, since: Math.max(0, ...passes.map((p) => p.since || 0)) || null, earlier: prep.cachedRows.length, related: prep.relatedRows.length } });
-      dlog("cachePrepared", { id, force: !!job.force, cachedRows: prep.cachedRows.length, relatedRows: prep.relatedRows.length,
+        cache: { prior: prep.anyPrior, priorAt: prep.priorAt, since: Math.max(0, ...passes.map((p) => p.since || 0)) || null, earlier: prep.cachedRows.length } });
+      dlog("cachePrepared", { id, force: !!job.force, cachedRows: prep.cachedRows.length,
         passes: prep.passes.map((p) => ({ prior: !!p.prior, priorKeys: p.prior ? p.prior.k.length : 0, complete: p.prior ? !!p.prior.c : null, canStop: p.canStop, known: p.knownKeys.length })) });
     } catch (e) { console.warn("cache unavailable", e); dlog("cacheError", e); }
   } else dlog("cacheOff", { id });
@@ -712,7 +666,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }).catch(() => {});
 });
 
-const clipKey = (k) => self.DeepSearch.clipKey(k); // shared with the content script (query.js)
+const clipKey = self.DSShared.clipKey;
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || (sender && sender.id && sender.id !== chrome.runtime.id)) return;
   if (msg.type === "startJob" || msg.type === "deepSearch") {
@@ -857,10 +811,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === "popOutReport" && msg.jobId && sender.tab) {
     const fromTab = sender.tab.id;
-    chrome.windows.create({ url: chrome.runtime.getURL("report.html?job=" + encodeURIComponent(msg.jobId)), focused: true, type: "normal" })
-      .then((win) => {
+    chrome.tabs.create({ url: chrome.runtime.getURL("report.html?job=" + encodeURIComponent(msg.jobId)), active: true, index: sender.tab.index + 1 })
+      .then((tab) => {
         chrome.tabs.sendMessage(fromTab, { type: "closeDock" }).catch(() => {});
-        return patchJob(msg.jobId, { dock: false, reportTabId: win.tabs && win.tabs[0] && win.tabs[0].id });
+        return patchJob(msg.jobId, { dock: false, reportTabId: tab && tab.id });
       }).catch((e) => dlog("popOut.error", e));
     return;
   }
@@ -894,7 +848,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === "cacheStats") {
-    self.DSCache.stats().then(sendResponse).catch(() => sendResponse({ searches: 0, parts: 0, history: 0, bytes: 0, rowsInMemory: 0 }));
+    self.DSCache.stats().then(sendResponse).catch(() => sendResponse({ searches: 0, history: 0, bytes: 0, rowsInMemory: 0 }));
     return true;
   }
   if (msg.type === "cacheClear") {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Deep Search for Outlook",
-  "version": "4.0.6",
+  "version": "4.0.7",
   "description": "Advanced, typo-tolerant search for Outlook on the web, with a ranked and highlighted results page.",
   "icons": {
     "16": "icons/icon16.png",
@@ -45,7 +45,7 @@
         "https://outlook.cloud.microsoft/*",
         "https://outlook.live.com/*"
       ],
-      "js": ["icons.js", "theme.js", "query.js", "form.js", "content.js"],
+      "js": ["shared.js", "icons.js", "theme.js", "linguistics.js", "outlook-parse.js", "query.js", "form.js", "outlook-dom.js", "outlook-ui.js", "content.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
     }

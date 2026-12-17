@@ -72,11 +72,12 @@ test("form filters can be left out of the query (the results page applies them)"
   assert.strictEqual(D.formToQuery(f, { flags: false }), "+budget");
   assert.strictEqual(D.formToQuery(f), "+budget hasattachments:yes isread:no isflagged:yes importance:high");
   assert.strictEqual(D.formToQuery(f, { flags: true }), D.formToQuery(f));
-  assert.strictEqual(D.DEFAULTS.serverFilters, false);
 });
 test("cc, category, attachment name, importance", () => {
   assert.strictEqual(D.formToQuery({ must: "budget", cc: "alice", category: "Finance", attachName: "report.xlsx", important: true }),
     "+budget cc:alice category:Finance attachment:report.xlsx importance:high");
+  assert.strictEqual(D.formToQuery({ category: "Finance, Red category", attachName: "report.xlsx, budget 2026.pdf" }),
+    '(category:Finance OR category:"Red category") AND (attachment:report.xlsx OR attachment:"budget 2026.pdf")');
 });
 
 console.log("passes");
@@ -332,17 +333,10 @@ test("regex matcher blocks catastrophic nested quantifiers and excessive length"
   assert.ok(D.makeMatcher("(a+)+$", "regex").error);
   assert.ok(D.makeMatcher("a".repeat(205), "regex").error);
 });
-test("host sanitizers allowlist Outlook/M365 and reject non-SharePoint or malformed hosts", () => {
+test("host sanitizer allowlists Outlook hosts and rejects malformed hosts", () => {
   assert.strictEqual(D.sanitizeOutlookHost("outlook.cloud.microsoft"), "outlook.cloud.microsoft");
   assert.strictEqual(D.sanitizeOutlookHost("evil.com"), "outlook.office.com");
   assert.strictEqual(D.sanitizeOutlookHost("outlook.office.com@evil.com"), "outlook.office.com");
-  assert.strictEqual(D.sanitizeM365Host("www.office.com"), "www.office.com");
-  assert.strictEqual(D.sanitizeM365Host("evil.com"), "m365.cloud.microsoft");
-  assert.strictEqual(D.sanitizeSharepointHost("https://contoso-my.sharepoint.com/personal"), "contoso-my.sharepoint.com");
-  assert.strictEqual(D.sanitizeSharepointHost("agency.sharepoint-mil.us"), "agency.sharepoint-mil.us");
-  assert.strictEqual(D.sanitizeSharepointHost("evil.com"), "");
-  assert.strictEqual(D.sanitizeSharepointHost("contoso.sharepoint.com@evil.com"), "");
-  assert.strictEqual(D.sanitizeSharepointHost("contoso.sharepoint.com?x=1"), "");
 });
 
 console.log("\nrow text lines");
@@ -787,7 +781,7 @@ test("settings that change results give another search ID", () => {
   const a = id({});
   assert.strictEqual(a, id({ theme: "dark" })); // look only
   for (const s of [{ includeSynonyms: false }, { wordForms: false }, { stemming: false }, { typos: 0 }, { relax: false },
-    { maxResults: 100 }, { checkAttachments: true }, { checkWords: false }, { serverFilters: true }, { synonyms: "a, b" }]) {
+    { maxResults: 100 }, { checkAttachments: true }, { checkWords: false }, { synonyms: "a, b" }]) {
     assert.notStrictEqual(a, id(s), JSON.stringify(s));
   }
 });

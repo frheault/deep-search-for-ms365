@@ -26,6 +26,7 @@
   .dsf input:focus, .dsf select:focus { outline: none; border-bottom: 2px solid var(--ds-brand-fg); padding-bottom: 0; }
   .dsf-dates { display: flex; gap: 8px; }
   .dsf-checks { display: flex; flex-wrap: wrap; gap: 4px 16px; grid-column: 2; }
+  .dsf-checks[hidden], .dsf-grid > [hidden] { display: none; }
   .dsf-checks label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; color: var(--ds-fg1); cursor: pointer; }
   .dsf input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--ds-brand); }
   .dsf-more { margin-top: 10px; }
@@ -95,17 +96,7 @@
     padding: 1px 4px; border-radius: 2px; border: 1px solid var(--ds-stroke2); }
   .dsh-pop p { margin: 8px 0 0; color: var(--ds-fg3); }`;
 
-  function el(tag, attrs, kids) {
-    const e = document.createElement(tag);
-    Object.entries(attrs || {}).forEach(([k, v]) => {
-      if (k === "text") e.textContent = v; else if (v != null && v !== false) e.setAttribute(k, String(v));
-    });
-    (kids || []).forEach((k) => {
-      if (k == null || k === false) return;
-      e.appendChild(typeof k === "string" || typeof k === "number" ? document.createTextNode(String(k)) : k);
-    });
-    return e;
-  }
+  const el = root.DSShared.el;
   const code = (t) => el("code", { text: t });
   function helpTable(rows) {
     return el("table", null, rows.map(([left, right]) =>
@@ -261,19 +252,8 @@
       inputs[n] = el("input", { type: "checkbox" });
       checks.appendChild(el("label", {}, [inputs[n], document.createTextNode(t)]));
     });
-    const NOTE_AFTER = "Applied to the results, so you can untick them there.";
-    const NOTE_IN_OUTLOOK = "Sent to Outlook with the search. Only if you are sure.";
-    const checksNote = el("div", { class: "dsf-checks-note", text: NOTE_AFTER });
-    // Setting: filter the results afterwards (default) or send the filters to Outlook's search.
-    let serverFilters = false;
-    const fq = (v) => root.DeepSearch.formToQuery(v, { flags: serverFilters });
-    try {
-      chrome.storage.sync.get("serverFilters", (s) => {
-        serverFilters = !!(s && s.serverFilters);
-        checksNote.textContent = serverFilters ? NOTE_IN_OUTLOOK : NOTE_AFTER;
-        if (typeof update === "function") update();
-      });
-    } catch (e) { /* no storage: keep the default */ }
+    const checksNote = el("div", { class: "dsf-checks-note", text: "Applied to the results, so you can untick them there." });
+    const fq = (v) => root.DeepSearch.formToQuery(v, { flags: false });
     grid.append(el("span"), checks, el("span"), checksNote);
 
     // Include older mail toggle sits above More options.
@@ -286,11 +266,11 @@
     more.appendChild(el("summary", { text: "More options" }));
     const moreGrid = el("div", { class: "dsf-grid" });
     selectRow(moreGrid, "where", "Look in", [["all", "Anywhere"], ["subject", "Subject only"], ["body", "Body only"]]);
-    [["category", "Category", "Finance, Red category"],
-     ["attachName", "Attachment name", "report.xlsx"]].forEach(([name, label, ph]) => {
+    [["category", "Category", "Finance, Red category", "Outlook category name. Commas = either."],
+     ["attachName", "Attachment name", "report.xlsx, budget.pdf", "Attachment filename or part of it. Commas = either."]].forEach(([name, label, ph, tip]) => {
       const id = "dsf-" + name + "-" + ++uid;
-      inputs[name] = el("input", { type: "text", id, placeholder: ph });
-      moreGrid.append(el("label", { for: id, text: label }), inputs[name]);
+      inputs[name] = el("input", { type: "text", id, placeholder: ph, title: tip });
+      moreGrid.append(el("label", { for: id, text: label, title: tip }), inputs[name]);
     });
     inputs.fuzzy = el("input", { type: "checkbox" });
     inputs.fuzzy.checked = true;
@@ -299,12 +279,22 @@
         [inputs.fuzzy, document.createTextNode("Fuzzy matching (typos & word forms)")])
     ]);
     inputs.inAttach = el("input", { type: "checkbox" });
-    inputs.inAttach.checked = true;
-    const attachWrap = el("div", { class: "dsf-checks" }, [
-      el("label", { title: "Keep emails where your words are only in an attachment (a CV, a grant, a report), not in the email's text. They are labelled In attachment. Untick to leave them out: Outlook is then asked which emails those are, a few extra searches. You can change it on the results page." },
+    inputs.inAttach.checked = false;
+    const attachSpacer = el("span", { hidden: "" });
+    const attachWrap = el("div", { class: "dsf-checks", hidden: "" }, [
+      el("label", { title: "Off by default. Include emails where your words are only in an attachment (not in the email's text), labelled Likely in attachment. You can also change it on the results page." },
         [inputs.inAttach, document.createTextNode("Include when found in attachment")])
     ]);
-    moreGrid.append(el("span"), fuzzyWrap, el("span"), attachWrap);
+    moreGrid.append(el("span"), fuzzyWrap, attachSpacer, attachWrap);
+    const syncAttachOpt = (on) => { attachSpacer.hidden = attachWrap.hidden = !on; };
+    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.sync) {
+      try { chrome.storage.sync.get("checkAttachments", (s) => syncAttachOpt(!!(s && s.checkAttachments))); } catch (e) { /* ignore */ }
+      if (chrome.storage.onChanged) {
+        chrome.storage.onChanged.addListener((ch, area) => {
+          if (area === "sync" && ch.checkAttachments) syncAttachOpt(!!ch.checkAttachments.newValue);
+        });
+      }
+    }
     more.appendChild(moreGrid);
 
     // Live-filtered past search history strip.
@@ -353,7 +343,7 @@
       inputs.folder.value = entry.folder || "all";
       inputs.history.checked = !!entry.history;
       inputs.fuzzy.checked = entry.fuzzy !== false;
-      inputs.inAttach.checked = true; // older saved searches don't have it
+      inputs.inAttach.checked = false; // off by default
       if (entry.form && typeof entry.form === "object") {
         Object.entries(entry.form).forEach(([k, val]) => {
           if (k === "cc" && val) {
@@ -370,7 +360,7 @@
           if (inputs[k].type === "checkbox") inputs[k].checked = !!val;
           else inputs[k].value = val == null ? "" : String(val);
         });
-        if (entry.form.where && entry.form.where !== "all" || entry.form.category || entry.form.attachName || entry.form.fuzzy === false || entry.form.inAttach === false) {
+        if (entry.form.where && entry.form.where !== "all" || entry.form.category || entry.form.attachName || entry.form.fuzzy === false || entry.form.inAttach === true) {
           more.open = true;
         }
       } else if (entry.q) {
@@ -424,7 +414,7 @@
           if (fl) fillBtn.append(el("span", { class: "dsf-recent-meta", text: fl[1] }));
         }
         const fl = item.form ? [["attachments", "attachment"], ["unread", "unread"], ["flagged", "flagged"], ["important", "important"]]
-          .filter(([k]) => item.form[k]).map(([, t]) => t).concat(item.form.inAttach === false ? ["not in attachments"] : []) : [];
+          .filter(([k]) => item.form[k]).map(([, t]) => t).concat(item.form.inAttach === true ? ["in attachments"] : []) : [];
         if (fl.length) fillBtn.append(el("span", { class: "dsf-recent-meta", text: fl.join(", ") }));
         fillBtn.addEventListener("click", () => applyValues(item));
         const runBtn = el("button", { type: "button", class: "dsf-recent-run", title: "Run this search now", "aria-label": "Run " + item.q }, [icon("search")]);
@@ -452,7 +442,7 @@
       inputs.where.value = "all";
       inputs.folder.value = "all";
       inputs.fuzzy.checked = true;
-      inputs.inAttach.checked = true;
+      inputs.inAttach.checked = false;
       warn.hidden = true;
       update();
       inputs.words.focus();

@@ -13,28 +13,23 @@
 (function (root) {
   "use strict";
 
+  const SH = root.DSShared || (typeof require !== "undefined" ? require("./shared.js") : null);
+  const L = root.DSLinguistics || (typeof require !== "undefined" ? require("./linguistics.js") : null);
+  const P = root.DSOutlookParse || (typeof require !== "undefined" ? require("./outlook-parse.js") : null);
+  const { deaccent, clipKey, sanitizeOutlookHost } = SH;
+  const { STOPWORDS, wordForms, stem, lev, maxTypos, typoVariants, isCommonWord, differentWords, isKnownWord, suggest } = L;
+
   const DEFAULTS = {
-    targets: { outlook: true, m365: false, sharepoint: false },
-    resultsLayout: "cards",   // "cards" (Outlook-native grouped cards) | "table" (compact table)
-    groupBy: "band",          // "band" | "year" | "folder" | "none"
+    groupBy: "band",          // "band" | "year" | "folder" | "none" (persisted from results bar)
     maxResults: 300,
     historyYears: 3,          // "Split by date": how far back to go
     sliceBy: "year",          // "Split by date": one search per year | quarter | month
     cache: true,              // remember searches (hashes on disk, text in memory only)
-    dimOutlook: true,         // grey out the Outlook page while a search is driving it
     checkAttachments: false,  // after the search, ask Outlook which hidden words are in attachments (extra searches; off by default)
     checkWords: true,         // after the search, one search per word family: which emails contain a word that does not show
-    serverFilters: false,     // Has attachment / Unread / Flagged / Important go to Outlook's search (true) or filter the results page (false)
     cacheDays: 30,            // days to retain hashed cache and encrypted search history
     theme: "system",          // system | light | dark
-    // reportMode: dock (bottom panel in the Outlook tab, the default) | window | tab. Not listed here
-    // on purpose: an unset value means "dock", unless an older version saved reportInWindow: false.
-    reportInWindow: true,
-    panelWidth: 540,          // px: width of the Deep Search window under Outlook's search bar
-    loadingMessages: "tips",  // tips | playful | off
-    sharepointHost: "",
     outlookHost: "outlook.office.com",
-    m365Host: "m365.cloud.microsoft",
     wordForms: true,       // plural / singular (English and French)
     stemming: true,        // meeting -> meet* (prefix match on the stem)
     includeSynonyms: true,
@@ -109,76 +104,11 @@
     ].join("\n")
   };
 
-  const STOPWORDS = new Set(
-    ("a an and are as at be by for from has have i in is it of on or the to was " +
-     "were with this that le la les de des du un une et ou en pour dans sur au aux")
-      .split(" ")
-  );
-
   const FIELDS = "from|to|cc|bcc|subject|body|attachment|attachments|hasattachments|received|sent|" +
     "category|participants|kind|filename|filetype|author|title|path|importance|isread|isflagged|hasattachment";
   const FIELD_RE = new RegExp("^(" + FIELDS + "):", "i");
   // Fields whose value is text, so word forms make sense.
   const TEXT_FIELD_RE = /^(subject|body|attachment|attachments|filename|title)$/i;
-
-  // ---------- word forms ----------
-
-  const IRREGULAR = {
-    person: "people", child: "children", man: "men", woman: "women", mouse: "mice",
-    analysis: "analyses", criterion: "criteria", datum: "data", index: "indices",
-    thesis: "theses", appendix: "appendices", oeil: "yeux", travail: "travaux"
-  };
-  const IRREGULAR_REV = Object.fromEntries(Object.entries(IRREGULAR).map(([a, b]) => [b, a]));
-
-  // Plurals, stems and typo guesses follow English and French: a word with letters of another script
-  // (日本語, привет, Ελλάδα) is searched as typed, never with a made-up "s" or a cut stem.
-  const OTHER_SCRIPT = /(?![\p{Script=Latin}])\p{L}/u;
-  function wordForms(w) {
-    const lw = w.toLowerCase();
-    const out = new Set([lw]);
-    if (OTHER_SCRIPT.test(lw)) return [...out];
-    if (IRREGULAR[lw]) out.add(IRREGULAR[lw]);
-    if (IRREGULAR_REV[lw]) out.add(IRREGULAR_REV[lw]);
-    if (lw.length < 3 || /\d/.test(lw)) return [...out];
-
-    // plural -> singular
-    if (/[^aeiou]ies$/.test(lw)) out.add(lw.slice(0, -3) + "y");          // policies -> policy
-    else if (/(ss|x|z|ch|sh)es$/.test(lw)) out.add(lw.slice(0, -2));      // boxes -> box
-    else if (/eaux$/.test(lw)) out.add(lw.slice(0, -1));                  // bureaux -> bureau
-    else if (/aux$/.test(lw) && lw.length > 4) out.add(lw.slice(0, -3) + "al"); // journaux -> journal
-    else if (/s$/.test(lw) && !/(ss|is|us)$/.test(lw)) out.add(lw.slice(0, -1)); // reports -> report
-
-    // singular -> plural
-    if (!/s$|x$/.test(lw) && !IRREGULAR_REV[lw] && !/(ed|ing|ly)$/.test(lw)) {
-      if (/[^aeiou]y$/.test(lw)) out.add(lw.slice(0, -1) + "ies");
-      else if (/(s|x|z|ch|sh)$/.test(lw)) out.add(lw + "es");
-      else if (/eau$/.test(lw)) out.add(lw + "x");
-      else if (/al$/.test(lw) && lw.length > 4) { out.add(lw.slice(0, -2) + "aux"); out.add(lw + "s"); }
-      else out.add(lw + "s");
-    }
-    return [...out];
-  }
-
-  // Light stemmer: strip common English and French endings, keep a stem of 4+ letters.
-  const SUFFIXES = [
-    "ational", "ization", "fulness", "ements", "ations", "ement", "ation", "ments",
-    "ment", "ings", "ing", "ers", "er", "ed", "es", "ly", "s",
-    "euses", "euse", "eurs", "eur", "ées", "ée", "és", "é", "ions", "ion"
-  ].sort((a, b) => b.length - a.length);
-
-  function stem(w) {
-    const lw = w.toLowerCase();
-    if (/\d/.test(lw) || OTHER_SCRIPT.test(lw)) return null;
-    for (const suf of SUFFIXES) {
-      if (suf === "s" && /(ss|is|us)$/.test(lw)) continue;
-      if (lw.endsWith(suf) && lw.length - suf.length >= 4) {
-        let s = lw.slice(0, -suf.length);
-        if (/([b-df-hj-np-tv-z])\1$/.test(s) && !/(ll|ss|zz)$/.test(s)) s = s.slice(0, -1); // planned -> plan
-        return s;
-      }
-    }
-    return lw.length >= 5 ? lw : null; // already a base word: prefix on itself
-  }
 
   function parseSynonyms(text) {
     const map = new Map();
@@ -196,113 +126,6 @@
     return map;
   }
 
-  // ---------- likely misspellings ----------
-  // Most typing errors are a single slip: a missing, extra, swapped or wrong letter
-  // (Damerau, 1964). Generate the most likely ones first, so both a typo in your search
-  // and a typo in the email can be caught. The first letter is rarely wrong, so it is kept.
-  // Neighbouring keys on QWERTY (English) and AZERTY (French) keyboards: QWERTY's first, then the
-  // AZERTY ones it doesn't have (a/q, z/w and m sit elsewhere there).
-  const NEAR = {};
-  [["qwertyuiop", "asdfghjkl", "zxcvbnm"], ["azertyuiop", "qsdfghjklm", "wxcvbn"]].forEach((KEY_ROWS) =>
-    KEY_ROWS.forEach((row, r) => [...row].forEach((ch, c) => {
-      const n = [row[c - 1], row[c + 1], (KEY_ROWS[r - 1] || "")[c], (KEY_ROWS[r - 1] || "")[c + 1],
-        (KEY_ROWS[r + 1] || "")[c], (KEY_ROWS[r + 1] || "")[c - 1]];
-      NEAR[ch] = Array.from(new Set([...(NEAR[ch] || "")].concat(n.filter(Boolean)))).join("");
-    })));
-  const CONFUSIONS = [
-    ["ie", "ei"], ["ph", "f"], ["ance", "ence"], ["ant", "ent"], ["able", "ible"], ["our", "or"],
-    ["ise", "ize"], ["yse", "yze"], ["tre", "ter"], ["ck", "k"], ["ou", "u"], ["ss", "s"],
-    ["ll", "l"], ["tt", "t"], ["mm", "m"], ["nn", "n"], ["pp", "p"], ["rr", "r"], ["cc", "c"],
-    ["sion", "tion"], ["tion", "sion"], ["eau", "o"], ["qu", "k"]
-  ];
-
-  function typoVariants(word, n) {
-    const w = String(word || "").toLowerCase();
-    n = n == null ? 8 : n;
-    if (!n || w.length < 4 || /[\d*]/.test(w) || OTHER_SCRIPT.test(w)) return [];
-    // One list per kind of slip, most common kinds first; then take one from each in turn.
-    const kinds = { accent: [], confusion: [], vowel: [], double: [], swap: [], missing: [], key: [], addAccent: [] };
-    const plain = w.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    if (plain !== w) kinds.accent.push(plain);                         // résumé -> resume
-    const VOWEL_SWAP = { a: "e", e: "a", i: "e", o: "u", u: "o", y: "i" };
-    for (let i = 1; i < w.length - 1; i++) {                          // seperate -> separate
-      if (VOWEL_SWAP[w[i]]) kinds.vowel.push(w.slice(0, i) + VOWEL_SWAP[w[i]] + w.slice(i + 1));
-    }
-    CONFUSIONS.forEach(([a, b]) => {                                  // recieve -> receive
-      let at = w.indexOf(a, 1);
-      while (at > 0) { kinds.confusion.push(w.slice(0, at) + b + w.slice(at + a.length)); at = w.indexOf(a, at + 1); }
-      at = w.indexOf(b, 1);
-      while (at > 0) { kinds.confusion.push(w.slice(0, at) + a + w.slice(at + b.length)); at = w.indexOf(b, at + 1); }
-    });
-    for (let i = 1; i < w.length; i++) {                              // adress -> address, comittee
-      if (w[i] === w[i - 1]) kinds.double.push(w.slice(0, i) + w.slice(i + 1));
-      else if (/[bcdfglmnprst]/.test(w[i])) kinds.double.push(w.slice(0, i) + w[i] + w.slice(i));
-    }
-    for (let i = w.length - 2; i >= 1; i--) {                         // bugdet -> budget (later letters first)
-      if (w[i] !== w[i + 1]) kinds.swap.push(w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2));
-    }
-    for (let i = w.length - 1; i >= 1; i--) kinds.missing.push(w.slice(0, i) + w.slice(i + 1)); // budgett
-    for (let i = 1; i < w.length; i++) {
-      // é is by far the most common accent; only try it on e (resume -> résume).
-      if (w[i] === "e") kinds.addAccent.push(w.slice(0, i) + "\u00e9" + w.slice(i + 1));
-      [...(NEAR[w[i]] || "")].forEach((k) => kinds.key.push(w.slice(0, i) + k + w.slice(i + 1)));
-    }
-    const ok = (v) => v && v !== w && v.length >= 3 && v[0] === w[0];
-    // Slips happen most in the middle of a word: try middle positions first.
-    const mid = (w.length - 1) / 2;
-    const pos = (v) => { let i = 0; while (i < v.length && v[i] === w[i]) i++; return Math.abs(i - mid); };
-    ["vowel", "double", "swap", "missing", "key", "addAccent"].forEach((k) => kinds[k].sort((a, b) => pos(a) - pos(b)));
-    // Swapping the last two letters (weight -> weigth, length -> lenght) is one of the commonest slips: first.
-    const lastSwap = w.slice(0, -2) + w[w.length - 1] + w[w.length - 2];
-    if (kinds.swap.includes(lastSwap)) kinds.swap = [lastSwap, ...kinds.swap.filter((v) => v !== lastSwap)];
-    const lists = Object.values(kinds).map((l) => Array.from(new Set(l.filter(ok))));
-    const out = [];
-    for (let round = 0; out.length < n && lists.some((l) => l.length > round); round++) {
-      lists.forEach((l) => { if (out.length < n && l[round] && !out.includes(l[round])) out.push(l[round]); });
-    }
-    return out;
-  }
-
-  // ---------- "did you mean" from a dictionary of common words ----------
-  // Uses DeepDict (dict.js) when it is loaded: real, frequent words within one or two
-  // typos of what was typed, closest and most common first.
-  let dictIndex = null;
-  function deaccent(t) { return t.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
-  function loadDict() {
-    if (dictIndex !== null) return dictIndex;
-    const D = root.DeepDict || (typeof require !== "undefined" ? (() => { try { return require("./dict.js"); } catch (e) { return null; } })() : null);
-    if (!D) return (dictIndex = false);
-    const known = new Set(), byFirst = new Map(), common = new Set();
-    // Everyday English and French words (not the long tail in "extra"), accents removed.
-    D.en.forEach((w) => common.add(deaccent(w)));
-    D.fr.forEach((w) => common.add(deaccent(w)));
-    const addList = (list, base) => list.forEach((w, i) => {
-      if (known.has(w)) return;
-      known.add(w);
-      const f = deaccent(w[0]);
-      if (!byFirst.has(f)) byFirst.set(f, []);
-      byFirst.get(f).push({ w, plain: deaccent(w), rank: base + i });
-    });
-    addList(D.en, 0); addList(D.fr, 0); addList(D.extra, 10000);
-    return (dictIndex = { known, byFirst, common });
-  }
-  // An everyday word as written (no plural or root guessing). Without the dictionary: false.
-  function isCommonWord(w) {
-    const d = loadDict();
-    return !!(d && w && d.common.has(deaccent(String(w).toLowerCase())));
-  }
-  // Two different everyday words ("simon" / "sinon", "contract" / "contact") are not typos of each
-  // other, even one letter apart. Accents alone never make a different word (resume / résumé).
-  function differentWords(a, b) {
-    const pa = deaccent(String(a).toLowerCase()), pb = deaccent(String(b).toLowerCase());
-    return pa !== pb && isCommonWord(pa) && isCommonWord(pb);
-  }
-  function isKnownWord(w) {
-    const d = loadDict();
-    if (!d) return true;
-    const lw = w.toLowerCase();
-    return d.known.has(lw) || wordForms(lw).some((f) => d.known.has(f)) || (stem(lw) && d.known.has(stem(lw)));
-  }
   // Whether a collected row shows any searched word (or a variant) in its sender, subject or preview,
   // or has an attachment where the word may be. Rows that don't are Outlook matching loosely: the
   // results page hides them, so they must not use up the "Collect up to" limit. `kqls`: the queries
@@ -332,41 +155,6 @@
         return exact.has(n) || starts.some((p) => n.startsWith(p));
       });
     };
-  }
-  // Letters mixed with digits (learn2trakc, budgte2024): fix each misspelled word part and keep the
-  // digits, so "learn2trakc" -> "learn2track". Returns [] when nothing needs fixing.
-  function suggestMixed(w) {
-    if (!/^[\p{L}\d]+$/u.test(w) || !/\d/.test(w) || !/\p{L}/u.test(w)) return [];
-    const parts = w.split(/(\d+)/).filter(Boolean);
-    let changed = false;
-    const fixed = parts.map((p) => {
-      if (/^\d+$/.test(p)) return p;
-      const f = suggest(p, 1)[0];
-      if (f) { changed = true; return f; }
-      return p;
-    });
-    return changed ? [fixed.join("")] : [];
-  }
-  function suggest(word, n) {
-    const d = loadDict();
-    const w = String(word || "").toLowerCase();
-    if (d && /\d/.test(w)) return suggestMixed(w);
-    // Short words are often names or acronyms (acme, crm): leave them alone.
-    if (!d || w.length < 5 || /[\d*@._]/.test(w) || isKnownWord(w)) return [];
-    const pw = deaccent(w);
-    const maxD = w.length < 8 ? 1 : 2;
-    const found = [];
-    (d.byFirst.get(pw[0]) || []).forEach((c) => {
-      if (Math.abs(c.plain.length - pw.length) > maxD) return;
-      // Don't strip 2+ trailing letters off a compound/technical term (e.g. "bundleseg" -> "bundles").
-      if (pw.length - c.plain.length >= 2 && pw.startsWith(c.plain)) return;
-      const dist = c.plain === pw ? 0.5 : lev(c.plain, pw, maxD); // accents only: closest
-      if (dist <= maxD) found.push({ w: c.w, dist, rank: c.rank });
-    });
-    found.sort((a, b) => a.dist - b.dist || a.rank - b.rank);
-    // Only the closest corrections: "budget" for "bugdet", not "burden" two letters away.
-    const best = found.length ? found[0].dist : 0;
-    return found.filter((x) => x.dist <= Math.max(1, best)).slice(0, n || 3).map((x) => x.w);
   }
 
   // ---------- tokenizer ----------
@@ -683,16 +471,6 @@
     return rec(tree, true);
   }
 
-  // Email keys are kept short, but two long keys that start alike must stay different: a long key keeps
-  // its start and gets a 64-bit hash of the whole. Used on both sides (Outlook page and background) so
-  // keys compare equal everywhere.
-  function clipKey(k) {
-    k = String(k);
-    if (k.length <= 200) return k;
-    let h1 = 5381, h2 = 0x811c9dc5;
-    for (let i = 0; i < k.length; i++) { const c = k.charCodeAt(i); h1 = ((h1 << 5) + h1 + c) | 0; h2 = Math.imul(h2 ^ c, 0x01000193); }
-    return k.slice(0, 180) + "~" + (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
-  }
   // A real calendar date written YYYY-MM-DD (2026-02-31 is not: JavaScript and Outlook would both
   // quietly roll it over to March).
   function realYmd(v) {
@@ -716,10 +494,7 @@
     let kql = compile(tree, s, syn, explain);
     const localOnly = !kql && explain.some((e) => e.kind === "local");
     if (!kql) kql = localOnly ? "" : String(raw || "").trim();
-    // A simpler form for Microsoft 365 search, which handles AND / OR / NOT and quotes,
-    // but not nested groups reliably.
-    const simple = String(raw || "").replace(/(^|\s)\+/g, "$1").replace(/(^|\s)-(?=\S)/g, "$1NOT ").replace(/\s+/g, " ").trim();
-    return { kql, simple, explain, local: explain.filter((e) => e.kind === "local").map((e) => e.text.replace(/\*/g, "")), badDates: badDates(raw) };
+    return { kql, explain, local: explain.filter((e) => e.kind === "local").map((e) => e.text.replace(/\*/g, "")), badDates: badDates(raw) };
   }
 
   // Plain words only (no fields, groups or operators): used when Outlook ignores a search's syntax.
@@ -752,48 +527,6 @@
     if (g("filter").length) lines.push("Filters: " + g("filter").map((e) => e.text).join(", "));
     return lines.join("\n");
   }
-
-  const OUTLOOK_HOSTS = new Set(["outlook.office.com", "outlook.office365.com", "outlook.cloud.microsoft", "outlook.live.com"]);
-  const M365_HOSTS = new Set(["m365.cloud.microsoft", "www.office.com", "www.microsoft365.com"]);
-  const SHAREPOINT_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.sharepoint(?:-mil)?\.(?:com|us|de|cn)$/;
-
-  function sanitizeOutlookHost(host) {
-    const h = String(host || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-    return OUTLOOK_HOSTS.has(h) ? h : DEFAULTS.outlookHost;
-  }
-  function sanitizeM365Host(host) {
-    const h = String(host || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-    return M365_HOSTS.has(h) ? h : DEFAULTS.m365Host;
-  }
-  function sanitizeSharepointHost(host) {
-    const h = String(host || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-    return SHAREPOINT_HOST_RE.test(h) ? h : "";
-  }
-
-  function buildTargets(raw, settings) {
-    const s = Object.assign({}, DEFAULTS, settings || {});
-    s.targets = Object.assign({}, DEFAULTS.targets, (settings || {}).targets || {});
-    const q = buildQuery(raw, s);
-    const enc = encodeURIComponent;
-    const list = [];
-    if (s.targets.outlook) {
-      list.push({ id: "outlook", label: "Outlook mail",
-        url: "https://" + sanitizeOutlookHost(s.outlookHost) + "/mail/#m365deepsearch=" + enc(q.kql) });
-    }
-    if (s.targets.m365) {
-      list.push({ id: "m365", label: "Microsoft 365 (files, sites, people)",
-        url: "https://" + sanitizeM365Host(s.m365Host) + "/search?q=" + enc(q.simple) });
-    }
-    if (s.targets.sharepoint && s.sharepointHost) {
-      const host = sanitizeSharepointHost(s.sharepointHost);
-      if (host) {
-        list.push({ id: "sharepoint", label: "SharePoint and OneDrive",
-          url: "https://" + host + "/_layouts/15/search.aspx/?q=" + enc(q.kql) });
-      }
-    }
-    return { query: q, targets: list };
-  }
-
 
   // ---------- search passes, most likely first ----------
   // Each pass widens the previous one. Results found by an earlier pass are more likely
@@ -1249,7 +982,11 @@
       if (all.length === 1) parts.push(t);
       else if (i === 0) parts.push((parts.length ? "AND " : "") + "(" + all.map((x) => "category:" + (/\s/.test(x) ? '"' + x + '"' : x)).join(" OR ") + ")");
     });
-    splitList(f.attachName).map(nameOf).filter(Boolean).forEach((a) => parts.push("attachment:" + (/\s/.test(a) ? '"' + a + '"' : a)));
+    splitList(f.attachName).map(nameOf).filter(Boolean).forEach((a, i, all) => {
+      const t = "attachment:" + (/\s/.test(a) ? '"' + a + '"' : a);
+      if (all.length === 1) parts.push(t);
+      else if (i === 0) parts.push((parts.length ? "AND " : "") + "(" + all.map((x) => "attachment:" + (/\s/.test(x) ? '"' + x + '"' : x)).join(" OR ") + ")");
+    });
     if (f.date === "custom") {
       // Only a real calendar date (YYYY-MM-DD, as the date picker gives it) is searched.
       const day = (v) => (realYmd(String(v || "").trim()) ? String(v).trim() : "");
@@ -1270,171 +1007,6 @@
     return parts.join(" ").trim();
   }
 
-  // ---------- refine: fuzzy / regex filter on visible results ----------
-  function norm(t) {
-    return String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-  }
-  // Edit distance where swapping two neighbouring letters counts as one typo.
-  function lev(a, b, max) {
-    if (Math.abs(a.length - b.length) > max) return max + 1;
-    let pp = null, prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-    for (let i = 1; i <= a.length; i++) {
-      const cur = [i];
-      let best = i;
-      for (let j = 1; j <= b.length; j++) {
-        let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-        if (pp && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, pp[j - 2] + 1);
-        cur[j] = v;
-        if (v < best) best = v;
-      }
-      if (best > max) return max + 1;
-      pp = prev;
-      prev = cur;
-    }
-    return prev[b.length];
-  }
-  // Typo allowance by word length (1 from 5 letters, 2 from 9), as search engines commonly do.
-  function maxTypos(term) { return term.length < 5 ? (term.length === 4 ? 1 : 0) : term.length < 9 ? 1 : 2; }
-
-  // mode "fuzzy": words separated by spaces, all must match (typos, prefixes, plural/singular,
-  //   same root). "quoted text" must appear as is. -word excludes. a|b matches either.
-  // mode "regex": a JavaScript regular expression, case-insensitive unless it has capitals.
-  function makeMatcher(text, mode) {
-    text = String(text || "").trim();
-    if (!text) return { test: () => true, empty: true };
-    if (mode === "regex") {
-      let src = text, flags = /[A-Z]/.test(text) ? "" : "i";
-      const lit = text.match(/^\/(.+)\/([a-z]*)$/);
-      if (lit) { src = lit[1]; flags = lit[2]; }
-      if (src.length > 200) return { error: "Regex is too long (max 200 characters).", test: () => true };
-      if (/([+*?]|\{\d+,\d*\})\s*\)?\s*([+*?]|\{\d+,\d*\})/.test(src)) {
-        return { error: "Regex contains nested quantifiers that could freeze the page.", test: () => true };
-      }
-      try {
-        const re = new RegExp(src, flags.replace(/g/g, ""));
-        return { test: (t) => re.test(t) };
-      } catch (e) {
-        return { error: "Invalid regex: " + e.message, test: () => true };
-      }
-    }
-    const phrases = [], terms = [], nots = [];
-    text.replace(/(-?)"([^"]+)"|(-?)(\S+)/g, (_m, n1, ph, n2, w) => {
-      if (ph) (n1 ? nots : phrases).push(norm(ph));
-      else if (w) (n2 && w.length > 1 ? nots : terms).push(n2 && w.length > 1 ? norm(w) : norm(n2 + w).replace(/^\+/, ""));
-      return "";
-    });
-    const termMatchers = terms.map((t) => t.split("|").filter(Boolean).map((alt) => {
-      const forms = new Set(wordForms(alt));
-      const st = stem(alt);
-      const k = maxTypos(alt);
-      return (words, full) => (alt.length >= 3 && full.includes(alt)) || words.some((w) =>
-        w.startsWith(alt) || forms.has(w) || (st && w.startsWith(st)) ||
-        (k && lev(w.slice(0, alt.length + k), alt, k) <= k));
-    }));
-    return {
-      test(raw) {
-        const t = norm(raw);
-        const words = t.split(/[^a-z0-9@._-]+/).filter(Boolean);
-        if (nots.some((n) => (n.includes(" ") ? t.includes(n) : words.some((w) => w.startsWith(n))))) return false;
-        if (!phrases.every((p) => t.includes(p))) return false;
-        return termMatchers.every((alts) => alts.some((m) => m(words, t)));
-      }
-    };
-  }
-
-  // ---------- dates as Outlook shows them in the message list ----------
-  // "10:42 AM", "14:05", "Yesterday", "Tue", "Tue 11/12", "Mon 2025-11-03 3:14 PM", "11/12/2025",
-  // "Dec 3", "December 3, 2025", "3 déc.", "3 décembre 2025", "Hier"... Returns a timestamp or null.
-  const MONTHS_RE = [
-    "jan(uary|vier|v)?", "feb(ruary)?|f[eé]v(rier|r)?", "mar(ch|s)?", "apr(il)?|avr(il)?", "may|mai",
-    "june?|juin", "july?|juill?(et)?", "aug(ust)?|ao[uû]t?", "sep(t(ember|embre)?)?", "oct(ober|obre)?",
-    "nov(ember|embre)?", "dec(ember)?|d[eé]c(embre)?"
-  ];
-  const DAYS_RE = ["sun(day)?|dim(anche)?", "mon(day)?|lun(di)?", "tue(s(day)?)?|mar(di)?", "wed(nesday)?|mer(credi)?",
-    "thu(r(s(day)?)?)?|jeu(di)?", "fri(day)?|ven(dredi)?", "sat(urday)?|sam(edi)?"];
-  function monthIndex(t) {
-    t = t.toLowerCase().replace(/\.$/, "");
-    for (let i = 0; i < 12; i++) if (new RegExp("^(" + MONTHS_RE[i] + ")$").test(t)) return i;
-    return -1;
-  }
-  function parseOutlookDate(text, nowMs, locale) {
-    let t = String(text || "").trim().replace(/\s+/g, " ").replace(/^(?:received|sent|re[cç]ue?|envoy[ée]e?)(?:\s+le)?\s*:?\s*/i, "");
-    if (!t || t.length > 60) return null;
-    const now = new Date(nowMs || Date.now());
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const usOrder = /^en-us/i.test(locale || (typeof navigator !== "undefined" ? navigator.language : "en-US"));
-    let hours = 0, mins = 0, hasTime = false;
-    // time part (including fr-CA "14 h 05" and "14 déc. 2026 à 14:05")
-    t = t.replace(/(?:\s+[àa]\s+)?\b(\d{1,2})\s*[:h]\s*(\d{2})(?::\d{2})?\s*([ap])?\.?\s*m?\.?(?=$|\s)/i, (_m, h, mi, ap) => {
-      hours = Number(h) % (ap ? 12 : 24); mins = Number(mi); hasTime = true;
-      if (ap && /p/i.test(ap)) hours += 12;
-      return "";
-    }).trim().replace(/[,\s]+$/, "").replace(/\s+[àa]$/i, "").trim();
-    const at = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), hours, mins).getTime();
-    if (!t) return hasTime ? at(today) : null;
-    if (/^(today|aujourd.hui)$/i.test(t)) return at(today);
-    if (/^(yesterday|hier)$/i.test(t)) return at(new Date(today.getTime() - 864e5));
-    // leading weekday
-    let weekday = -1;
-    t = t.replace(/^([a-zé]+)\.?,?\s*/i, (m, w) => {
-      for (let i = 0; i < 7; i++) if (new RegExp("^(" + DAYS_RE[i] + ")$", "i").test(w)) { weekday = i; return ""; }
-      return m;
-    }).trim();
-    if (!t && weekday >= 0) {
-      const back = (today.getDay() - weekday + 7) % 7;
-      return at(new Date(today.getTime() - back * 864e5));
-    }
-    const fixYear = (y, m, d) => {
-      if (y == null) {
-        let dt = new Date(today.getFullYear(), m, d);
-        if (dt.getTime() > today.getTime() + 864e5) dt = new Date(today.getFullYear() - 1, m, d);
-        return dt;
-      }
-      y = Number(y); if (y < 100) y += 2000;
-      return new Date(y, m, d);
-    };
-    let m;
-    if ((m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) return at(new Date(+m[1], +m[2] - 1, +m[3]));
-    if ((m = t.match(/^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?$/))) {
-      let a = +m[1], b = +m[2];
-      let mo, d;
-      if (a > 12) { d = a; mo = b; } else if (b > 12) { mo = a; d = b; } else if (usOrder) { mo = a; d = b; } else { d = a; mo = b; }
-      if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-      return at(fixYear(m[3], mo - 1, d));
-    }
-    if ((m = t.match(/^([a-zéû]+)\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?$/i)) && monthIndex(m[1]) >= 0) return at(fixYear(m[3], monthIndex(m[1]), +m[2]));
-    if ((m = t.match(/^(\d{1,2})(?:er)?\s+([a-zéû]+)\.?(?:\s+(\d{4}))?$/i)) && monthIndex(m[2]) >= 0) return at(fixYear(m[3], monthIndex(m[2]), +m[1]));
-    return null;
-  }
-
-  // ---------- folder scope classification (client-side) ----------
-  const FOLDER_SCOPES = [
-    ["all", "All folders"],
-    ["inbox", "Inbox only"],
-    ["deleted_archived", "Deleted / Archived"],
-    ["user", "User-created folders"]
-  ];
-  const INBOX_FOLDER_RE = /^(inbox|bo[îi]te de r[ée]ception)$/i;
-  const DELETED_ARCHIVED_RE = /^(deleted items|deleted|trash|corbeille|[ée]l[ée]ments supprim[ée]s|archive|archives|archived)$/i;
-  const SYSTEM_FOLDER_RE = /^(sent items|sent|[ée]l[ée]ments envoy[ée]s|drafts|brouillons|junk email|junk|spam|courriers? ind[ée]sirables?|ind[ée]sirables|outbox|bo[îi]te d['’]envoi|conversation history|historique des conversations|clutter|rss feeds|flux rss|notes|sync issues|probl[èe]mes de synchronisation|scheduled|planifi[ée]s?|snoozed|en attente|report[ée]s?)$/i;
-
-  function classifyFolder(name) {
-    const f = String(name || "").trim();
-    if (!f) return "unknown";
-    if (INBOX_FOLDER_RE.test(f)) return "inbox";
-    if (DELETED_ARCHIVED_RE.test(f)) return "deleted_archived";
-    if (SYSTEM_FOLDER_RE.test(f)) return "system";
-    return "user";
-  }
-  function matchesFolderScope(row, scope) {
-    if (!scope || scope === "all") return true;
-    const kind = classifyFolder(row && row.folder);
-    if (scope === "inbox") return kind === "inbox";
-    if (scope === "deleted_archived") return kind === "deleted_archived";
-    if (scope === "user") return kind === "user";
-    return true;
-  }
-
   // Deterministic search ID from normalized query + options (used to avoid duplicate report tabs).
   // The settings that change what a search finds: a finished search made with other values is not
   // shown again as if it were this one.
@@ -1442,7 +1014,7 @@
     const s = Object.assign({}, DEFAULTS, settings || {});
     return JSON.stringify([s.wordForms !== false, s.stemming !== false, s.includeSynonyms !== false,
       s.includeSynonyms !== false ? String(s.synonyms || "") : "", Number(s.typos) || 0, s.relax !== false,
-      Number(s.maxResults) || 0, !!s.checkAttachments, s.checkWords !== false, !!s.serverFilters]);
+      Number(s.maxResults) || 0, !!s.checkAttachments, s.checkWords !== false]);
   }
   function searchId(opts) {
     const o = opts || {};
@@ -1458,53 +1030,12 @@
     return "s" + (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
   }
 
-  // Outlook's rows put extra short lines in front of the sender: avatar initials ("ES"), tags
-  // ("Externe", "Non lu", "Réduit"). Taking the first two lines by position then gives the wrong
-  // From and Subject, so drop them. `lines` are the row's text lines with the date already removed.
-  const ROW_TAG = /^(externe|external|expéditeur externe|external sender|non lu|unread|réduit|collapsed|développé|expanded|brouillon|draft|[ée]pingl[ée]|pinned)$/i;
-  // avatar: the initials Outlook drew in the sender's avatar, when the row shows them (optional).
-  function cleanRowLines(lines, avatar) {
-    const out = [];
-    lines.forEach((l, i) => { if (!(i < 4 && ROW_TAG.test(l.trim()))) out.push(l); });
-    const first = out[0] || "";
-    if (avatar && out.length > 2 && first.trim() === String(avatar).trim()) { out.shift(); return out; }
-    if (out.length > 2 && /^[A-Z\u00C0-\u00DD]{2,3}$/.test(first)) {
-      const words = (out[1] || "").split(/[\s,]+/).filter(Boolean).map((w) => w[0].toUpperCase());
-      // Avatar initials of the name that follows: in order ("MT" Marie Tremblay), the first two, or
-      // first and last word ("SB" for "Smith, Alex B").
-      if (first === words.slice(0, first.length).join("") || first === words.slice(0, 2).join("") ||
-          (first.length === 2 && words.length > 2 && first === words[0] + words[words.length - 1])) out.shift();
-    }
-    return out;
-  }
-
-  // A search needs a term of at least 3 characters (2 for Chinese, Japanese and Korean, where one
-  // character is a word). Operators, field names (from:), quotes and date bounds don't count, so
-  // "from:x" and "+a +b" are refused, while "from:bob" and "+budget" are fine. One shared rule for
-  // the popup, the form, the Outlook box and the background job.
-  const MIN_CHARS = 3;
-  function hasMinChars(raw) {
-    const text = String(raw || "")
-      .replace(/\b(?:received|sent)\s*(?:>=|<=|>|<)\s*\d{4}-\d{2}-\d{2}\b/gi, " ")
-      .replace(/\b[a-z]+:/gi, " ")
-      .replace(/\b(?:AND|OR|NOT)\b/g, " ");
-    return text.split(/[\s+\-"*()<>=,;]+/).some((w) =>
-      /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(w) ? w.length >= 2 : w.length >= MIN_CHARS);
-  }
-
-  // When Outlook finds nothing it may silently search a "corrected" query and say so in the list pane:
-  // "Showing results for learn to track. We didn't find any results for learn2trakc." (also in French).
-  // Those rows are not matches for what was typed. Returns the correction, or "" when there is none.
-  const CORRECTED_RE = /(?:Affichage des r[ée]sultats pour|Showing results for)\s+([^\n]{1,120}?)\s*[.\n]\s*(?:Nous n.avons trouv[ée] aucun r[ée]sultat pour|Aucun r[ée]sultat trouv[ée] pour|We didn.t find any results for)/i;
-  function outlookCorrection(text) {
-    const m = CORRECTED_RE.exec(String(text || ""));
-    return m ? m[1].trim() : "";
-  }
-
-  const api = { cleanRowLines, hasMinChars, outlookCorrection, MIN_CHARS, SLICE_UNITS, DEFAULTS, parse, buildQuery, buildTargets, parseSynonyms, wordForms, stem, explainText,
-    formToQuery, makeMatcher, lev, maxTypos, typoVariants, buildPasses, cleanInput, suggest, isKnownWord, isCommonWord, differentWords, makeVisibilityTest, wordFamilies, stripWordQuotes, dropExclusions, quickCheckFor, stepGroups, stepOf,
-    plainQuery, parseOutlookDate, FOLDER_SCOPES, classifyFolder, matchesFolderScope, searchId, searchConfig, clipKey,
-    sanitizeOutlookHost, sanitizeM365Host, sanitizeSharepointHost };
+  const api = Object.assign({}, L, P, {
+    SLICE_UNITS, DEFAULTS, parse, buildQuery, parseSynonyms, explainText,
+    formToQuery, buildPasses, cleanInput, makeVisibilityTest, wordFamilies,
+    stripWordQuotes, dropExclusions, quickCheckFor, stepGroups, stepOf,
+    plainQuery, searchId, searchConfig, clipKey, sanitizeOutlookHost
+  });
   root.DeepSearch = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof self !== "undefined" ? self : globalThis);

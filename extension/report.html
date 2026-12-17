@@ -31,7 +31,6 @@
       <span><b>Paused:</b> Your browser pauses Outlook when its tab is hidden or covered by another window.</span>
       <button type="button" class="ds-btn primary" id="focusOutlookBtn">Show Outlook to continue</button>
     </div>
-    <p class="message" id="tip"></p>
   </section>
   <div class="skeleton" aria-hidden="true">
     <div class="sk-row"></div><div class="sk-row"></div><div class="sk-row"></div>
@@ -88,7 +87,7 @@
             <label class="flagopt" title="Keep only emails you flagged for follow-up."><input type="checkbox" id="flag_flagged"> Flagged</label>
             <label class="flagopt" title="Keep only emails marked high importance (the red ! in Outlook's list)."><input type="checkbox" id="flag_important"> Important</label>
           </div>
-          <label class="flagopt pop-extra" id="attachOnlyWrap" hidden title="Emails where your words don't show in the text and Outlook finds them for these words, so most likely in an attachment (a CV, a grant, a report): labelled Likely in attachment. Untick to leave them out. Set the default in the search form under More options."><input type="checkbox" id="includeAttach" checked> <span id="attachOnlyText"></span></label>
+          <label class="flagopt pop-extra" id="attachOnlyWrap" hidden title="Emails where your words don't show in the text and Outlook finds them for these words, so most likely in an attachment (a CV, a grant, a report): labelled Likely in attachment. Off by default; tick to include them. Set the default in the search form under More options."><input type="checkbox" id="includeAttach"> <span id="attachOnlyText"></span></label>
           <label class="flagopt mismatch pop-extra" id="mismatchWrap" hidden title="When Outlook found nothing with all your filters, the search was retried as plain words, which ignores From, To and the other filters. Emails from that retry that clearly don't match (wrong sender, or missing a filter) are hidden. Tick to show them anyway."><input type="checkbox" id="showMismatch"> <span id="mismatchText"></span></label>
         </div>
         <div class="pop-sec">
@@ -125,32 +124,9 @@
     <span title="Outlook finds the email for this word, but the word is not in its text: most likely in an attachment. Counts less than a word you can see."><span class="hit attach legend-chip" id="legendAttach"></span></span>
     <span class="legend-hint" id="legendHint">Select a card to open it in Outlook</span>
   </p>
-  <div class="workspace" id="workspace">
-    <div class="results-pane">
-      <div class="cards-view" id="cardsView"></div>
-      <div class="grid" id="tableWrap" hidden>
-        <table id="table">
-          <thead><tr>
-            <th data-sort="score" aria-sort="descending" class="num" scope="col" title="0 to 100: how well the email shows your words. Visible words count fully, more of them and closer together is better, subject beats sender beats preview. A word that doesn't show (word?) counts for little. Click to sort."><button type="button">Score</button></th>
-            <th data-sort="date" scope="col" title="When the email was received. Click to sort."><button type="button">Date</button></th>
-            <th data-sort="from" scope="col" title="The sender as Outlook's list shows it. Click to sort."><button type="button">From</button></th>
-            <th data-sort="subject" scope="col" title="Subject, then the short preview Outlook shows (about 200 characters, not the whole email). Click to sort."><button type="button">Subject</button></th>
-            <th scope="col" title="Your words and how each one shows in this email (colour = kind of match). A paperclip word is likely in an attachment. A dashed word with ? doesn't show: it may be in the rest of the email.">Matched</th>
-            <th data-sort="occ" class="num" scope="col" title="How many words in the sender, subject and preview match your search. Click to sort."><button type="button">Hits</button></th>
-            <th data-sort="pass" scope="col" title="Which search step found it first. Exact is strictest; Typo, Any word and Plain words are looser, so check those. Earlier search = remembered from a past run, waiting for Outlook to confirm. Click to sort."><button type="button">Found by</button></th>
-          </tr></thead>
-          <tbody id="tbody"></tbody>
-        </table>
-      </div>
-      <p class="empty" id="empty" hidden>No emails match. Try fewer must-have words, or check the From and date filters.</p>
-    </div>
-    <div class="peek-dock" id="peekDock">
-      <button type="button" class="peek-tab" id="peekToggle" aria-pressed="false" aria-controls="peekPanel" title="Open Quick-Peek inspector">
-        <span class="peek-arrow" aria-hidden="true"></span>
-        <span class="peek-label">Peek</span>
-      </button>
-      <aside class="peek-panel" id="peekPanel" aria-label="Quick-Peek inspector" hidden></aside>
-    </div>
+  <div class="results-pane">
+    <div class="cards-view" id="cardsView"></div>
+    <p class="empty" id="empty" hidden>No emails match. Try fewer must-have words, or check the From and date filters.</p>
   </div>
   <p class="note" id="note"></p>
   <p class="qc-stats" id="qcStats" aria-live="polite"></p>
@@ -161,17 +137,20 @@
   <div class="dock-body" aria-live="polite">
     <span class="spinner" aria-hidden="true"></span>
     <span class="dock-status" id="dockSub"></span>
-    <span class="dock-tip" id="dockTip"></span>
   </div>
 </footer>
 <div class="toast" id="toast" role="status" hidden></div>
 
+<script src="shared.js"></script>
 <script src="icons.js"></script>
 <script src="theme.js"></script>
 <script src="dict.js"></script>
+<script src="linguistics.js"></script>
+<script src="outlook-parse.js"></script>
 <script src="query.js"></script>
 <script src="score.js"></script>
 <script src="form.js"></script>
+<script src="report-render.js"></script>
 <script src="report.js"></script>
 </body>
 </html>

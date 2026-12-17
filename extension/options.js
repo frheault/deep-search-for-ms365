@@ -20,24 +20,12 @@
 
   chrome.storage.sync.get(null, (stored) => {
     const s = Object.assign({}, D, stored);
-    const t = Object.assign({}, D.targets, stored.targets || {});
     radio("theme", s.theme || "system");
-    radio("resultsLayout", s.resultsLayout === "table" ? "table" : "cards");
-    $("groupBy").value = ["band", "year", "folder", "none"].includes(s.groupBy) ? s.groupBy : "band";
-    radio("loadingMessages", s.loadingMessages || "tips");
-    $("reportMode").value = s.reportMode || (s.reportInWindow === false ? "tab" : "dock");
-    $("panelWidth").value = String(s.panelWidth || 540);
-    if (!$("panelWidth").value) $("panelWidth").value = "540";
-    $("dimOutlook").checked = s.dimOutlook !== false;
     $("checkAttachments").checked = s.checkAttachments === true; // off unless turned on
-    $("serverFilters").checked = !!s.serverFilters;
     $("maxResults").value = String(s.maxResults);
     $("historyYears").value = String(s.historyYears || 3);
     $("sliceBy").value = DeepSearch.SLICE_UNITS[s.sliceBy] ? s.sliceBy : "year";
     showSliceCount();
-    $("t_m365").checked = !!t.m365;
-    $("t_sharepoint").checked = !!t.sharepoint;
-    $("sharepointHost").value = s.sharepointHost || "";
     $("outlookHost").value = s.outlookHost;
     $("wordForms").checked = !!s.wordForms;
     $("stemming").checked = !!s.stemming;
@@ -53,7 +41,7 @@
   function showStats() {
     chrome.runtime.sendMessage({ type: "cacheStats" }, (st) => {
       if (!st) return;
-      $("cacheStats").textContent = st.searches + " pass hashes, " + st.parts + " part hashes, " +
+      $("cacheStats").textContent = st.searches + " pass hashes, " +
         (st.history || 0) + " encrypted past searches (" + Math.round(st.bytes / 1024) + " KB on disk); " +
         st.rowsInMemory + " emails in memory";
     });
@@ -63,37 +51,14 @@
     chrome.runtime.sendMessage({ type: "cacheClear" }, () => { showStats(); $("status").textContent = "Forgotten (saved searches and settings kept)"; });
   });
 
-  // Theme, layout, and card grouping apply at once, so you can see them before saving.
+  // Theme applies at once, so you can see it before saving.
   document.querySelectorAll('input[name="theme"]').forEach((r) =>
     r.addEventListener("change", () => chrome.storage.sync.set({ theme: radioValue("theme") })));
-  document.querySelectorAll('input[name="resultsLayout"]').forEach((r) =>
-    r.addEventListener("change", () => chrome.storage.sync.set({ resultsLayout: radioValue("resultsLayout") || "cards" })));
-  $("groupBy").addEventListener("change", () =>
-    chrome.storage.sync.set({ groupBy: $("groupBy").value || "band" }));
 
   $("save").addEventListener("click", () => {
-    const rawSp = $("sharepointHost").value.trim();
-    const spHost = rawSp ? DeepSearch.sanitizeSharepointHost(rawSp) : "";
-    if ($("t_sharepoint").checked && !spHost) {
-      $("status").style.color = "var(--ds-danger)";
-      $("status").textContent = rawSp
-        ? "Enter a valid SharePoint host (for example, contoso.sharepoint.com)."
-        : "Add your SharePoint address, or turn off SharePoint.";
-      return;
-    }
     chrome.storage.sync.set({
       theme: radioValue("theme") || "system",
-      resultsLayout: radioValue("resultsLayout") || "cards",
-      groupBy: $("groupBy").value || "band",
-      loadingMessages: radioValue("loadingMessages") || "tips",
-      targets: { outlook: true, m365: $("t_m365").checked, sharepoint: $("t_sharepoint").checked },
-      sharepointHost: spHost,
-      reportMode: $("reportMode").value,
-      reportInWindow: $("reportMode").value !== "tab",
-      panelWidth: Number($("panelWidth").value),
-      dimOutlook: $("dimOutlook").checked,
       checkAttachments: $("checkAttachments").checked,
-      serverFilters: $("serverFilters").checked,
       maxResults: Number($("maxResults").value),
       historyYears: Number($("historyYears").value),
       sliceBy: DeepSearch.SLICE_UNITS[$("sliceBy").value] ? $("sliceBy").value : "year",

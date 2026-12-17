@@ -3,33 +3,17 @@
   let settings = DeepSearch.DEFAULTS;
   DSTheme.apply(document.documentElement, { inject: document, selector: ":root" });
 
-  function el(tag, attrs, kids) {
-    const e = document.createElement(tag);
-    Object.entries(attrs || {}).forEach(([k, v]) => {
-      if (k === "text") e.textContent = v; else if (v != null && v !== false) e.setAttribute(k, String(v));
-    });
-    (kids || []).forEach((k) => {
-      if (k == null || k === false) return;
-      e.appendChild(typeof k === "string" || typeof k === "number" ? document.createTextNode(String(k)) : k);
-    });
-    return e;
-  }
+  const el = DSShared.el;
+  const OUTLOOK_RE = DSShared.OUTLOOK_RE;
+  const OUTLOOK_PATTERNS = DSShared.OUTLOOK_PATTERNS;
 
   $("opts").replaceChildren(DSIcons.el("settings"));
   $("go").replaceChildren(DSIcons.el("search"), el("span", { text: "Search" }));
   $("helpSlot").appendChild(DeepSearchForm.helpButton());
 
-  const OUTLOOK_RE = /^https:\/\/outlook\.(office\.com|office365\.com|cloud\.microsoft|live\.com)\//; // = manifest.json hosts
-  const OFFICE_RE = /^https:\/\/([^/]+\.)?(outlook\.(office\.com|office365\.com|cloud\.microsoft|live\.com)|m365\.cloud\.microsoft|office\.com|microsoft365\.com|sharepoint\.com)\//;
-
-  function renderWhere() {
-    const { targets } = DeepSearch.buildTargets("x", settings);
-    const extra = targets.filter((t) => t.id !== "outlook");
-    $("where").textContent = extra.length ? "Also opens " + extra.map((t) => t.label).join(" and ") + "." : "";
-  }
   function render() {
     const raw = $("q").value.trim();
-    const { query } = DeepSearch.buildTargets(raw, settings);
+    const query = DeepSearch.buildQuery(raw, settings);
     $("preview").textContent = raw ? query.kql : "-";
     $("explain").textContent = raw ? DeepSearch.explainText(query.explain) : "";
   }
@@ -99,7 +83,7 @@
   function filterTags(e) {
     const f = e.form || {};
     return [["attachments", "attachment"], ["unread", "unread"], ["flagged", "flagged"], ["important", "important"]]
-      .filter(([k]) => f[k]).map(([, t]) => t).concat(f.inAttach === false ? ["not in attachments"] : []);
+      .filter(([k]) => f[k]).map(([, t]) => t).concat(f.inAttach === true ? ["in attachments"] : []);
   }
   function renderQuickRecent() {
     if (!cachedHistory.length) { $("qRecentWrap").hidden = true; return; }
@@ -193,26 +177,16 @@
 
   // ---------- start ----------
   chrome.storage.sync.get(null, (stored) => {
-    settings = Object.assign({}, DeepSearch.DEFAULTS, stored, {
-      targets: Object.assign({}, DeepSearch.DEFAULTS.targets, stored.targets || {})
-    });
-    renderWhere();
+    settings = Object.assign({}, DeepSearch.DEFAULTS, stored);
     renderLists();
     chrome.storage.local.get(["lastTab"], (r) => {
       render();
       chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
         activeTab = tabs && tabs[0];
-        const onOffice = activeTab && OFFICE_RE.test(activeTab.url || "");
-        // On an Office 365 tab, always open on the advanced form.
-        showTab(onOffice ? "adv" : (r.lastTab || "adv"), false);
-        chrome.tabs.query({
-          url: [
-            "https://outlook.office.com/*",
-            "https://outlook.office365.com/*",
-            "https://outlook.cloud.microsoft/*",
-            "https://outlook.live.com/*"
-          ]
-        }, (outlookTabs) => {
+        const onOutlook = activeTab && OUTLOOK_RE.test(activeTab.url || "");
+        // On an Outlook tab, always open on the advanced form.
+        showTab(onOutlook ? "adv" : (r.lastTab || "adv"), false);
+        chrome.tabs.query({ url: OUTLOOK_PATTERNS }, (outlookTabs) => {
           outlookTabs = (outlookTabs || []).filter((t) => OUTLOOK_RE.test(t.url || ""));
           if (outlookTabs.length > 1) {
             $("mailbox").replaceChildren(...outlookTabs.map((t) => {

@@ -19,10 +19,10 @@ While a search runs, the Outlook tab is dimmed and displays a status banner with
 | From / To | `alice, bob` (either), `alice AND bob` (both), `-name` (exclude) |
 | Folders | All folders, Inbox only, Deleted / Archived, or User-created folders |
 | Date | Presets or custom date range (inverted dates swap automatically) |
-| Checkboxes | Has attachment, Unread, Flagged, Important. The search runs without them and the results page arrives with them ticked; untick to see everything. A Settings option sends them to Outlook instead. |
-| Include when found in attachment | Ticked by default: emails whose words are only in an attachment are kept, labelled **In attachment** once Outlook confirms it. Untick to leave them out: Outlook is then asked which ones those are (a few extra searches). Emails are never hidden on a guess |
+| Checkboxes | Has attachment, Unread, Flagged, Important. The search runs without them and the results page arrives with them ticked; untick to see everything. |
+| Include when found in attachment | Off by default: when **Check which words are likely in attachments** is turned on in Settings, emails whose words are only in an attachment are hidden unless you tick this (or toggle it on the results page). Emails are never hidden on a guess |
 | Split by date | Outlook returns at most ~1,000 results per search. This runs one search per year (default), quarter or month, each with its own ~1,000 limit, and merges the results. Period and how far back are set in Settings; pick a shorter period if one period still has 1,000+ hits |
-| More options | `Look in` (Anywhere, Subject only, Body only), `CC`, `Category`, `Attachment name` |
+| More options | `Look in` (Anywhere, Subject only, Body only), `Category`, `Attachment name` (commas = either), `Fuzzy matching` |
 
 As you type in the form, the **Recent searches** strip live-filters your encrypted past searches (sorted by most recently used). Click an entry to populate the form, or click its search icon to run it immediately. Entries keep their Has attachment / Unread / Flagged / Important choices, shown next to the words. Running a search that already finished shows its results again with this time's filters ticked (the page says "Shown again from your search at …"; **Search Outlook again** re-runs it).
 
@@ -43,10 +43,10 @@ Plurals, word roots, synonyms and typo guesses follow **English and French** (ty
 
 Tip: Outlook's own layout setting (Settings > Mail > Layout) can show the preview on 2 lines instead of 1. Deep Search reads the preview Outlook shows, so 2 lines gives it more text to match and score.
 
-By default the results open as a panel at the bottom of the Outlook tab: drag its top edge to resize, use the buttons for collapse, taller/shorter, open in a window, and close (closing stops a search that is still running). It collapses by itself when you open an email or the Deep Search form. Settings > Appearance > "Results open in" switches to a window or a tab.
+Results open as a panel at the bottom of the Outlook tab: drag its top edge to resize, use the buttons for collapse, taller/shorter, open in a new tab, and close (closing stops a search that is still running). It collapses by itself when you open an email or the Deep Search form.
 
-- **Folders** and **Sort by** dropdowns filter and sort without re-running the search. The **Matched** column shows which pass found each email, including the matched word for typos (for example `Typo: biseau`).
-- **Filter results** (`/`) performs fuzzy filtering; **Score using** toggles individual terms off/on to rescore.
+- **Group** (`Band`, `Year`, `Folder`, `Flat`) and **Sort** dropdowns reorganize cards without re-running the search; hover a card's score badge for the score breakdown and which step found it.
+- **Filter** (`/`) performs fuzzy filtering; the **Filters** popover holds `Only show` checkboxes, **Folders**, and **Score using** term toggles to rescore without re-searching.
 - **Refresh** forces a fresh re-run in the same place; **Save search** pins the query; **Export** downloads a CSV.
 - **Only show** (Has attachment, Unread, Flagged, Important) filters the list; the count shows how many are left ("57 emails · 19 shown"). Emails where none of your words shows and none is known to be in the email are left out, since that is Outlook matching loosely; the count line lists them under "hidden".
 - **Which emails contain your words**: after the steps, for each of your words (up to 5) that doesn't show in some of the emails found, one more search asks Outlook which of those emails contain it (the word with its forms and typos, limited to the emails found). The word is then shown as in the email (solid chip) or struck through (Outlook confirmed it isn't there), instead of `word?`. A word a step required is already known to be in each email it found, so it isn't checked.
@@ -57,7 +57,7 @@ By default the results open as a panel at the bottom of the Outlook tab: drag it
 - **Did you mean** is dropped once a result contains your word as typed (a name or project, for example).
 - If the search stopped at a limit, the note says which (your **Collect up to** setting, or Outlook's ~1,000 per search) and offers the quick fix first: send your filters to Outlook, then split by date.
 - Each row shows the full preview Outlook gave us, which is only its short excerpt (about 200 characters) and not the whole email.
-- Once the search has finished, click any row (or press `Enter`) to focus Outlook and open that email. When the search ends, Outlook is left on the step that listed the most emails, so most results open at once. While a search is running rows are not clickable, because opening an email would disturb the search in the Outlook tab.
+- Once the search has finished, click any card (or press `Enter`) to focus Outlook and open that email. When the search ends, Outlook is left on the step that listed the most emails, so most results open at once. While a search is running cards are not clickable, because opening an email would disturb the search in the Outlook tab.
 - The muted footer at the bottom reports `X results found over Y searches covering Z emails (U were cached) in W seconds`.
 
 ## How results are scored

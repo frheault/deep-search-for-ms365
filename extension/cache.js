@@ -1,11 +1,10 @@
 // Repeat-search cache. Loaded by the background service worker.
 //
 // What is stored where:
-//   Disk (chrome.storage.local), hashes only: for every pass query and for every part of a query
-//   ("budget", "from:marie", "received>=2026-01-01"...), the keyed hashes of the IDs of emails that
-//   matched, the newest date seen and whether Outlook's list was read to the end. Query text and
-//   email text are never written. Hashes are HMAC-SHA-256 with a random key made on this computer,
-//   so they can't be reversed by hashing dictionary words without that key.
+//   Disk (chrome.storage.local), hashes only: for every pass query, the keyed hashes of the IDs of
+//   emails that matched, the newest date seen and whether Outlook's list was read to the end. Query
+//   text and email text are never written. Hashes are HMAC-SHA-256 with a random key made on this
+//   computer, so they can't be reversed by hashing dictionary words without that key.
 //   Memory (chrome.storage.session, never written to disk, cleared when Chrome closes): the
 //   sender, subject, preview and date of emails seen in this browser session, so earlier results
 //   can be shown again instantly.
@@ -17,11 +16,10 @@
   const HX_KEY = "hx.blob"; // AES-GCM encrypted past search history
   const SV_KEY = "sv.blob"; // AES-GCM encrypted saved searches
   const IX = "ix:";        // per mailbox + pass query
-  const CX = "cx:";        // per mailbox + query part
   const ROW = "r:";        // memory: row text by hashed id
   const ROW_LRU = "r:lru";
   const MAX_IDS = 800;     // per entry
-  const MAX_IX = 300, MAX_CX = 400;
+  const MAX_IX = 300;
   const MAX_ROWS = 3000;   // in memory
   const MAX_HISTORY = 50;
   const DISK_BUDGET = 8 * 1024 * 1024;
@@ -94,30 +92,6 @@
     } catch (e) { return "unknown"; }
   }
 
-  // Top-level AND parts of a query: "(a OR b) AND from:x AND received>=..." -> 3 parts.
-  function splitAnd(kql) {
-    const parts = [];
-    let depth = 0, quote = false, cur = "";
-    const s = String(kql || "");
-    for (let i = 0; i < s.length; i++) {
-      const c = s[i];
-      if (c === '"') quote = !quote;
-      if (!quote && c === "(") depth++;
-      if (!quote && c === ")") depth--;
-      if (!quote && depth === 0 && s.startsWith(" AND ", i)) { parts.push(cur.trim()); cur = ""; i += 4; continue; }
-      cur += c;
-    }
-    if (cur.trim()) parts.push(cur.trim());
-    // Unwrap one level of redundant parentheses around the whole query.
-    if (parts.length === 1 && /^\(.*\)$/.test(parts[0])) {
-      const inner = parts[0].slice(1, -1);
-      let d = 0, ok = true;
-      for (const c of inner) { if (c === "(") d++; if (c === ")") d--; if (d < 0) { ok = false; break; } }
-      if (ok && d === 0 && / AND /.test(inner)) return splitAnd(inner);
-    }
-    return parts;
-  }
-
   async function getMany(area, keys) { return keys.length ? chrome.storage[area].get(keys) : {}; }
 
   // ---------- memory row store ----------
@@ -182,29 +156,12 @@
       }
       out.push(info);
     }
-    // Emails known to match every part of a pass from other searches ("from:marie", "budget"...).
-    const related = new Map();
-    for (let i = 0; i < passes.length; i++) {
-      if (passes[i].id === "slice" && i > 0 && passes[i - 1].id === "slice") continue; // keep it cheap
-      if (hide(passes[i])) continue;
-      const parts = splitAnd(passes[i].kql);
-      if (parts.length < 2) continue;
-      const cxKeys = await Promise.all(parts.map((p) => h("part|" + mailbox + "|" + p)));
-      const got = await getMany("local", cxKeys.map((k) => CX + k));
-      const sets = cxKeys.map((k) => got[CX + k]);
-      if (sets.some((x) => !x)) continue;
-      let inter = new Set(sets[0].k);
-      sets.slice(1).forEach((x) => { const s = new Set(x.k); inter = new Set([...inter].filter((y) => s.has(y))); });
-      inter.forEach((x) => { if (!seenHk.has(x) && !related.has(x)) related.set(x, { pass: i, at: Math.max(...sets.map((y) => y.t)) }); });
-    }
     const cachedRows = (await rowsFor([...seenHk.keys()])).map((r) => Object.assign({}, r, {
       pass: seenHk.get(r.hk).pass, cached: "earlier", cachedAt: seenHk.get(r.hk).at }));
-    const relatedRows = (await rowsFor([...related.keys()])).map((r) => Object.assign({}, r, {
-      pass: related.get(r.hk).pass, cached: "related", cachedAt: related.get(r.hk).at }));
     const priorAll = new Set(seenHk.keys());
     const anyPrior = out.some((x) => x.prior);
     const priorAt = anyPrior ? Math.max(...out.filter((x) => x.prior).map((x) => x.prior.t)) : null;
-    return { passes: out, cachedRows, relatedRows, priorAll, anyPrior, priorAt };
+    return { passes: out, cachedRows, priorAll, anyPrior, priorAt };
   }
 
   // ---------- after each pass ----------
@@ -214,17 +171,6 @@
     const now = Date.now();
     const ixKey = IX + (await h("pass|" + mailbox + "|" + pass.kql));
     const put = { [ixKey]: { k: Array.from(new Set(hks)).slice(0, MAX_IDS), n: newest || null, c: !!complete && hks.length <= MAX_IDS, t: now, s: steppedAt || now } };
-    // Every email that matched the whole query matched each of its parts.
-    const parts = splitAnd(pass.kql);
-    if (parts.length >= 2) {
-      const cxKeys = await Promise.all(parts.map((p) => h("part|" + mailbox + "|" + p)));
-      const got = await getMany("local", cxKeys.map((k) => CX + k));
-      cxKeys.forEach((k) => {
-        const prev = got[CX + k];
-        const merged = Array.from(new Set(hks.concat(prev ? prev.k : []))).slice(0, MAX_IDS);
-        put[CX + k] = { k: merged, t: now };
-      });
-    }
     await chrome.storage.local.set(put);
   }
 
@@ -232,14 +178,14 @@
   async function prune(days) {
     const all = await chrome.storage.local.get(null);
     const cutoff = Date.now() - (days || 30) * 864e5;
-    const ix = [], cx = [], remove = [];
+    const ix = [], remove = [];
     Object.entries(all).forEach(([k, v]) => {
-      if (!k.startsWith(IX) && !k.startsWith(CX)) return;
+      if (k.startsWith("cx:")) { remove.push(k); return; } // legacy part-index cleanup
+      if (!k.startsWith(IX)) return;
       if (!v || v.t < cutoff) { remove.push(k); return; }
-      (k.startsWith(IX) ? ix : cx).push([k, v.t]);
+      ix.push([k, v.t]);
     });
     ix.sort((a, b) => b[1] - a[1]).slice(MAX_IX).forEach(([k]) => remove.push(k));
-    cx.sort((a, b) => b[1] - a[1]).slice(MAX_CX).forEach(([k]) => remove.push(k));
     if (remove.length) await chrome.storage.local.remove(remove);
     // Stay well inside browser local storage quota (Firefox lacks getBytesInUse).
     const estimateBytes = async () => {
@@ -247,7 +193,7 @@
       return JSON.stringify(await chrome.storage.local.get(null)).length;
     };
     let used = await estimateBytes();
-    const rest = ix.concat(cx).filter(([k]) => !remove.includes(k)).sort((a, b) => a[1] - b[1]);
+    const rest = ix.filter(([k]) => !remove.includes(k)).sort((a, b) => a[1] - b[1]);
     while (used > DISK_BUDGET && rest.length) {
       const batch = rest.splice(0, 20).map(([k]) => k);
       await chrome.storage.local.remove(batch);
@@ -290,7 +236,7 @@
     const now = Date.now();
     const folder = entry.folder || "all";
     // The four filters only filter the results page, so they are not in the query text: keep them apart here.
-    const flagsOf = (f) => (f ? ["attachments", "unread", "flagged", "important"].filter((k) => f[k]).join(",") + (f.inAttach === false ? ",noattach" : "") : "");
+    const flagsOf = (f) => (f ? ["attachments", "unread", "flagged", "important"].filter((k) => f[k]).join(",") + (f.inAttach === true ? ",inattach" : "") : "");
     const keyOf = (e) => e.q + "|" + (e.history ? 1 : 0) + "|" + (e.folder || "all") + "|" + flagsOf(e.form);
     const targetKey = keyOf({ q: entry.q, history: !!entry.history, folder, form: entry.form });
     const prev = list.find((e) => keyOf(e) === targetKey);
@@ -330,7 +276,7 @@
     const saved = await getSaved();
     const all = await chrome.storage.local.get(null);
     const keys = Object.keys(all).filter((k) =>
-      k.startsWith(IX) || k.startsWith(CX) || k === SECRET_KEY || k === ENC_KEY ||
+      k.startsWith(IX) || k.startsWith("cx:") || k === SECRET_KEY || k === ENC_KEY ||
       k === HX_KEY || k === SV_KEY || k === "lastQuery" || k === "saved"
     );
     if (keys.length) await chrome.storage.local.remove(keys);
@@ -348,13 +294,12 @@
   async function stats() {
     const all = await chrome.storage.local.get(null);
     const ix = Object.keys(all).filter((k) => k.startsWith(IX)).length;
-    const cx = Object.keys(all).filter((k) => k.startsWith(CX)).length;
     const bytes = chrome.storage.local.getBytesInUse
       ? await chrome.storage.local.getBytesInUse(null)
       : JSON.stringify(all).length;
     const { [ROW_LRU]: lru = [] } = await chrome.storage.session.get(ROW_LRU);
     const hist = await getHistory(90);
-    return { searches: ix, parts: cx, history: hist.length, bytes, rowsInMemory: lru.length };
+    return { searches: ix, history: hist.length, bytes, rowsInMemory: lru.length };
   }
 
   // Memory is full: forget the oldest `fraction` of the remembered rows.
@@ -376,7 +321,7 @@
     return run;
   };
 
-  root.DSCache = { h, mailboxId, splitAnd, prepare, recordPass: serial(recordPass), rememberRows: serial(rememberRows),
+  root.DSCache = { h, mailboxId, prepare, recordPass: serial(recordPass), rememberRows: serial(rememberRows),
     prune: serial(prune), clear: serial(clear), stats, getHistory, recordHistory: serial(recordHistory), getSaved,
     toggleSaved: serial(toggleSaved), shrinkRows: serial(shrinkRows) };
 })(typeof self !== "undefined" ? self : globalThis);

@@ -13,7 +13,7 @@
 
 Chrome, Edge and Firefox extension for searching Outlook on the web (Microsoft 365 work/school accounts and Outlook.com).
 
-Outlook search requires exact prefixes, prioritizes "Top results" over date order, and caps results near 1,000 per query. This extension runs a sequence of paced searches in your open Outlook tab (strictest pass first) and displays combined, scored results in a panel docked at the bottom of that tab (or in a window or tab, if you prefer). Everything runs locally in your browser with no external server. This extension was developed with AI (Claude Opus 5.5 and Gemini Neon). Behaviors, edge cases, and general usage were manually tested on Chrome, Firefox, Edge.
+Outlook search requires exact prefixes, prioritizes "Top results" over date order, and caps results near 1,000 per query. This extension runs a sequence of paced searches in your open Outlook tab (strictest pass first) and displays combined, scored results in a panel docked at the bottom of that tab (with a pop-out button to open in a full tab). Everything runs locally in your browser with no external server. This extension was developed with AI (Claude Opus 5.5 and Gemini Neon). Behaviors, edge cases, and general usage were manually tested on Chrome, Firefox, Edge.
 
 > Not affiliated with or endorsed by Microsoft. Outlook and Microsoft 365 are trademarks of Microsoft Corporation.
 
@@ -25,10 +25,10 @@ Outlook search requires exact prefixes, prioritizes "Top results" over date orde
 - **Wide-search splitting** ("Split by date"): Outlook returns at most ~1,000 results per search, so a very wide search can silently miss mail. This runs one search per year (default), quarter or month, newest first, each with its own ~1,000 limit, and merges them. Choose the period and how far back in Settings.
 - **Live-filtered search history**: past searches are encrypted locally (AES-GCM), sorted by most recently used, and filtered as you type in form fields.
 - **One search at a time**: while searching, the Outlook tab shows a status banner with a Stop button and a temporary magnifying glass favicon. Starting a new search, or closing the results panel, cancels the one still running; finished passes stay remembered. An identical finished search is simply shown again.
-- **Results panel**: results open as a resizable, collapsible panel at the bottom of the Outlook tab (or in a window or tab, as you choose in Settings), so Outlook stays visible while it searches. Emails open from the results once the search has finished.
+- **Results panel**: results open as a resizable, collapsible panel at the bottom of the Outlook tab (with a pop-out button to open in a standalone tab, and automatic tab fallback if Outlook blocks framing), so Outlook stays visible while it searches. Emails open from the results once the search has finished.
 - **Ranked results**: a 0-100 score per email built from match kind (exact, did-you-mean, other form, same root, part of a word, typo), whether each word is surely in the email and where (subject, text, attachment), how many of your words it has, how close together, and how often. After the search, one extra search per word (up to 5) asks Outlook which emails contain the words that don't show, so the top results say exactly why they rank there. See [Scoring](docs/USAGE.md#how-results-are-scored).
 - **Fuzzy matching toggle**: turn off typo, synonym and word-form passes for an exact-only search; Refresh, Retry and saved searches keep the setting.
-- **Results table**: sortable by score, date, hits, sender, subject, or pass; term toggles; fuzzy filter; CSV export with formula-injection escaping; bottom summary line (`X results found over Y searches covering Z emails (U were cached) in W seconds`).
+- **Grouped cards view**: Outlook-native email cards grouped by score band, year, folder, or flat list; sortable by score, date, hits, sender, or subject; Filters popover (attachment, unread, flagged, important, folder, and term toggles); fuzzy filter (`/`), hover score rationale tooltip, CSV export with formula-injection escaping, and bottom summary line (`X results found over Y searches covering Z emails (U were cached) in W seconds`).
 
 ## Install
 
@@ -64,7 +64,7 @@ Repository layout: `extension/` (the extension), `tests/` (unit, smoke, end-to-e
 
 ## Known limits
 
-- Reads Outlook's visible result list DOM. If Microsoft changes that markup, selectors in `extension/content.js` may need updating.
+- Reads Outlook's visible result list DOM. If Microsoft changes that markup, selectors in `extension/outlook-dom.js` may need updating.
 - **Tip: show more of each email.** Outlook has its own layout setting for the message preview (Settings → Mail → Layout; wording varies by version): set it to 2 lines instead of 1. Deep Search reads the preview text Outlook shows in its list, so a longer preview gives it more text to match and score, which can surface more results.
 - Previews show only the excerpt (about 200 characters) Outlook provides in its result list, never the full email body; open the email in Outlook to read it all.
 - Scores use sender, subject, and preview text, plus what Outlook's own searches prove: a word the step that found an email requires, or that a word check confirmed, counts as in the email even when it doesn't show. The extension never opens emails or reads attachments; a word that may or may not be there counts for little (marked `word?`).
