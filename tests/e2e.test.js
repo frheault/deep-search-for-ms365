@@ -187,6 +187,11 @@ async function test(name, fn) {
     assert.ok(/retried as plain words/.test(await r.rp.textContent("#dym")));
     assert.ok(r.foundBy["Plain words"] > 0, JSON.stringify(r.foundBy));
   });
+  await test("only cards Outlook filtered by category get the category chip", async () => {
+    const cards = await r.rp.$$eval("#cardsView .gn-card", (cs) => cs.map((c) => ({ plain: !!c.querySelector(".pass.warn"), cat: (c.querySelector(".hit.cat") || {}).textContent || "" })));
+    assert.ok(cards.length > 0);
+    cards.forEach((c) => assert.strictEqual(c.cat, c.plain ? "" : "Finance", JSON.stringify(c)));
+  });
 
   // Outlook said "no results" for the strict step (its plain-word retry is only kept in reserve):
   // the step must read "no results", not "Outlook didn't answer in time".
@@ -402,9 +407,11 @@ async function test(name, fn) {
   await pop.goto(`chrome-extension://${extId}/popup.html`); await pop.waitForTimeout(500);
   await test("mailbox picker lists the shared mailbox", async () =>
     assert.ok((await pop.$$eval("#mailbox option", (o) => o.map((x) => x.textContent))).some((t) => /shared\.finance@acme\.com/.test(t))));
-  await test("form has (AND), (OR), (\"\") labels and live-filtered history", async () => {
+  await test("form explains AND/OR in tooltips (no label hints) and live-filtered history", async () => {
     const html = await pop.innerHTML("#adv");
-    assert.ok(html.includes("(AND)") && html.includes("(OR)") && html.includes('("")'), "missing operator hints");
+    assert.ok(!html.includes("dsf-op\">(AND)") && !html.includes("(AND→OR)"), "operator hints should be gone from labels");
+    const tip = await pop.getAttribute('#adv input[id^="dsf-must-"]', "title");
+    assert.ok(/Spaces, commas and AND/.test(tip) && /OR for either/.test(tip), "tooltip should explain AND/OR: " + tip);
     await pop.fill('#adv input[id^="dsf-must-"]', "review");
     await pop.waitForTimeout(200);
     const items = await pop.$$eval("#adv .dsf-recent-fill", (els) => els.map((e) => e.textContent));

@@ -306,6 +306,20 @@
       return b;
     };
 
+    // Categories (labels) the search asked for: Outlook only returns emails that have them, so each card
+    // says so. Rows found by retrying as plain words skipped the filter and get no label.
+    const cats = job && job.raw ? root.DeepSearch.buildQuery(job.raw, {}).explain
+      .filter((e) => e.kind === "filter" && /^category:/i.test(e.text))
+      .map((e) => e.text.replace(/^category:/i, "").replace(/"/g, "").trim()).filter(Boolean) : [];
+    const catChip = (r) => {
+      if (!cats.length || r.fallback) return null;
+      const one = cats.length === 1;
+      return el("span", {
+        class: "hit cat",
+        title: one ? "Has the category " + cats[0] : "Has a category you searched for (" + cats.join(", ") + ")"
+      }, [ic("tag"), el("span", { text: one ? cats[0] : "Category" })]);
+    };
+
     const makeCard = (r) => {
       const scoreNum = Math.max(0, Math.min(100, Number(r.score) || 0));
       const band = scoreNum >= 75 ? "s4" : scoreNum >= 50 ? "s3" : scoreNum >= 25 ? "s2" : "s1";
@@ -366,6 +380,7 @@
           el("span", { class: "gn-date", "data-ts": r.ts || null, title: r.ts ? new Date(r.ts).toLocaleString() : (r.date || ""), text: fmtDate(r) }),
           el("div", { class: "gn-badges" }, [
             statusBadge,
+            catChip(r),
             ...visibleHits,
             el("span", { class: "gn-sc", title: "Score " + scoreNum + " / 100 \u2014 " + buildScoreWhy(r, p), text: String(scoreNum) })
           ])

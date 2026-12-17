@@ -891,8 +891,9 @@
         const alts = orAlts.map((a) => splitWords(a).map((w) => stripLead(w, "+")).filter(Boolean).map((w) => pre + w)).filter((a) => a.length)
           .map((a) => a.length > 1 ? "(" + a.join(" AND ") + ")" : a[0]);
         if (alts.length > 1) {
-          if (parts.length && !parts[parts.length - 1].startsWith("+") && !parts[parts.length - 1].startsWith("(")) parts.push("+(" + alts.join(" OR ") + ")");
-          else pushGroup("(" + alts.join(" OR ") + ")");
+          // Always "+(…)": a required group, never one of the optional words relaxed to "any of them".
+          if (parts.length && parts[parts.length - 1].startsWith("(") && !/\bAND$/.test(parts[parts.length - 1])) parts.push("AND");
+          parts.push("+(" + alts.join(" OR ") + ")");
         } else if (alts.length === 1) pushRequired("+" + alts[0]);
       } else {
         splitWords(clause).map((w) => stripLead(w, "+")).filter((w) => w && !/^(AND|OR)$/.test(w)).forEach((w) => pushRequired("+" + pre + w));
@@ -915,8 +916,8 @@
         if (orAlts.length > 1) {
           const alts = orAlts.map(exactWords).filter((a) => a.length).map((a) => a.length > 1 ? "(" + a.map(fmtPhrase).join(" AND ") + ")" : fmtPhrase(a[0]));
           if (alts.length > 1) {
-            if (parts.length && !parts[parts.length - 1].startsWith("+") && !parts[parts.length - 1].startsWith("(")) parts.push("+(" + alts.join(" OR ") + ")");
-            else pushGroup("(" + alts.join(" OR ") + ")");
+            if (parts.length && parts[parts.length - 1].startsWith("(") && !/\bAND$/.test(parts[parts.length - 1])) parts.push("AND");
+            parts.push("+(" + alts.join(" OR ") + ")");
           } else if (alts.length === 1) pushRequired("+" + alts[0]);
         } else {
           exactWords(clause).forEach((p) => pushRequired("+" + fmtPhrase(p)));
@@ -975,18 +976,30 @@
     people("from", f.from);
     people(["to", "cc", "bcc"], f.to);
     people("cc", f.cc);
-    // Category and attachment names are names, not search syntax: a stray quote can't end the field.
-    const nameOf = (v) => v.replace(/"/g, "").trim();
-    splitList(f.category).map(nameOf).filter(Boolean).forEach((c, i, all) => {
-      const t = "category:" + (/\s/.test(c) ? '"' + c + '"' : c);
-      if (all.length === 1) parts.push(t);
-      else if (i === 0) parts.push((parts.length ? "AND " : "") + "(" + all.map((x) => "category:" + (/\s/.test(x) ? '"' + x + '"' : x)).join(" OR ") + ")");
-    });
-    splitList(f.attachName).map(nameOf).filter(Boolean).forEach((a, i, all) => {
-      const t = "attachment:" + (/\s/.test(a) ? '"' + a + '"' : a);
-      if (all.length === 1) parts.push(t);
-      else if (i === 0) parts.push((parts.length ? "AND " : "") + "(" + all.map((x) => "attachment:" + (/\s/.test(x) ? '"' + x + '"' : x)).join(" OR ") + ")");
-    });
+    // Category and attachment names, same operators as the people fields: "a, b" or "a OR b" = either,
+    // "a AND b" = both, "-c" = not c. Everything else is part of the name: quotes are dropped and a name
+    // with spaces, ":" or brackets is quoted, so a name can never change the search around it.
+    const nameTerm = (field, v) => {
+      const c = String(v || "").replace(/"/g, "").trim();
+      return c ? field + ":" + (/[\s:()]/.test(c) ? '"' + c + '"' : c) : "";
+    };
+    const names = (field, v) => {
+      const text = String(v || "").trim();
+      if (!text) return;
+      const nots = [];
+      const alts = text.split(/\s*[,;]\s*|\s+OR\s+/).map((alt) => {
+        const terms = alt.split(/\s+AND\s+/).map((n) => n.trim()).filter((n) => {
+          if (/^-[^\s-]/.test(n)) { nots.push(n.slice(1)); return false; }
+          return true;
+        }).map((n) => nameTerm(field, n)).filter(Boolean);
+        return terms.length > 1 ? "(" + terms.join(" AND ") + ")" : terms[0];
+      }).filter(Boolean);
+      if (alts.length === 1) parts.push((parts.length && alts[0][0] === "(" ? "AND " : "") + alts[0]);
+      else if (alts.length > 1) parts.push((parts.length ? "AND " : "") + "(" + alts.join(" OR ") + ")");
+      nots.map((n) => nameTerm(field, n)).filter(Boolean).forEach((t) => parts.push("-" + t));
+    };
+    names("category", f.category);
+    names("attachment", f.attachName);
     if (f.date === "custom") {
       // Only a real calendar date (YYYY-MM-DD, as the date picker gives it) is searched.
       const day = (v) => (realYmd(String(v || "").trim()) ? String(v).trim() : "");

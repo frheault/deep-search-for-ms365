@@ -199,12 +199,12 @@
   }
 
   const FIELDS = [
-    ["phrase", "Must be exact", '("")', 'tractography bundle · "annual review"',
-      "Every word is required exactly as written: no typos, plurals or word forms. Words are separate (tractography bundle = both words, anywhere); put text in quotes to keep it together (\"annual review\"). Heavily weighted when matched; for codes or names with - or _ (e.g. PR-1337, file_v2), use 'Must be similar' instead."],
-    ["must", "Must be similar", "(AND)", "contract, invoice (typos, plurals & -/_ codes)",
-      "Every word is required (never dropped), while allowing typos, plurals, word roots, partial words, synonyms, and codes with - or _ (e.g. INV-2024, PR-1337). Supports OR for either."],
-    ["words", "Could be present", "(AND→OR)", "budget q3 (all first, then any)",
-      "Flexible words: tries matching all first (AND), then relaxes to any (OR), allowing typos, plurals, and roots. Emails matching more words rank higher."],
+    ["phrase", "Must be exact", "", 'tractography bundle · "annual review"',
+      "Every word must appear exactly as written: no typos, plurals or word forms. Spaces, commas and AND all mean every word is required (tractography bundle = both, anywhere); write OR for either (tractography OR bundle). Put text in quotes to keep it together (\"annual review\"). Heavily weighted when matched; for codes or names with - or _ (e.g. PR-1337, file_v2), use 'Must be similar' instead."],
+    ["must", "Must be similar", "", "contract, invoice (typos, plurals & -/_ codes)",
+      "Every word is required (never dropped). Spaces, commas and AND all mean every word (contract, invoice = both); write OR for either (contract OR invoice). Allows typos, plurals, word roots, partial words, synonyms, and codes with - or _ (e.g. INV-2024, PR-1337)."],
+    ["words", "Could be present", "", "budget q3 (all first, then any)",
+      "Flexible words. Spaces, commas and AND mean all words: emails with all of them are found first, then emails with any of them, and emails matching more words rank higher. Write OR for either (budget OR q3). Allows typos, plurals and word roots."],
     ["exclude", "Exclude", "", "draft newsletter",
       "Leave out emails containing any of these words."],
     ["from", "From", "", "alice, bob = either · -name = not",
@@ -266,8 +266,8 @@
     more.appendChild(el("summary", { text: "More options" }));
     const moreGrid = el("div", { class: "dsf-grid" });
     selectRow(moreGrid, "where", "Look in", [["all", "Anywhere"], ["subject", "Subject only"], ["body", "Body only"]]);
-    [["category", "Category", "Finance, Red category", "Outlook category name. Commas = either."],
-     ["attachName", "Attachment name", "report.xlsx, budget.pdf", "Attachment filename or part of it. Commas = either."]].forEach(([name, label, ph, tip]) => {
+    [["category", "Category", "Finance, Red category", "Outlook category name. Commas or OR = either, AND = both, -name = exclude."],
+     ["attachName", "Attachment name", "report.xlsx, budget.pdf", "Attachment filename or part of it. Commas or OR = either, AND = both, -name = exclude."]].forEach(([name, label, ph, tip]) => {
       const id = "dsf-" + name + "-" + ++uid;
       inputs[name] = el("input", { type: "text", id, placeholder: ph, title: tip });
       moreGrid.append(el("label", { for: id, text: label, title: tip }), inputs[name]);
@@ -297,7 +297,7 @@
     }
     more.appendChild(moreGrid);
 
-    // Live-filtered past search history strip.
+    // Live-filtered past search history strip (inside More options).
     const recentBox = el("div", { class: "dsf-recent", hidden: "" });
     const recentTitle = el("div", { class: "dsf-recent-title" });
     const recentList = el("ul");
@@ -310,12 +310,13 @@
       recentTipTimer = setTimeout(() => { recentTip.hidden = true; }, 5500);
     };
     recentBox.append(recentTitle, recentList, recentTip);
+    more.appendChild(recentBox); // history lives under More options to keep the main form short
 
     const preview = el("div", { class: "dsf-preview", "aria-live": "polite", title: "The search that will run" });
     const warn = el("div", { class: "dsf-warn", role: "alert", hidden: "", text: "Enter at least 3 characters to search." });
     const clear = el("button", { type: "button", class: "ds-btn", text: "Clear" });
     const go = el("button", { type: "submit", class: "ds-btn primary" }, [icon("search"), el("span", { text: opts.submitLabel || "Deep search" })]);
-    form.append(head, grid, historyRow, more, recentBox, preview, warn, el("div", { class: "dsf-actions" }, [clear, go]));
+    form.append(head, grid, historyRow, more, preview, warn, el("div", { class: "dsf-actions" }, [clear, go]));
     container.appendChild(form);
     ensureStyle(form);
 

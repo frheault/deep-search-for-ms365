@@ -149,6 +149,9 @@
     // Swapping the last two letters (weight -> weigth, length -> lenght) is one of the commonest slips: first.
     const lastSwap = w.slice(0, -2) + w[w.length - 1] + w[w.length - 2];
     if (kinds.swap.includes(lastSwap)) kinds.swap = [lastSwap, ...kinds.swap.filter((v) => v !== lastSwap)];
+    // A letter typed twice (bradiphoo, budgett) is far likelier than one missing from a pair: the shorter
+    // spellings come first among the double-letter slips.
+    kinds.double.sort((a, b) => (a.length < w.length ? 0 : 1) - (b.length < w.length ? 0 : 1));
     const lists = Object.values(kinds).map((l) => Array.from(new Set(l.filter(ok))));
     const out = [];
     for (let round = 0; out.length < n && lists.some((l) => l.length > round); round++) {

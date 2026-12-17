@@ -112,7 +112,9 @@ mark.k-fix { background: var(--ds-hl-fix); }
 .hit.inmail { border: 1px solid var(--ds-stroke1); color: var(--ds-fg2); }
 .hit.notin { border: 1px dashed var(--ds-stroke1); color: var(--ds-fg3); text-decoration: line-through; }
 .hit.attach { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--ds-stroke1); color: var(--ds-fg2); }
-.hit.attach .ic, .hit.miss.clip .ic { width: 12px; height: 12px; }
+.hit.attach .ic, .hit.miss.clip .ic, .hit.cat .ic { width: 12px; height: 12px; }
+.hit.cat { gap: 3px; border: 1px solid var(--ds-stroke1); color: var(--ds-fg2); max-width: 140px; }
+.hit.cat span { overflow: hidden; text-overflow: ellipsis; }
 .hit.miss.clip { display: inline-flex; align-items: center; gap: 2px; }
 .legend-chip { font-size: inherit; }
 .pass { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ds-fg2); white-space: nowrap; }

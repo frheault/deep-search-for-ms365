@@ -12,9 +12,9 @@ While a search runs, the Outlook tab is dimmed and displays a status banner with
 
 | Field | Behavior |
 |---|---|
-| Must be exact `("")` | Every word is required exactly as written: no typos, plurals or word forms. Spaces and commas separate words (`tractography bundle` = both words, anywhere in the email); put text in quotes to keep it together as a phrase (`"annual review"`). `OR` means either |
-| Must be similar `(AND)` | Every word is required, allowing typos, plurals, word roots, synonyms and codes with `-` or `_` |
-| Could be present `(AND→OR)` | Searched with all of them first; emails with more of them rank higher. **Any of your words** (one of them is enough) runs by itself when the stricter steps found nothing or when you also gave required words; otherwise the results page offers it (it often adds hundreds of emails) |
+| Must be exact | Every word is required exactly as written: no typos, plurals or word forms. Spaces and commas separate words (`tractography bundle` = both words, anywhere in the email); put text in quotes to keep it together as a phrase (`"annual review"`). `OR` means either |
+| Must be similar | Every word is required, allowing typos, plurals, word roots, synonyms and codes with `-` or `_` |
+| Could be present | Searched with all of them first; emails with more of them rank higher. **Any of your words** (one of them is enough) runs by itself when the stricter steps found nothing or when you also gave required words; otherwise the results page offers it (it often adds hundreds of emails) |
 | Exclude | Leaves out emails containing these words (and their plurals) |
 | From / To | `alice, bob` (either), `alice AND bob` (both), `-name` (exclude) |
 | Folders | All folders, Inbox only, Deleted / Archived, or User-created folders |
@@ -22,9 +22,9 @@ While a search runs, the Outlook tab is dimmed and displays a status banner with
 | Checkboxes | Has attachment, Unread, Flagged, Important. The search runs without them and the results page arrives with them ticked; untick to see everything. |
 | Include when found in attachment | Off by default: when **Check which words are likely in attachments** is turned on in Settings, emails whose words are only in an attachment are hidden unless you tick this (or toggle it on the results page). Emails are never hidden on a guess |
 | Split by date | Outlook returns at most ~1,000 results per search. This runs one search per year (default), quarter or month, each with its own ~1,000 limit, and merges the results. Period and how far back are set in Settings; pick a shorter period if one period still has 1,000+ hits |
-| More options | `Look in` (Anywhere, Subject only, Body only), `Category`, `Attachment name` (commas = either), `Fuzzy matching` |
+| More options | `Look in` (Anywhere, Subject only, Body only), `Category`, `Attachment name` (commas or `OR` = either, `AND` = both, `-name` = not, like From and To), `Fuzzy matching`, **Recent searches** |
 
-As you type in the form, the **Recent searches** strip live-filters your encrypted past searches (sorted by most recently used). Click an entry to populate the form, or click its search icon to run it immediately. Entries keep their Has attachment / Unread / Flagged / Important choices, shown next to the words. Running a search that already finished shows its results again with this time's filters ticked (the page says "Shown again from your search at …"; **Search Outlook again** re-runs it).
+Under **More options**, the **Recent searches** strip live-filters your encrypted past searches as you type in the form (sorted by most recently used). Click an entry to populate the form, or click its search icon to run it immediately. Entries keep their Has attachment / Unread / Flagged / Important choices, shown next to the words. Running a search that already finished shows its results again with this time's filters ticked (the page says "Shown again from your search at …"; **Search Outlook again** re-runs it).
 
 ## Search syntax (Quick tab or Outlook box)
 

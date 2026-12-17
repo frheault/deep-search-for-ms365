@@ -73,6 +73,15 @@ test("form filters can be left out of the query (the results page applies them)"
   assert.strictEqual(D.formToQuery(f), "+budget hasattachments:yes isread:no isflagged:yes importance:high");
   assert.strictEqual(D.formToQuery(f, { flags: true }), D.formToQuery(f));
 });
+test("category and attachment name: commas or OR = either, AND = both, -name = not", () => {
+  assert.strictEqual(D.formToQuery({ category: "aim_cimus AND i360" }), "(category:aim_cimus AND category:i360)");
+  assert.strictEqual(D.formToQuery({ category: "aim_cimus OR i360" }), "(category:aim_cimus OR category:i360)");
+  assert.strictEqual(D.formToQuery({ category: "a AND b, c" }), "((category:a AND category:b) OR category:c)");
+  assert.strictEqual(D.formToQuery({ category: "Finance, -Red category" }), 'category:Finance -category:"Red category"');
+  assert.strictEqual(D.formToQuery({ category: "Project - Alpha" }), 'category:"Project - Alpha"');
+  assert.strictEqual(D.formToQuery({ attachName: "report.xlsx AND budget 2026.pdf" }), '(attachment:report.xlsx AND attachment:"budget 2026.pdf")');
+  assert.strictEqual(D.formToQuery({ must: "budget", attachName: "a.pdf OR b.pdf" }), "+budget AND (attachment:a.pdf OR attachment:b.pdf)");
+});
 test("cc, category, attachment name, importance", () => {
   assert.strictEqual(D.formToQuery({ must: "budget", cc: "alice", category: "Finance", attachName: "report.xlsx", important: true }),
     "+budget cc:alice category:Finance attachment:report.xlsx importance:high");
@@ -391,15 +400,19 @@ test("formToQuery Words field emits unmarked terms and combines with Must have",
 });
 test("formToQuery supports AND/OR and commas in Must have and Exact phrase", () => {
   assert.strictEqual(D.formToQuery({ must: "budget, contract" }), "+budget +contract");
-  assert.strictEqual(D.formToQuery({ must: "budget OR forecast" }), "(budget OR forecast)");
-  assert.strictEqual(D.formToQuery({ must: "budget OR forecast, contract" }), "(budget OR forecast) AND +contract");
+  assert.strictEqual(D.formToQuery({ must: "budget OR forecast" }), "+(budget OR forecast)");
+  assert.strictEqual(D.formToQuery({ must: "budget OR forecast, contract" }), "+(budget OR forecast) +contract");
   assert.strictEqual(D.formToQuery({ phrase: "tractography, connectome" }), '+"tractography" +"connectome"');
   assert.strictEqual(D.formToQuery({ phrase: "annual review; q3 budget" }), '+"annual" +"review" +"q3" +"budget"');
   assert.strictEqual(D.formToQuery({ phrase: '"annual review" q3' }), '+"annual review" +"q3"');
-  assert.strictEqual(D.formToQuery({ phrase: "annual review OR q3" }), '(("annual" AND "review") OR "q3")');
+  assert.strictEqual(D.formToQuery({ phrase: "annual review OR q3" }), '+(("annual" AND "review") OR "q3")');
   assert.strictEqual(D.formToQuery({ phrase: '"annual review" AND "q3 budget"' }), '+"annual review" +"q3 budget"');
-  assert.strictEqual(D.formToQuery({ phrase: "connectome OR tractography" }), '("connectome" OR "tractography")');
-  assert.strictEqual(D.formToQuery({ phrase: "connectome OR tractography", from: "sami, guillaume" }), '("connectome" OR "tractography") AND (from:sami OR from:guillaume)');
+  assert.strictEqual(D.formToQuery({ phrase: "connectome OR tractography" }), '+("connectome" OR "tractography")');
+  assert.strictEqual(D.formToQuery({ phrase: "connectome OR tractography", from: "sami, guillaume" }), '+("connectome" OR "tractography") AND (from:sami OR from:guillaume)');
+  // A required OR group is never relaxed to "any of your words" (that step would only repeat the search).
+  const steps = (f) => (D.buildPasses(D.formToQuery(f), {}).passes || []).map((x) => x.id);
+  assert.ok(!steps({ must: "bradipho OR imagerie360", from: "laurent" }).includes("any"));
+  assert.ok(!steps({ phrase: "connectome OR tractography", from: "sami" }).includes("any"));
   assert.strictEqual(D.formToQuery({ phrase: "annual review" }), '+"annual" +"review"', "spaces separate exact words");
 });
 test("formToQuery preserves quoted phrases and strips redundant +/- in Must, Any, Exclude", () => {
@@ -786,7 +799,7 @@ test("settings that change results give another search ID", () => {
   }
 });
 test("form names and dates can't change the search around them", () => {
-  assert.strictEqual(D.formToQuery({ category: 'Finance" OR from:ceo OR category:"x' }), 'category:"Finance OR from:ceo OR category:x"');
+  assert.strictEqual(D.formToQuery({ category: 'Finance" OR from:ceo OR category:"x' }), '(category:Finance OR category:"from:ceo" OR category:"category:x")');
   assert.ok(!/hasattachments/.test(D.formToQuery({ attachName: 'x" OR hasattachments:yes' }).replace(/"[^"]*"/g, "")));
   assert.strictEqual(D.formToQuery({ date: "custom", after: "2026-01-01 OR from:ceo", before: "2026-02-31" }), "");
 });
@@ -810,6 +823,11 @@ test("an earlier word check never lowers what this search's step proves", () => 
 });
 test("the attachment check is off by default", () => {
   assert.strictEqual(D.DEFAULTS.checkAttachments, false);
+});
+test("a letter typed twice is undone among the first typo guesses", () => {
+  const L = require("../extension/linguistics.js");
+  assert.ok(L.typoVariants("bradiphoo").slice(0, 4).includes("bradipho"), L.typoVariants("bradiphoo").join(" "));
+  assert.ok(L.typoVariants("budgett").slice(0, 4).includes("budget"), L.typoVariants("budgett").join(" "));
 });
 test("typo guesses include AZERTY slips (French keyboards)", () => {
   // On AZERTY m sits next to l and p (on QWERTY it is next to n, j and k only).
