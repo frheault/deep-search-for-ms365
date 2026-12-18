@@ -4,8 +4,8 @@
 //
 // What it records: timing and decisions (search text, KQL passes, counts, waits, errors). It never
 // records email senders, subjects or previews.
-// Where it goes: kept in chrome.storage.local, and written to Downloads/deep-search-debug/ as
-// deep-search-<jobId>.txt when a search ends, plus deep-search-latest.txt.
+// Where it goes: kept in chrome.storage.local, and written to Downloads/ as deep-search-<jobId>.txt
+// (or deep-search-latest.txt) when you click Debug log.
 (function (root) {
   "use strict";
   const KEY = "dsdebug:log", MAX = 4000;

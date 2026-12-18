@@ -284,6 +284,26 @@
     return parts.join(" ") || "Matched your active filters.";
   }
 
+  // Categories (labels) required at the top level of the query (never inside OR/NOT), cached per raw query.
+  let cachedCatsRaw = null, cachedCats = [];
+  function requiredCategories(raw) {
+    if (raw === cachedCatsRaw) return cachedCats;
+    cachedCatsRaw = raw;
+    const out = [];
+    if (raw) {
+      const { tree } = root.DeepSearch.parse(raw);
+      (function walk(n) {
+        if (!n || n.type === "not" || n.type === "or") return;
+        if (n.type === "group") return walk(n.child);
+        if (n.type === "implicit") return n.items.forEach(walk);
+        if (n.type === "field" && n.field === "category" && n.value) {
+          const v = String(n.value).replace(/"/g, "").trim();
+          if (v && !out.includes(v)) out.push(v);
+        }
+      })(tree);
+    }
+    return (cachedCats = out);
+  }
   function renderCards(ctx) {
     const { wrap, list, ai, meName, attachOnly, when, job, groupBy, sort, fresh, off, threadView, collapsedGroups, openedGroups, onToggleThread, syncSortScope } = ctx;
     if (!wrap) return;
@@ -306,11 +326,9 @@
       return b;
     };
 
-    // Categories (labels) the search asked for: Outlook only returns emails that have them, so each card
-    // says so. Rows found by retrying as plain words skipped the filter and get no label.
-    const cats = job && job.raw ? root.DeepSearch.buildQuery(job.raw, {}).explain
-      .filter((e) => e.kind === "filter" && /^category:/i.test(e.text))
-      .map((e) => e.text.replace(/^category:/i, "").replace(/"/g, "").trim()).filter(Boolean) : [];
+    // Categories (labels) required by the search: Outlook only returns emails that have them, so each
+    // card says so. Rows found by retrying as plain words skipped the filter and get no label.
+    const cats = requiredCategories(job && job.raw);
     const catChip = (r) => {
       if (!cats.length || r.fallback) return null;
       const one = cats.length === 1;

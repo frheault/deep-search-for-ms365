@@ -291,14 +291,14 @@
     if (mkeys.length) await chrome.storage.session.remove(mkeys);
     await chrome.storage.session.remove("recent");
   }
-  async function stats() {
+  async function stats(days) {
     const all = await chrome.storage.local.get(null);
     const ix = Object.keys(all).filter((k) => k.startsWith(IX)).length;
     const bytes = chrome.storage.local.getBytesInUse
       ? await chrome.storage.local.getBytesInUse(null)
       : JSON.stringify(all).length;
     const { [ROW_LRU]: lru = [] } = await chrome.storage.session.get(ROW_LRU);
-    const hist = await getHistory(90);
+    const hist = await getHistory(days || 30);
     return { searches: ix, history: hist.length, bytes, rowsInMemory: lru.length };
   }
 

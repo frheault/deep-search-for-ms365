@@ -154,6 +154,8 @@
   function personFilters() {
     const raw = String((job && job.raw) || "");
     const out = { from: [], notFrom: [], to: [] };
+    // Ignore when top-level OR is present (outside quotes) so OR branches aren't treated as mandatory.
+    if (/\bOR\b|\|\|/.test(raw.replace(/"[^"]*"/g, ""))) return out;
     const re = /(^|[\s(])([-+]?)(from|to)\s*:\s*("([^"]*)"|[^\s()]+)/gi;
     let m;
     while ((m = re.exec(raw))) {
@@ -291,7 +293,9 @@
       // Equal displayed scores: newest first (then Outlook's own order).
       if (k === "score") return d * (Math.round(Number(a.score) || 0) - Math.round(Number(b.score) || 0)) || (b.ts || 0) - (a.ts || 0) || a.index - b.index;
       if (k === "date") {
-        // Real dates when known; otherwise Outlook's own order (newest first).
+        // Real dates when known (placed before undated rows regardless of direction); otherwise Outlook's order.
+        if (a.ts && !b.ts) return -1;
+        if (!a.ts && b.ts) return 1;
         if (a.ts && b.ts && a.ts !== b.ts) return d * (a.ts - b.ts);
         return -d * (a.index - b.index);
       }
@@ -708,9 +712,10 @@
     if (rm) rm.addEventListener("click", () => $("refresh").click());
     const rf = $("redoFilters");
     if (rf) rf.addEventListener("click", () => {
-      const have = String(job.raw || "");
+      const have = String(job.raw || "").trim();
       const add = wantFlags.map((k) => FLAG_TOKEN[k]).filter((t) => !have.includes(t));
-      newSearch((have + " " + add.join(" ")).trim(), { history: !!job.history, fuzzy: job.fuzzy, folder: job.folder || "all", form: job.form || null, force: true });
+      const base = add.length && /\bOR\b|\|\|/.test(have.replace(/"[^"]*"/g, "")) ? "(" + have + ")" : have;
+      newSearch((base + " " + add.join(" ")).trim(), { history: !!job.history, fuzzy: job.fuzzy, folder: job.folder || "all", form: job.form || null, force: true });
     });
     const fo = $("focusOutlookMsg");
     if (fo) fo.addEventListener("click", () => chrome.runtime.sendMessage({ type: "focusOutlook", jobId }));
@@ -725,7 +730,10 @@
     const passes = job.passes || [];
     return stepGroups(passes, passes.map((_, i) => i)).length;
   }
+  let dockHideTimers = [];
   function finishDock() {
+    dockHideTimers.forEach(clearTimeout);
+    dockHideTimers = [];
     toDock("expand"); // results are in: make sure a collapsed dock opens again
     renderSteps();
     renderMessages();
@@ -733,20 +741,26 @@
     clearInterval(watchdogTimer);
     shownDone = true;
     // A search that ended in an error keeps saying why under the results (not only in a passing toast).
-    $("note").textContent = (job.status === "error" && job.error ? job.error + " " : "") +
+    const prefix = (job.status === "error" && job.error ? job.error + " " : "") +
       (job.truncated ? "Stopped at " + job.max + " emails (change the limit in Settings). " : "") +
-      (job.stoppedByUser ? "Stopped early from the Outlook tab. " : "") +
-      "Score = how well each search word matches (exact beats other forms, typos and part-of-word), where it is (subject, then the email's text, then an attachment; the sender counts a little less than the text), and how often it shows. A word that doesn't show but is surely in the email (the step that found it requires it, or Outlook confirmed it) counts like a word in the text; one Outlook confirmed is not in it is struck through; a word that may or may not be there (marked with ?) counts for little. Previews are the short excerpt (about 200 characters) that Outlook shows in its own list, not the full email: open the email to read the rest.";
+      (job.stoppedByUser ? "Stopped early from the Outlook tab. " : "");
+    $("note").textContent = scored.length > 0
+      ? prefix + "Score = how well each search word matches (exact beats other forms, typos and part-of-word), where it is (subject, then the email's text, then an attachment; the sender counts a little less than the text), and how often it shows. A word that doesn't show but is surely in the email (the step that found it requires it, or Outlook confirmed it) counts like a word in the text; one Outlook confirmed is not in it is struck through; a word that may or may not be there (marked with ?) counts for little. Previews are the short excerpt (about 200 characters) that Outlook shows in its own list, not the full email: open the email to read the rest."
+      : prefix.trim();
     const ran = stepsRun();
-    $("dockSub").textContent = job.stoppedByUser
+    $("dockSub").textContent = job.status === "error"
+      ? (job.error || "Search stopped early.")
+      : job.stoppedByUser
       ? "Stopped after step " + Math.max(1, ran || (job.passStep || 0) + 1) + " of " + (stepCount() || job.passCount || 1) + " \u00b7 " + scored.length + " emails. Refresh to finish the search."
       : "Search complete \u00b7 " + scored.length + " emails";
     $("dock").classList.add("finished");
     $("dockFill").style.width = "100%";
     $("dockFill").classList.remove("working");
     $("fill").classList.remove("working");
-    setTimeout(() => $("dock").classList.add("out"), 2500);
-    setTimeout(() => { $("dock").hidden = true; }, 3000);
+    dockHideTimers.push(
+      setTimeout(() => $("dock").classList.add("out"), 2500),
+      setTimeout(() => { $("dock").hidden = true; }, 3000)
+    );
   }
   function showError(text) {
     stopLoading();
@@ -784,7 +798,7 @@
       if (fb !== lastFallbacks || hid !== lastHidden) { lastFallbacks = fb; lastHidden = hid; renderMessages(); }
       if (job.status === "done") renderMessages();
       if (job.status === "done" && !doneScheduled) { doneScheduled = true; renderTable(); finishDock(); }
-      else if (job.status === "error") { toast(job.error || "The search stopped early."); finishDock(); }
+      else if (job.status === "error" && !doneScheduled) { doneScheduled = true; toast(job.error || "The search stopped early."); finishDock(); }
       return;
     }
     const hasRows = (job.rows || []).length > 0;
@@ -972,7 +986,7 @@
     // Prefix cells that a spreadsheet would treat as a formula (email text comes from senders).
     const cell = (v) => {
       let t = String(v == null ? "" : v);
-      if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+      if (/^(?:[\t\r]|[\s\u0000-\u001F]*[=+\-@])/.test(t)) t = "'" + t;
       return '"' + t.replace(/"/g, '""') + '"';
     };
     if (!lastExportList.length) { toast("No visible rows to export."); return; }
@@ -986,7 +1000,7 @@
     const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "deep-search-" + (job.raw || "results").replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 40) + ".csv";
+    a.download = "deep-search-" + ((job.raw || "results").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "results") + ".csv";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   });

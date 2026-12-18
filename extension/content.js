@@ -23,7 +23,8 @@
   // ---------- launching searches from Outlook ----------
   async function deepSearch(raw, opts) {
     raw = String(raw || "").trim();
-    if (!raw || !DeepSearch.hasMinChars(raw)) return false;
+    const hasBadDate = !!(raw && DeepSearch.badDates && DeepSearch.badDates(raw).length);
+    if (!raw || (!hasBadDate && !DeepSearch.hasMinChars(raw))) return false;
     try {
       chrome.runtime.sendMessage({
         type: "startJob",
@@ -43,7 +44,8 @@
   async function deepSearchFromBox() {
     const input = findSearchInput();
     const raw = input ? input.value.trim() : "";
-    if (!raw || !DeepSearch.hasMinChars(raw) || injectedKqls.has(raw) || looksLikeCompiledKql(raw)) { openPanel(); return; }
+    const hasBadDate = !!(raw && DeepSearch.badDates && DeepSearch.badDates(raw).length);
+    if (!raw || (!hasBadDate && !DeepSearch.hasMinChars(raw)) || injectedKqls.has(raw) || looksLikeCompiledKql(raw)) { openPanel(); return; }
     deepSearch(raw);
   }
   UI.init({ onDeepSearch: deepSearch, onDeepSearchFromBox: deepSearchFromBox });
@@ -435,7 +437,8 @@
         });
         const incremental = !!sinceMs && !usedFallback && complete && !full();
         if (incremental) oldest = new Date(ymdLocal(sinceMs) + "T00:00:00").getTime();
-        if (pass.id !== "slice" && !((complete || dupStop) && !earlyStop && passKeys.size < CAP_NEAR)) mayBeCut = true;
+        // An incremental earlyStop hit known rows from a previously complete pass, so it doesn't indicate hitting the ~1,000 cap.
+        if (pass.id !== "slice" && !((complete || dupStop || earlyStop) && passKeys.size < CAP_NEAR)) mayBeCut = true;
         lastQuery = usedFallback ? pass.fallback : kql;
         if (passKeys.size) lists.push({ q: lastQuery, n: passKeys.size, i });
         report(jobId, { passDone: {

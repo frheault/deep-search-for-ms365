@@ -8,7 +8,7 @@
   const DOM = self.DSOutlookDom;
   const { BTN_ID, MENU_ID, HOST_ID, DOCK_ID, BANNER_ID, DIM_ID, dlog, findSearchInput, outlookShade } = DOM;
 
-  const PANEL_WIDTH = 540;
+  const PANEL_WIDTH = 610;
   const DOCK_BAR = 30;
   const SEARCH_FAVICON = "data:image/svg+xml," + encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
@@ -255,7 +255,13 @@
     bar.addEventListener("click", (e) => {
       const a = e.target.closest("button") && e.target.closest("button").dataset.a;
       if (a === "toggle") setMin(!d.min);
-      else if (a === "grow") { setMin(false); d.height = dockClamp(d.height > window.innerHeight * 0.6 ? Math.round(window.innerHeight * 0.4) : Math.round(window.innerHeight * 0.85)); box.style.height = d.height + "px"; }
+      else if (a === "grow") {
+        setMin(false);
+        d.height = dockClamp(d.height > window.innerHeight * 0.6 ? Math.round(window.innerHeight * 0.4) : Math.round(window.innerHeight * 0.85));
+        box.style.height = d.height + "px";
+        syncGrip();
+        try { chrome.storage.local.set({ dockHeight: d.height }); } catch (er) { /* ignore */ }
+      }
       else if (a === "popout") { try { chrome.runtime.sendMessage({ type: "popOutReport", jobId: d.jobId }); } catch (er) { /* ignore */ } }
       else if (a === "close") closeDock(true);
     });
@@ -273,16 +279,18 @@
       setMin(false);
       const move = (ev) => { d.height = dockClamp(window.innerHeight - ev.clientY); box.style.height = d.height + "px"; syncGrip(); };
       const up = () => {
-        grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up);
+        grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", up); grip.removeEventListener("pointercancel", up);
         try { chrome.storage.local.set({ dockHeight: d.height }); } catch (er) { /* ignore */ }
       };
-      grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up);
+      grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", up); grip.addEventListener("pointercancel", up);
     });
     return d;
   }
   function closeDock(byUser) {
     if (!dock) return;
     const jobId = dock.jobId;
+    clearTimeout(dock.paintTimer);
+    clearTimeout(dock.readyTimer);
     if (dock.disposeTheme) dock.disposeTheme();
     dock.host.remove();
     dock = null;
@@ -296,13 +304,21 @@
       d.setMin(false);
       d.box.classList.remove("painted");
       clearTimeout(d.paintTimer);
-      d.paintTimer = setTimeout(() => d.box.classList.add("painted"), 4000);
+      clearTimeout(d.readyTimer);
+      d.paintTimer = setTimeout(() => { if (dock === d) d.box.classList.add("painted"); }, 4000);
       let settled = false;
-      let timer = null;
-      d.ready = (ok) => { if (settled) return; settled = true; clearTimeout(timer); if (!ok) closeDock(); resolve(ok); };
+      const myReady = (ok) => {
+        if (settled) return;
+        settled = true;
+        if (d.ready === myReady) { clearTimeout(d.readyTimer); d.readyTimer = null; d.ready = null; }
+        if (!ok && dock === d) closeDock();
+        resolve(ok);
+      };
+      d.ready = myReady;
       let waitMs = 5000;
       const start = () => {
-        timer = setTimeout(() => { dlog("dock.timeout", { jobId, waitMs }); d.ready(false); }, waitMs);
+        if (dock !== d || d.ready !== myReady) return;
+        d.readyTimer = setTimeout(() => { dlog("dock.timeout", { jobId, waitMs }); myReady(false); }, waitMs);
         const ot = outlookShade();
         d.frame.src = chrome.runtime.getURL("report.html?job=" + encodeURIComponent(jobId) + "&embed=1" +
           (ot ? "&ot=" + ot : "") + "&po=" + encodeURIComponent(location.origin));

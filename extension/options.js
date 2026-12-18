@@ -48,12 +48,21 @@
   }
   showStats();
   $("cacheClear").addEventListener("click", () => {
-    chrome.runtime.sendMessage({ type: "cacheClear" }, () => { showStats(); $("status").textContent = "Forgotten (saved searches and settings kept)"; });
+    chrome.runtime.sendMessage({ type: "cacheClear" }, (res) => {
+      if (chrome.runtime.lastError || !res || !res.ok) {
+        $("status").style.color = "var(--ds-danger)";
+        $("status").textContent = "Could not forget searches.";
+        return;
+      }
+      showStats();
+      $("status").style.color = "";
+      $("status").textContent = "Forgotten (saved searches and settings kept)";
+    });
   });
 
   // Theme applies at once, so you can see it before saving.
   document.querySelectorAll('input[name="theme"]').forEach((r) =>
-    r.addEventListener("change", () => chrome.storage.sync.set({ theme: radioValue("theme") })));
+    r.addEventListener("change", () => chrome.storage.sync.set({ theme: radioValue("theme") }, () => { void chrome.runtime.lastError; })));
 
   $("save").addEventListener("click", () => {
     chrome.storage.sync.set({

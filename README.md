@@ -19,9 +19,9 @@ Outlook search requires exact prefixes, prioritizes "Top results" over date orde
 
 ## Features
 
-- **Advanced form and syntax**: `Must be exact`, `Must be similar`, `Could be present`, `Exclude`, `From`, `To`, `Folders`, `Date`, checkboxes (`Has attachment`, `Unread`, `Flagged`, `Important`; the search runs wide and the results page filters for you, so you can untick them afterwards), `Include when found in attachment`, `Split by date`, and `More options` (`Look in`, `CC`, `Category`, `Attachment name`, recent searches). In the word fields, spaces, commas and `AND` all mean every word, and `OR` means either; in `Must be exact`, put text in quotes to keep it together as a phrase.
+- **Advanced form and syntax**: `Must be exact`, `Must be similar`, `Could be present`, `Exclude`, `From`, `To`, `Folders`, `Date`, checkboxes (`Has attachment`, `Unread`, `Flagged`, `Important`; the search runs wide and the results page filters for you, so you can untick them afterwards), `Include when found in attachment`, `Split by date`, and `More options` (`Look in`, `Category`, `Attachment name`, recent searches). In the word fields, spaces, commas and `AND` all mean every word, and `OR` means either; in `Must be exact`, put text in quotes to keep it together as a phrase.
 - **Folder filtering**: filter results to All folders, Inbox only, Deleted / Archived, or User-created folders.
-- **Typo and word-form handling, done for you**: no wildcards or regular expressions to write. From the plain words you type, the extension builds the matching patterns itself: a ~50,000-word English/French dictionary for spelling suggestions, plural/singular forms, root prefixes (`meet` finds `meeting`), custom synonyms, likely typos, code splitting (`INV-2024-0457`), and client-side substring filtering (`*w65`). Searches run in strict-to-loose passes, so exact matches come first.
+- **Typo and word-form handling, done for you**: no wildcards or regular expressions to write. From the plain words you type, the extension builds the matching patterns itself: a ~50,000-word English/French dictionary for spelling suggestions, plural/singular forms, root prefixes (`meet` finds `meeting`), custom synonyms, likely typos (QWERTY/AZERTY slips, doubled letters, swaps, stray trailing letters), code splitting (`INV-2024-0457`), and client-side substring filtering (`*w65`). Searches run in strict-to-loose passes, so exact matches come first.
 - **Wide-search splitting** ("Split by date"): Outlook returns at most ~1,000 results per search, so a very wide search can silently miss mail. This runs one search per year (default), quarter or month, newest first, each with its own ~1,000 limit, and merges them. Choose the period and how far back in Settings.
 - **Live-filtered search history**: past searches are encrypted locally (AES-GCM), sorted by most recently used, and filtered as you type in form fields (open `More options` to see them).
 - **One search at a time**: while searching, the Outlook tab shows a status banner with a Stop button and a temporary magnifying glass favicon. Starting a new search, or closing the results panel, cancels the one still running; finished passes stay remembered. An identical finished search is simply shown again.
@@ -51,14 +51,15 @@ Requires Node.js 18+.
 ```bash
 npm install                 # dev dependency: Playwright
 npm test                    # unit tests (~1 s)
-npm run test:e2e            # end-to-end tests against mock Outlook (about 10 min)
+npm run test:smoke          # page smoke tests in headless Chromium
+npm run test:e2e            # end-to-end tests against mock Outlook (about 6-8 min)
 npm run test:dock           # bottom panel, cancel, Stop and frame-fallback tests
-npm run test:all            # all three
+npm run test:all            # all four
 npm run build               # release: dist/deep-search-for-ms365-<version>.zip and -firefox.zip
 npm run build:debug         # testing only: adds the debug logger, writes dist/unpacked/chrome-debug
 ```
 
-No build step is needed for development. Edit files in `extension/`, reload the extension in `chrome://extensions`, and reload your Outlook tab. Release builds (`npm run build`) strip `debug.js` and the `downloads` permission; to collect debug logs in `Downloads/deep-search-debug/`, run `npm run build:debug`, load `dist/unpacked/chrome-debug`, and click **Debug log** in the results bar.
+No build step is needed for development. Edit files in `extension/`, reload the extension in `chrome://extensions`, and reload your Outlook tab. Release builds (`npm run build`) strip `debug.js` and the `downloads` permission; to collect debug logs in `Downloads/`, run `npm run build:debug`, load `dist/unpacked/chrome-debug`, and click **Debug log** in the results bar.
 
 Repository layout: `extension/` (the extension), `tests/` (unit, smoke, end-to-end and panel tests plus the mock Outlook page), `scripts/` (release/debug packaging and store screenshots), `docs/` (usage, privacy, screenshots, promo tiles), `dist/` (build output, not committed).
 

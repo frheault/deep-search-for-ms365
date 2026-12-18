@@ -94,7 +94,7 @@ html:has(body.options) { background: var(--ds-canvas); }
 .seg label:last-child span { border-right: 0; }
 .seg input:checked + span { background: var(--ds-brand-tint); color: var(--ds-brand-fg); font-weight: 600; }
 .seg input:focus-visible + span { outline: 2px solid var(--ds-fg1); outline-offset: -2px; }
-.actions { display: flex; align-items: center; gap: 12px; position: sticky; bottom: 0; padding: 12px 0; background: var(--ds-canvas); }
+.actions { display: flex; align-items: center; gap: 12px; position: sticky; bottom: 0; padding: 12px 0; background: var(--ds-canvas); border-top: 1px solid var(--ds-stroke2); }
 .ds-btn { font: 600 14px/20px var(--ds-font); height: 32px; padding: 0 16px; border-radius: var(--ds-radius); cursor: pointer;
   border: 1px solid var(--ds-stroke1); background: var(--ds-bg1); color: var(--ds-fg1); display: inline-flex; align-items: center; gap: 6px; }
 .ds-btn.primary { background: var(--ds-brand); border-color: transparent; color: var(--ds-on-brand); }

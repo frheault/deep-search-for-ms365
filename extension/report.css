@@ -203,7 +203,7 @@ mark.k-fix { background: var(--ds-hl-fix); }
 .flagopt { display: inline-flex; align-items: center; gap: 6px; color: var(--ds-fg2); cursor: pointer; }
 .flagopt input { accent-color: var(--ds-brand); margin: 0; }
 .flagopt.mismatch { margin-left: auto; }
-.flagopt.required::after { content: "in your search"; color: var(--ds-brand); font-size: 11px; border: 1px solid currentColor; border-radius: 8px; padding: 0 6px; }
+.flagopt.required::after { content: "in your search"; color: var(--ds-brand-fg); font-size: 11px; border: 1px solid currentColor; border-radius: 8px; padding: 0 6px; }
 .hidegrey { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--ds-fg2); cursor: pointer; }
 .hidegrey input { accent-color: var(--ds-brand); margin: 0; }
 .hit.off { text-decoration: line-through; opacity: .6; }
@@ -284,8 +284,8 @@ html.embedded .messagebar { margin: 4px 0; gap: 3px; }
 html.embedded .messagebar .msg { padding: 4px 8px; font-size: 12px; line-height: 16px; }
 html.embedded .filters { margin: 4px 0 6px; padding: 6px 10px; background: var(--ds-bg2); border: 1px solid var(--ds-stroke2); border-radius: var(--ds-radius); }
 @media (max-width: 1150px) {
-  html.embedded #refresh span, html.embedded #save span, html.embedded #csv span { display: none; }
-  html.embedded #refresh, html.embedded #save, html.embedded #csv { padding: 0 6px; }
+  html.embedded #refresh span, html.embedded #save span, html.embedded #csv span, html.embedded #downloadLog span { display: none; }
+  html.embedded #refresh, html.embedded #save, html.embedded #csv, html.embedded #downloadLog { padding: 0 6px; }
 }
 
 /* ==========================================================================
@@ -376,7 +376,7 @@ html.embedded .filters-popover { padding: 10px 12px; background: var(--ds-bg1); 
 .gn-card.s2 { --sc: var(--ds-score2); }
 .gn-card.s1 { --sc: var(--ds-score1); }
 .gn-card:hover { border-color: var(--ds-brand-stroke); background: var(--ds-bg-hover); }
-.gn-card:focus { outline: 2px solid var(--ds-brand-fg); outline-offset: -1px; }
+.gn-card:focus-visible { outline: 2px solid var(--ds-brand-fg); outline-offset: -1px; }
 .gn-card.unread .gn-from, .gn-card.unread .gn-subj { font-weight: 600; }
 .gn-card.grey { opacity: .42; }
 .gn-card.grey:hover { opacity: .75; }

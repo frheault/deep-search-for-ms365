@@ -33,8 +33,9 @@
   }
 
   const hasMinChars = DeepSearch.hasMinChars;
+  const hasBadDate = (raw) => !!(raw && DeepSearch.badDates && DeepSearch.badDates(raw).length);
   function run(raw, opts) {
-    if (!hasMinChars(raw)) {
+    if (!hasBadDate(raw) && !hasMinChars(raw)) {
       // Whichever tab is showing: the Saved tab has its own line, as the Quick one is hidden there.
       const w = !$("f").hidden ? $("qWarn") : !$("saved").hidden ? $("savedWarn") : null;
       if (w) w.hidden = false;
@@ -48,7 +49,10 @@
       fuzzy: !(opts && opts.fuzzy === false),
       form: (opts && opts.form) || null,
       sourceTabId: sourceTabId()
-    }, () => window.close());
+    }, (res) => {
+      if (chrome.runtime.lastError || (res && res.ok === false)) return;
+      window.close();
+    });
   }
 
   const adv = DeepSearchForm.mount($("adv"), { onSubmit: run, title: false });
@@ -138,8 +142,7 @@
       renderQuickRecent();
       $("savedList").replaceChildren(...saved.map((e, i) => item(e, "saved", i)));
       $("savedEmpty").hidden = saved.length > 0;
-      const savedSet = new Set(saved.map((e) => e.q));
-      const rec = dedupe(history.filter((e) => !savedSet.has(e.q)));
+      const rec = dedupe(history.filter((e) => !saved.some((s) => s.q === e.q && !!s.history === !!e.history)));
       recentEntries = rec;
       $("recentList").replaceChildren(...rec.map((e, i) => item(e, "recent", i)));
       $("recentEmpty").hidden = rec.length > 0;
@@ -219,7 +222,7 @@
   $("f").addEventListener("submit", (e) => {
     e.preventDefault();
     const raw = $("q").value.trim();
-    if (!hasMinChars(raw)) { $("qWarn").hidden = false; $("q").focus(); return; }
+    if (!hasBadDate(raw) && !hasMinChars(raw)) { $("qWarn").hidden = false; $("q").focus(); return; }
     run(raw, { history: $("qHistory").checked, folder: $("qFolder").value || "all",
       form: pickedForm && pickedForm.q === raw ? pickedForm.form : null });
   });

@@ -194,6 +194,7 @@ async function patchJob(id, patch) {
       // Too many results to keep in memory: end the search with what is already saved, and say why.
       dlog("session.tooBig", { id, rows: (rows || []).length, error: String((e && e.message) || e) });
       // cancelled: progress already on its way from the Outlook tab can't turn it back into "running".
+      clearCacheCtx(id);
       Object.assign(meta, { status: "error", cancelled: true, error: "Too many results to keep in the browser\u2019s memory. Narrow the search (more words, a person or a date) and search again.", finished: Date.now() });
       await chrome.storage.session.set({ [jobKey(id)]: meta }).catch(() => {});
       if (job.outlookTabId) chrome.tabs.sendMessage(job.outlookTabId, { type: "cancelCollect", jobId: id }).catch(() => {});
@@ -366,7 +367,8 @@ async function cancelRunningJobs(exceptId) {
 
 async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, folder, fuzzy, form, force, anyWords }) {
   raw = String(raw || "").trim();
-  if (!raw || !self.DeepSearch.hasMinChars(raw)) return null; // one rule for every way in (popup, form, Outlook box, menu, Refresh)
+  const hasBadDate = !!(raw && self.DeepSearch.badDates && self.DeepSearch.badDates(raw).length);
+  if (!raw || (!hasBadDate && !self.DeepSearch.hasMinChars(raw))) return null; // one rule for every way in (popup, form, Outlook box, menu, Refresh)
   folder = folder || "all";
   fuzzy = fuzzy !== false;
   const settings = await getSettings();
@@ -376,10 +378,6 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
     // "Any of your words" asked for is another search: a plain search never shows its wider results.
     settings: self.DeepSearch.searchConfig(settings) + (anyWords ? "|any" : "") });
   const reportUrl = chrome.runtime.getURL("report.html?job=" + id);
-
-  // Record in encrypted local search history (auto-pruned by cacheDays).
-  self.DSCache.recordHistory({ q: raw, form: form || null, history: !!history, folder, fuzzy }, settings.cacheDays)
-    .catch((e) => console.warn("history", e));
 
   const dockTab = dockTabId || sourceTabId;
   // Deduplicate: an identical, finished search is shown again in the dock (or focused if already in a tab).
@@ -454,6 +452,10 @@ async function startJob({ raw, sourceTabId, reportTabId, dockTabId, history, fol
       : query.local && query.local.length
       ? "Outlook can't search for text inside words on its own. Add at least one whole word, a person or a date, and the results page will then keep only emails containing \u201c" + query.local.join("\u201d, \u201c") + "\u201d."
       : "Nothing to search for. Add a word, a person or a date." });
+  } else {
+    // Record valid searches in encrypted local search history (auto-pruned by cacheDays).
+    self.DSCache.recordHistory({ q: raw, form: form || null, history: !!history, folder, fuzzy }, settings.cacheDays)
+      .catch((e) => console.warn("history", e));
   }
   await pruneJobs(id).catch(() => {});
 
@@ -579,7 +581,7 @@ async function runCollect(id, sourceTabId, settings) {
     if (now !== job.mailbox && /#/.test(now) && !/#/.test(job.mailbox || "")) {
       job.mailbox = now;
       await patchJob(id, { mailbox: now });
-      const ctx = cacheCtx.get(id);
+      const ctx = await loadCacheCtx(id);
       if (ctx) { ctx.mailbox = now; await saveCacheCtx(id, ctx); }
     }
   } catch (e) { /* tab gone: the collect below reports it */ }
@@ -669,6 +671,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 const clipKey = self.DSShared.clipKey;
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || (sender && sender.id && sender.id !== chrome.runtime.id)) return;
+  const fromPage = typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL(""));
   if (msg.type === "startJob" || msg.type === "deepSearch") {
     const sourceTabId = msg.sourceTabId || (sender.tab && sender.tab.id);
     // The results page inside the dock is an iframe of the Outlook tab: never navigate that tab.
@@ -707,7 +710,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // Who may report what: the results page (an extension page, also when docked in Outlook) only
     // that Outlook stopped answering; everything else comes from the content script of the Outlook tab
     // running this search, and from no other tab.
-    const fromPage = typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL(""));
     const rawPt = fromPage ? { status: msg.patch.status === "error" ? "error" : undefined, error: msg.patch.error } : msg.patch;
     if (fromPage && !rawPt.status) return;
     const pt = {};
@@ -782,20 +784,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       passDone: pt.passDone ? { i: pt.passDone.i, scanned: pt.passDone.scanned, queries: pt.passDone.queriesRun, complete: pt.passDone.complete,
         earlyStop: pt.passDone.earlyStop, fallback: pt.passDone.fallback, skipped: pt.passDone.skipped } : undefined });
     getJob(msg.jobId).then((cur) => {
-      if (!cur || (!fromPage && !(sender.tab && cur.outlookTabId === sender.tab.id))) {
+      if (!cur || (fromPage && cur.status !== "running") || (!fromPage && !(sender.tab && cur.outlookTabId === sender.tab.id))) {
         dlog("progress.ignored", { id: msg.jobId, known: !!cur, tab: sender.tab && sender.tab.id, owner: cur && cur.outlookTabId });
         return null;
       }
       return patchJob(msg.jobId, pt);
     }).then((j) => {
-      if (j && (pt.status === "done" || pt.status === "error") && self.DSLog) {
-        dlog("jobEnd", { id: msg.jobId, status: pt.status, count: j && j.count, error: pt.error });
+      if (j && (pt.status === "done" || pt.status === "error")) {
+        logKeys.delete(msg.jobId);
+        if (self.DSLog) dlog("jobEnd", { id: msg.jobId, status: pt.status, count: j && j.count, error: pt.error });
       }
       sendResponse({ ok: true });
     }).catch((e) => { dlog("jobProgress.error", { id: msg.jobId, error: String((e && e.message) || e) }); sendResponse({ ok: false }); });
     return true;
   }
   if (msg.type === "downloadDebugLog") {
+    if (!fromPage) { sendResponse({ ok: false, error: "Forbidden" }); return; }
     if (!self.DSLog) { sendResponse({ ok: false, error: "Debug logging is disabled in release builds." }); return; }
     self.DSLog.save(msg.jobId || "latest").then(sendResponse).catch((e) => sendResponse({ ok: false, error: String(e) }));
     return true;
@@ -819,6 +823,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return;
   }
   if (msg.type === "focusOutlook" && msg.jobId) {
+    if (!fromPage) { sendResponse({ ok: false }); return; }
     getJob(msg.jobId).then(async (job) => {
       if (!job || !job.outlookTabId) return { ok: false };
       const tab = await chrome.tabs.update(job.outlookTabId, { active: true });
@@ -828,6 +833,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === "openResult") {
+    if (!fromPage) { sendResponse({ ok: false, error: "Forbidden" }); return; }
     openResult(msg).then(sendResponse).catch((e) => sendResponse({ ok: false, error: String(e) }));
     return true;
   }
@@ -842,16 +848,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === "toggleSaved") {
+    if (!fromPage) { sendResponse({ saved: false, list: [] }); return; }
     self.DSCache.toggleSaved(msg.entry)
       .then(sendResponse)
       .catch(() => sendResponse({ saved: false, list: [] }));
     return true;
   }
   if (msg.type === "cacheStats") {
-    self.DSCache.stats().then(sendResponse).catch(() => sendResponse({ searches: 0, history: 0, bytes: 0, rowsInMemory: 0 }));
+    if (!fromPage) { sendResponse({ searches: 0, history: 0, bytes: 0, rowsInMemory: 0 }); return; }
+    getSettings().then((s) => self.DSCache.stats(s.cacheDays))
+      .then(sendResponse)
+      .catch(() => sendResponse({ searches: 0, history: 0, bytes: 0, rowsInMemory: 0 }));
     return true;
   }
   if (msg.type === "cacheClear") {
+    if (!fromPage) { sendResponse({ ok: false }); return; }
     (async () => {
       await self.DSCache.clear();
       if (self.DSLog && self.DSLog.clear) await self.DSLog.clear(); // debug builds only: the log holds search text
@@ -869,6 +880,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === "getJob" && typeof msg.jobId === "string") {
+    if (!fromPage) { sendResponse({ job: null }); return; }
     getJob(msg.jobId).then((job) => sendResponse({ job: job || null })).catch(() => sendResponse({ job: null }));
     return true;
   }

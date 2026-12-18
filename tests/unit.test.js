@@ -834,6 +834,33 @@ test("typo guesses include AZERTY slips (French keyboards)", () => {
   const v = D.typoVariants("comment", 80);
   assert.ok(v.some((x) => x === "colment" || x === "copment" || x === "comlent" || x === "compent"), v.join(","));
 });
+test("trailing stray character is dropped among the first typo guesses", () => {
+  assert.ok(D.typoVariants("recobundlesX", 8).includes("recobundles"), D.typoVariants("recobundlesX", 8).join(","));
+  assert.ok(D.typoVariants("recobundlex", 8).includes("recobundle"), D.typoVariants("recobundlex", 8).join(","));
+});
+test("formToQuery handles AND -neg, multiple -negs, space -neg in categories, and quoted commas", () => {
+  assert.strictEqual(D.formToQuery({ from: "alice AND -bob" }), "from:alice -from:bob");
+  assert.strictEqual(D.formToQuery({ from: "-alice -bob" }), "-from:alice -from:bob");
+  assert.strictEqual(D.formToQuery({ from: 'alice, "Bob, Jr."' }), '(from:alice OR from:"Bob, Jr.")');
+  assert.strictEqual(D.formToQuery({ category: "aim_cimus -old" }), "category:aim_cimus -category:old");
+  assert.strictEqual(D.formToQuery({ category: "aim_cimus AND i360 -old" }), "(category:aim_cimus AND category:i360) -category:old");
+  assert.strictEqual(D.formToQuery({ category: '"A, B", C' }), '(category:"A, B" OR category:C)');
+  assert.strictEqual(D.formToQuery({ category: "Project - Alpha" }), 'category:"Project - Alpha"');
+});
+test("parser preserves unclosed field quotes and hoists top-level -(group) exclusions", () => {
+  assert.strictEqual(D.parse('from:"a').tree.value, "a");
+  assert.strictEqual(D.buildQuery("invoice OR receipt -(draft)", { includeSynonyms: false, stemming: false, wordForms: false }).kql,
+    "(invoice OR receipt) AND NOT (draft)");
+});
+test("makeMatcher and scoreRow handle non-Latin scripts accurately", () => {
+  assert.strictEqual(D.makeMatcher("-日本", "fuzzy").test("日本語テスト"), false);
+  assert.strictEqual(D.makeMatcher("日本", "fuzzy").test("今日は日本"), true);
+  assert.strictEqual(S.scoreRow({ subject: "日本語テスト" }, S.extractTerms("日本語テスX"), "typos").hits[0].kind, null);
+});
+test("badDates catches date-only invalid dates", () => {
+  assert.deepStrictEqual(D.badDates("received>=2026-02-31"), ["2026-02-31"]);
+  assert.deepStrictEqual(D.badDates("received>=2026-02-28"), []);
+});
 
 console.log("\n" + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

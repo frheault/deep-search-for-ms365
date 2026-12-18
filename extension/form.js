@@ -25,7 +25,7 @@
   .dsf input:hover, .dsf select:hover { border-color: var(--ds-stroke1); border-bottom-color: var(--ds-fg2); }
   .dsf input:focus, .dsf select:focus { outline: none; border-bottom: 2px solid var(--ds-brand-fg); padding-bottom: 0; }
   .dsf-dates { display: flex; gap: 8px; }
-  .dsf-checks { display: flex; flex-wrap: wrap; gap: 4px 16px; grid-column: 2; }
+  .dsf-checks { display: flex; flex-wrap: wrap; gap: 4px 12px; grid-column: 2; }
   .dsf-checks[hidden], .dsf-grid > [hidden] { display: none; }
   .dsf-checks label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; color: var(--ds-fg1); cursor: pointer; }
   .dsf input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--ds-brand); }
@@ -287,12 +287,14 @@
     ]);
     moreGrid.append(el("span"), fuzzyWrap, attachSpacer, attachWrap);
     const syncAttachOpt = (on) => { attachSpacer.hidden = attachWrap.hidden = !on; };
+    let onAttachChanged = null;
     if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.sync) {
       try { chrome.storage.sync.get("checkAttachments", (s) => syncAttachOpt(!!(s && s.checkAttachments))); } catch (e) { /* ignore */ }
       if (chrome.storage.onChanged) {
-        chrome.storage.onChanged.addListener((ch, area) => {
+        onAttachChanged = (ch, area) => {
           if (area === "sync" && ch.checkAttachments) syncAttachOpt(!!ch.checkAttachments.newValue);
-        });
+        };
+        chrome.storage.onChanged.addListener(onAttachChanged);
       }
     }
     more.appendChild(moreGrid);
@@ -380,7 +382,8 @@
       const toks = filterTokens();
       const v = values();
       const matchItem = (item) => {
-        const hay = [item.q, item.folder, item.form ? Object.values(item.form).join(" ") : ""].join(" ").toLowerCase();
+        const formText = item.form ? Object.values(item.form).filter((x) => typeof x === "string").join(" ") : "";
+        const hay = [item.q, item.folder, formText].join(" ").toLowerCase();
         if (v.folder && v.folder !== "all" && item.folder && item.folder !== v.folder) return false;
         return toks.every((t) => hay.includes(t));
       };
@@ -469,7 +472,13 @@
     form.addEventListener("keydown", (e) => e.stopPropagation()); // keep Outlook's shortcuts out
     update();
     loadHistory();
-    return { focus: () => inputs.words.focus(), values, reloadHistory: loadHistory };
+    const dispose = () => {
+      if (onAttachChanged && typeof chrome !== "undefined" && chrome.storage && chrome.storage.onChanged) {
+        try { chrome.storage.onChanged.removeListener(onAttachChanged); } catch (e) { /* ignore */ }
+        onAttachChanged = null;
+      }
+    };
+    return { focus: () => inputs.words.focus(), values, reloadHistory: loadHistory, dispose };
   }
 
   root.DeepSearchForm = { mount, helpButton, CSS };

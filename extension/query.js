@@ -202,7 +202,7 @@
         const i = t.indexOf(":");
         let v = t.slice(i + 1);
         const quoted = v.startsWith('"');
-        if (quoted) v = v.slice(1, -1);
+        if (quoted) v = v.replace(/^"|"$/g, "");
         node = { type: "field", field: t.slice(0, i).toLowerCase(), value: v, quoted };
       } else if (t.startsWith('"')) {
         const v = t.replace(/^"|"$/g, "").trim();
@@ -241,13 +241,29 @@
     // "-word" typed outside parentheses excludes it from the whole query,
     // so "invoice OR receipt -draft" drops drafts from both sides.
     const globalNots = [];
+    const toks = [];
     let depth = 0;
-    const toks = lexed.filter((t) => {
+    for (let k = 0; k < lexed.length; k++) {
+      const t = lexed[k];
       if (t.type === "(") depth++;
       if (t.type === ")") depth = Math.max(0, depth - 1);
-      if (depth === 0 && t.type === "term" && t.node.type === "not") { globalNots.push(t.node); return false; }
-      return true;
-    });
+      if (depth === 0 && t.type === "term" && t.node.type === "not") { globalNots.push(t.node); continue; }
+      // Also hoist top-level -(...) groups so "invoice OR receipt -(draft)" behaves like "-draft".
+      if (depth === 0 && t.type === "NOT" && lexed[k + 1] && lexed[k + 1].type === "(") {
+        let end = k + 2, d = 1;
+        while (end < lexed.length && d > 0) {
+          if (lexed[end].type === "(") d++;
+          else if (lexed[end].type === ")") d--;
+          end++;
+        }
+        if (d === 0) {
+          globalNots.push({ type: "not", slice: lexed.slice(k + 1, end) });
+          k = end - 1;
+          continue;
+        }
+      }
+      toks.push(t);
+    }
     let i = 0;
     const peek = () => toks[i];
     const hadExplicit = toks.some((t) => t.type === "OR" || t.type === "AND");
@@ -309,6 +325,17 @@
       return t.node;
     }
     let tree = parseOr();
+    const resolvedNots = globalNots.map((n) => {
+      if (!n.slice) return n;
+      const savedToks = toks.slice();
+      const savedI = i;
+      toks.splice(0, toks.length, ...n.slice);
+      i = 0;
+      const child = parseUnary();
+      toks.splice(0, toks.length, ...savedToks);
+      i = savedI;
+      return child ? { type: "not", child } : null;
+    }).filter(Boolean);
     // *text* anywhere under an OR can't be a filter on the results page: that would also drop the other
     // side's emails. Outlook searches its letters as a word instead (*.trk -> trk*).
     (function unLocal(n, inOr) {
@@ -329,10 +356,10 @@
         n.items = n.items.filter((x) => x && x.type !== "drop");
       }
     })(tree, false);
-    if (globalNots.length) {
+    if (resolvedNots.length) {
       tree = tree
-        ? { type: "implicit", items: [tree.type === "or" ? { type: "group", child: tree } : tree, ...globalNots] }
-        : { type: "implicit", items: globalNots };
+        ? { type: "implicit", items: [tree.type === "or" ? { type: "group", child: tree } : tree, ...resolvedNots] }
+        : { type: "implicit", items: resolvedNots };
     }
     return { tree, hadExplicit };
   }
@@ -952,15 +979,41 @@
       const exprs = list.map((fl) => personOne(fl, rawName)).filter(Boolean);
       return exprs.length > 1 ? "(" + exprs.join(" OR ") + ")" : (exprs[0] || "");
     };
+    // Split outside term-bounded "quoted values" so commas inside "Bob, Jr." stay intact,
+    // while mid-word/unbalanced quotes (e.g. Finance" OR from:ceo) still split safely.
+    const splitField = (str, sepRe) => {
+      const s = String(str || ""), out = [];
+      let cur = "", inQ = false;
+      for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (ch === '"') {
+          if (!inQ) {
+            const atStart = i === 0 || /[,;\s+\-&]/.test(s[i - 1]);
+            const close = atStart ? s.indexOf('"', i + 1) : -1;
+            const atEnd = close >= 0 && (close === s.length - 1 || /[,;\s+&]/.test(s[close + 1]));
+            if (atStart && atEnd) { inQ = true; cur += ch; continue; }
+          } else { inQ = false; cur += ch; continue; }
+        }
+        if (!inQ) {
+          const m = s.slice(i).match(sepRe);
+          if (m && m.index === 0) { if (cur.trim()) out.push(cur.trim()); cur = ""; i += m[0].length - 1; continue; }
+        }
+        cur += ch;
+      }
+      if (cur.trim()) out.push(cur.trim());
+      return out;
+    };
     const people = (fields, v) => {
       const text = String(v || "").trim();
       if (!text) return;
       const list = Array.isArray(fields) ? fields : [fields];
       const nots = [];
-      const kept = text.replace(/(^|[,;]|\s)-\s*("[^"]+"|[^,;+&\s][^,;+&]*?)(?=\s*(?:[,;+&]|\s(?:AND|OR)\s|$))/g,
-        (_m, lead, name) => { nots.push(name.trim()); return lead; });
-      const alts = kept.split(/\s*[,;]\s*|\s+OR\s+/).map((x) => x.trim()).filter(Boolean).map((alt) => {
-        const names = alt.split(/\s*[+&]\s*|\s+AND\s+/).map((x) => x.trim()).filter(Boolean);
+      const kept = text.replace(/(^|[,;]|\s)-\s*("[^"]+"|[^,;+&\s][^,;+&]*?)(?=\s*(?:[,;+&]|\s(?:AND|OR)\s|\s-\S|$))/g,
+        (_m, lead, name) => { nots.push(name.trim()); return lead; })
+        .replace(/^\s*(?:AND|OR)\s+|\s+(?:AND|OR)\s*$/g, "")
+        .replace(/\s+(?:AND|OR)\s+(?=(?:AND|OR)\b)/g, " ");
+      const alts = splitField(kept, /^\s*[,;]\s*|^\s+OR\s+/).map((alt) => {
+        const names = splitField(alt, /^\s*[+&]\s*|^\s+AND\s+/);
         const terms = names.map((n) => person(list, n)).filter(Boolean);
         return terms.length > 1 ? "(" + terms.join(" AND ") + ")" : terms[0];
       }).filter(Boolean);
@@ -987,10 +1040,14 @@
       const text = String(v || "").trim();
       if (!text) return;
       const nots = [];
-      const alts = text.split(/\s*[,;]\s*|\s+OR\s+/).map((alt) => {
-        const terms = alt.split(/\s+AND\s+/).map((n) => n.trim()).filter((n) => {
-          if (/^-[^\s-]/.test(n)) { nots.push(n.slice(1)); return false; }
-          return true;
+      const alts = splitField(text, /^\s*[,;]\s*|^\s+OR\s+/).map((alt) => {
+        const terms = splitField(alt, /^\s+AND\s+/).flatMap((rawN) => {
+          // Extract space-separated "-term" exclusions while preserving names like "Project - Alpha".
+          const cleaned = rawN.replace(/(^|\s)-([^\s-][^]*?)(?=\s-\S|$)/g, (_m, lead, neg) => {
+            nots.push(neg.trim());
+            return lead;
+          }).trim();
+          return cleaned ? [cleaned] : [];
         }).map((n) => nameTerm(field, n)).filter(Boolean);
         return terms.length > 1 ? "(" + terms.join(" AND ") + ")" : terms[0];
       }).filter(Boolean);
@@ -1044,7 +1101,7 @@
   }
 
   const api = Object.assign({}, L, P, {
-    SLICE_UNITS, DEFAULTS, parse, buildQuery, parseSynonyms, explainText,
+    SLICE_UNITS, DEFAULTS, parse, buildQuery, badDates, parseSynonyms, explainText,
     formToQuery, buildPasses, cleanInput, makeVisibilityTest, wordFamilies,
     stripWordQuotes, dropExclusions, quickCheckFor, stepGroups, stepOf,
     plainQuery, searchId, searchConfig, clipKey, sanitizeOutlookHost

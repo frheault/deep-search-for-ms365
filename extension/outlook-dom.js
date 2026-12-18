@@ -296,7 +296,7 @@
     return null;
   }
   function inSearchMode() {
-    if (document.querySelector('button[aria-label*="Close search" i], button[aria-label*="Exit search" i], button[aria-label*="Fermer la recherche" i], button[aria-label*="Quitter la recherche" i], button[aria-label*="Fermer larecherche" i], [aria-label*="Search tools" i], [aria-label*="Outils de recherche" i]')) {
+    if (document.querySelector('button[aria-label*="Close search" i], button[aria-label*="Exit search" i], button[aria-label*="Fermer la recherche" i], button[aria-label*="Quitter la recherche" i], [aria-label*="Search tools" i], [aria-label*="Outils de recherche" i]')) {
       return true;
     }
     return /fermer\s*l.?\s*recherche|quitter la recherche|close search|exit search|outils de recherche|search tools/i.test(pageText());

@@ -16,13 +16,13 @@ While a search runs, the Outlook tab is dimmed and displays a status banner with
 | Must be similar | Every word is required, allowing typos, plurals, word roots, synonyms and codes with `-` or `_` |
 | Could be present | Searched with all of them first; emails with more of them rank higher. **Any of your words** (one of them is enough) runs by itself when the stricter steps found nothing or when you also gave required words; otherwise the results page offers it (it often adds hundreds of emails) |
 | Exclude | Leaves out emails containing these words (and their plurals) |
-| From / To | `alice, bob` (either), `alice AND bob` (both), `-name` (exclude) |
+| From / To | `alice, bob` (either), `alice AND bob` (both), `-name` (exclude; works with `AND`, multiple `-a -b`, and quoted names like `"Bob, Jr."`) |
 | Folders | All folders, Inbox only, Deleted / Archived, or User-created folders |
 | Date | Presets or custom date range (inverted dates swap automatically) |
 | Checkboxes | Has attachment, Unread, Flagged, Important. The search runs without them and the results page arrives with them ticked; untick to see everything. |
 | Include when found in attachment | Off by default: when **Check which words are likely in attachments** is turned on in Settings, emails whose words are only in an attachment are hidden unless you tick this (or toggle it on the results page). Emails are never hidden on a guess |
 | Split by date | Outlook returns at most ~1,000 results per search. This runs one search per year (default), quarter or month, each with its own ~1,000 limit, and merges the results. Period and how far back are set in Settings; pick a shorter period if one period still has 1,000+ hits |
-| More options | `Look in` (Anywhere, Subject only, Body only), `Category`, `Attachment name` (commas or `OR` = either, `AND` = both, `-name` = not, like From and To), `Fuzzy matching`, **Recent searches** |
+| More options | `Look in` (Anywhere, Subject only, Body only), `Category`, `Attachment name` (commas or `OR` = either, `AND` = both, `-name` = not including space-separated `aim_cimus -old`, quoted commas like `"A, B"`, while names like `Project - Alpha` stay intact), `Fuzzy matching`, **Recent searches** |
 
 Under **More options**, the **Recent searches** strip live-filters your encrypted past searches as you type in the form (sorted by most recently used). Click an entry to populate the form, or click its search icon to run it immediately. Entries keep their Has attachment / Unread / Flagged / Important choices, shown next to the words. Running a search that already finished shows its results again with this time's filters ticked (the page says "Shown again from your search at …"; **Search Outlook again** re-runs it).
 
@@ -33,11 +33,11 @@ Under **More options**, the **Recent searches** strip live-filters your encrypte
 - `q3 OR q4`, `(q3 OR q4) budget`, `-draft` / `NOT draft`, `"annual review"`
 - `budg*` (prefix), `*w65` (substring filtered on results page), `INV-2024-0457` (also searched by parts)
 - Fields: `subject:`, `body:`, `from:`, `to:`, `cc:`, `received:"last week"`, `received>=2026-01-01`, `hasattachments:yes`, `isread:no`, `isflagged:yes`, `importance:high`, `category:Finance`, `attachment:report.xlsx`
-- Dates are `YYYY-MM-DD` and must exist: `received>=2026-02-31` stops with a message instead of searching March. "Split by date" cuts periods on `received` or `sent`, whichever the search bounds (not both at once).
+- Dates are `YYYY-MM-DD` and must exist: `received>=2026-02-31` (even on its own) stops with a message in the results panel instead of searching March, and isn't saved to Recent searches. "Split by date" cuts periods on `received` or `sent`, whichever the search bounds (not both at once).
 
 ### Languages
 
-Plurals, word roots, synonyms and typo guesses follow **English and French** (typos include slips on QWERTY and AZERTY keyboards). Words in other scripts (日本語, привет, Ελλάδα) are searched exactly as typed. Reading Outlook's list (dates, folders, labels) is tuned for Outlook in English or French; other display languages work, with dates and folders recognised less often.
+Plurals, word roots, synonyms and typo guesses follow **English and French** (typos include slips on QWERTY and AZERTY keyboards, doubled letters, end-of-word swaps, and stray trailing letters such as `recobundlex` → `recobundle`). Words in other scripts (日本語, привет, Ελλάδα) are searched, filtered and scored as typed, without English/French plurals, roots or fuzzy matching. Reading Outlook's list (dates, folders, labels) is tuned for Outlook in English or French; other display languages work, with dates and folders recognised less often.
 
 ## Results page
 

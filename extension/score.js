@@ -94,7 +94,7 @@
     if (w.length > t.length && w.startsWith(t) && /^(s|es|e|ee|ees|d|ed|ing|er|ers|ly|ment|ments|ent|ant|ation|ations)$/.test(w.slice(t.length))) return "form";
     if (w.length > t.length && w.startsWith(t)) return "stem";
     if (term.stem && w.startsWith(term.stem) && w.length >= term.stem.length) return "stem";
-    const k = maxTypos(t);
+    const k = DS.OTHER_SCRIPT && DS.OTHER_SCRIPT.test(t) ? 0 : maxTypos(t);
     if (k && Math.abs(w.length - t.length) <= k && DS.lev(w, t, k) <= k && !(DS.differentWords && DS.differentWords(w, t))) return "fuzzy";
     // Inside a longer word or number: 4521 in 45210, w65 in abcw65xyz.
     if (t.length >= 3 && w.length > t.length && w.includes(t)) return "part";

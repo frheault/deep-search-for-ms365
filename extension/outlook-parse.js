@@ -36,17 +36,18 @@
       return "";
     });
     const termMatchers = terms.map((t) => t.split("|").filter(Boolean).map((alt) => {
+      const isOther = !!(L.OTHER_SCRIPT && L.OTHER_SCRIPT.test(alt));
       const forms = new Set(L.wordForms(alt));
-      const st = L.stem(alt);
-      const k = L.maxTypos(alt);
-      return (words, full) => (alt.length >= 3 && full.includes(alt)) || words.some((w) =>
+      const st = isOther ? null : L.stem(alt);
+      const k = isOther ? 0 : L.maxTypos(alt);
+      return (words, full) => ((alt.length >= 3 || (isOther && alt.length >= 2)) && full.includes(alt)) || words.some((w) =>
         w.startsWith(alt) || forms.has(w) || (st && w.startsWith(st)) ||
         (k && L.lev(w.slice(0, alt.length + k), alt, k) <= k));
     }));
     return {
       test(raw) {
         const t = norm(raw);
-        const words = t.split(/[^a-z0-9@._-]+/).filter(Boolean);
+        const words = t.split(/[^\p{L}\p{N}@._-]+/u).filter(Boolean);
         if (nots.some((n) => (n.includes(" ") ? t.includes(n) : words.some((w) => w.startsWith(n))))) return false;
         if (!phrases.every((p) => t.includes(p))) return false;
         return termMatchers.every((alts) => alts.some((m) => m(words, t)));

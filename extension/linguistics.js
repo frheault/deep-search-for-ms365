@@ -152,6 +152,9 @@
     // A letter typed twice (bradiphoo, budgett) is far likelier than one missing from a pair: the shorter
     // spellings come first among the double-letter slips.
     kinds.double.sort((a, b) => (a.length < w.length ? 0 : 1) - (b.length < w.length ? 0 : 1));
+    // A stray trailing character (recobundlesx -> recobundles, recobundlex -> recobundle) is a common slip: try it first.
+    const dropLast = w.slice(0, -1);
+    if (kinds.missing.includes(dropLast)) kinds.missing = [dropLast, ...kinds.missing.filter((v) => v !== dropLast)];
     const lists = Object.values(kinds).map((l) => Array.from(new Set(l.filter(ok))));
     const out = [];
     for (let round = 0; out.length < n && lists.some((l) => l.length > round); round++) {
